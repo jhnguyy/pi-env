@@ -22,12 +22,12 @@ function readOptionalAgentSettingsEffect(
   env: AgentSettingsEnv = defaultSettingsEnv,
   cwd = process.cwd(),
 ): Effect.Effect<AgentSettings | null> {
-  return Effect.catch(
+  return Effect.orElseSucceed(
     Effect.flatMap(loadSettingsSnapshotEffect(cwd, env), (snapshot) => {
       if (!snapshot.exists.global && !snapshot.exists.project) return Effect.succeed(null);
       return decodeAgentSettingsSnapshotEffect(snapshot);
     }),
-    () => Effect.succeed(null),
+    () => null,
   );
 }
 
