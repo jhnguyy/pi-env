@@ -7,7 +7,7 @@ import { randomUUID } from "node:crypto";
 import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
-import { Data, Effect, Schema } from "effect";
+import { Data, Effect, Schema, type Scope } from "effect";
 
 export type SettingsBlock = Record<string, unknown>;
 
@@ -16,7 +16,7 @@ export const SettingsSource = {
   Project: "project",
   Overlay: "overlay",
 } as const;
-export type SettingsSource = typeof SettingsSource[keyof typeof SettingsSource];
+export type SettingsSource = (typeof SettingsSource)[keyof typeof SettingsSource];
 
 export interface SettingsEnv {
   globalSettingsPath(): string;
@@ -62,106 +62,170 @@ export const defaultSettingsEnv: SettingsEnv = {
   readFile: readFileSync,
 };
 
-export function settingsPaths(cwd = process.cwd(), env: SettingsEnv = defaultSettingsEnv): { global: string; project: string } {
+export function settingsPaths(
+  cwd = process.cwd(),
+  env: SettingsEnv = defaultSettingsEnv,
+): { global: string; project: string } {
   return { global: env.globalSettingsPath(), project: env.projectSettingsPath(cwd) };
 }
 
-export function loadSettingsSnapshotEffect(cwd = process.cwd(), env: SettingsEnv = defaultSettingsEnv): Effect.Effect<SettingsSnapshot, SettingsError> {
+export function loadSettingsSnapshotEffect(
+  cwd = process.cwd(),
+  env: SettingsEnv = defaultSettingsEnv,
+): Effect.Effect<SettingsSnapshot, SettingsError> {
   return Effect.gen(function* () {
     const paths = settingsPaths(cwd, env);
-    const globalLayer = yield* readSettingsDocumentEffect(paths.global, SettingsSource.Global, env);
-    const projectLayer = yield* readSettingsDocumentEffect(paths.project, SettingsSource.Project, env);
+    const globalSettings = yield* readSettingsDocumentEffect(
+      paths.global,
+      SettingsSource.Global,
+      env,
+    );
+    const projectSettings = yield* readSettingsDocumentEffect(
+      paths.project,
+      SettingsSource.Project,
+      env,
+    );
     return {
       paths,
-      global: globalLayer.document,
-      project: projectLayer.document,
-      exists: { global: globalLayer.exists, project: projectLayer.exists },
-      merged: { ...globalLayer.document, ...projectLayer.document },
+      global: globalSettings.document,
+      project: projectSettings.document,
+      exists: { global: globalSettings.exists, project: projectSettings.exists },
+      merged: { ...globalSettings.document, ...projectSettings.document },
     };
   });
 }
 
-export function readSettingsBlockEffect(key: string, cwd = process.cwd(), env: SettingsEnv = defaultSettingsEnv): Effect.Effect<SettingsBlock, SettingsError> {
-  return Effect.map(loadSettingsSnapshotEffect(cwd, env), (snapshot) => mergeBlockFromSnapshot(snapshot, key));
+export function readSettingsBlockEffect(
+  key: string,
+  cwd = process.cwd(),
+  env: SettingsEnv = defaultSettingsEnv,
+): Effect.Effect<SettingsBlock, SettingsError> {
+  return Effect.map(loadSettingsSnapshotEffect(cwd, env), (snapshot) =>
+    mergeBlockFromSnapshot(snapshot, key),
+  );
 }
 
-export function decodeSettingsBlockEffect<S extends Schema.Constraint & { readonly DecodingServices: never }>(
+export function decodeSettingsBlockEffect<
+  S extends Schema.Constraint & { readonly DecodingServices: never },
+>(
   key: string,
   schema: S,
   cwd = process.cwd(),
   env: SettingsEnv = defaultSettingsEnv,
 ): Effect.Effect<S["Type"], SettingsError> {
-  return Effect.flatMap(loadSettingsSnapshotEffect(cwd, env), (snapshot) => decodeSettingsBlockFromSnapshotEffect(snapshot, key, schema));
+  return Effect.flatMap(loadSettingsSnapshotEffect(cwd, env), (snapshot) =>
+    decodeSettingsBlockFromSnapshotEffect(snapshot, key, schema),
+  );
 }
 
-export function decodeSettingsBlockFromSnapshotEffect<S extends Schema.Constraint & { readonly DecodingServices: never }>(
+export function decodeSettingsBlockFromSnapshotEffect<
+  S extends Schema.Constraint & { readonly DecodingServices: never },
+>(
   snapshot: SettingsSnapshot,
   key: string,
   schema: S,
 ): Effect.Effect<S["Type"], SettingsDecodeError> {
   const invalidSource = invalidBlockSource(snapshot, key);
   if (invalidSource) {
-    const path = invalidSource === SettingsSource.Global ? snapshot.paths.global : snapshot.paths.project;
+    const path =
+      invalidSource === SettingsSource.Global ? snapshot.paths.global : snapshot.paths.project;
     const document = invalidSource === SettingsSource.Global ? snapshot.global : snapshot.project;
-    return Effect.fail(new SettingsDecodeError({
-      source: invalidSource,
-      path,
-      paths: snapshot.paths,
-      key,
-      cause: document[key],
-    }));
+    return Effect.fail(
+      new SettingsDecodeError({
+        source: invalidSource,
+        path,
+        paths: snapshot.paths,
+        key,
+        cause: document[key],
+      }),
+    );
   }
 
   const block = mergeBlockFromSnapshot(snapshot, key);
   return Schema.decodeUnknownEffect(schema)(block).pipe(
-    Effect.mapError((cause) => new SettingsDecodeError({
-      source: SettingsSource.Overlay,
-      path: `${snapshot.paths.global} + ${snapshot.paths.project}`,
-      paths: snapshot.paths,
-      key,
-      cause,
-    })),
+    Effect.mapError(
+      (cause) =>
+        new SettingsDecodeError({
+          source: SettingsSource.Overlay,
+          path: `${snapshot.paths.global} + ${snapshot.paths.project}`,
+          paths: snapshot.paths,
+          key,
+          cause,
+        }),
+    ),
   );
 }
 
-export function readSettingsBlock(key: string, cwd = process.cwd(), env: SettingsEnv = defaultSettingsEnv): SettingsBlock {
+export function readSettingsBlock(
+  key: string,
+  cwd = process.cwd(),
+  env: SettingsEnv = defaultSettingsEnv,
+): SettingsBlock {
   return Effect.runSync(readSettingsBlockEffect(key, cwd, env));
 }
 
-export function decodeSettingsBlockSync<S extends Schema.Constraint & { readonly DecodingServices: never }>(key: string, schema: S, cwd = process.cwd(), env: SettingsEnv = defaultSettingsEnv): S["Type"] {
+export function decodeSettingsBlockSync<
+  S extends Schema.Constraint & { readonly DecodingServices: never },
+>(key: string, schema: S, cwd = process.cwd(), env: SettingsEnv = defaultSettingsEnv): S["Type"] {
   return Effect.runSync(decodeSettingsBlockEffect(key, schema, cwd, env));
 }
 
-export function updateGlobalSettingsBlockEffect(key: string, patch: SettingsBlock, env: SettingsEnv = defaultSettingsEnv): Effect.Effect<void, SettingsError | SettingsWriteError> {
+export const updateGlobalSettingsBlockEffect = Effect.fnUntraced(function* (
+  key: string,
+  patch: SettingsBlock,
+  env: SettingsEnv = defaultSettingsEnv,
+): Effect.fn.Return<void, SettingsError | SettingsWriteError, Scope.Scope> {
   const path = env.globalSettingsPath();
-  const failure = (cause: unknown) => new SettingsWriteError({ path, message: `Could not update ${path}: ${cause instanceof Error ? cause.message : "settings write failed"}`, cause });
-  return Effect.scoped(Effect.gen(function* () {
-    yield* Effect.acquireRelease(
-      Effect.try({ try: () => {
+  const failure = (cause: unknown) =>
+    new SettingsWriteError({
+      path,
+      message: `Could not update ${path}: ${cause instanceof Error ? cause.message : "settings write failed"}`,
+      cause,
+    });
+  yield* Effect.acquireRelease(
+    Effect.try({
+      try: () => {
         mkdirSync(dirname(path), { recursive: true });
         return lockfile.lockSync(path, { realpath: false });
-      }, catch: failure }),
-      (release) => Effect.try({ try: release, catch: failure }).pipe(Effect.orDie),
-    );
-    yield* Effect.try({ try: () => {
+      },
+      catch: failure,
+    }),
+    (release) => Effect.try({ try: release, catch: failure }).pipe(Effect.orDie),
+  );
+  yield* Effect.try({
+    try: () => {
       if (lstatSync(path, { throwIfNoEntry: false })?.isSymbolicLink()) {
         throw new Error("The settings file is a symlink. Edit its managed source instead.");
       }
-    }, catch: failure });
-    const layer = yield* readSettingsDocumentEffect(path, SettingsSource.Global, env);
-    if (key in layer.document && !isObject(layer.document[key])) {
-      return yield* new SettingsDecodeError({ source: SettingsSource.Global, path, key, cause: layer.document[key] });
-    }
-    yield* Effect.try({ try: () => {
+    },
+    catch: failure,
+  });
+  const { document } = yield* readSettingsDocumentEffect(path, SettingsSource.Global, env);
+  if (key in document && !isObject(document[key])) {
+    return yield* new SettingsDecodeError({
+      source: SettingsSource.Global,
+      path,
+      key,
+      cause: document[key],
+    });
+  }
+  yield* Effect.try({
+    try: () => {
       const temporary = `${path}.${randomUUID()}.tmp`;
-      const document = { ...layer.document, [key]: { ...objectAt(layer.document, key), ...patch } };
+      const updated = { ...document, [key]: { ...objectAt(document, key), ...patch } };
       try {
-        writeFileSync(temporary, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600, flag: "wx" });
+        writeFileSync(temporary, `${JSON.stringify(updated, null, 2)}\n`, {
+          mode: 0o600,
+          flag: "wx",
+        });
         renameSync(temporary, path);
-      } finally { rmSync(temporary, { force: true }); }
-    }, catch: failure });
-  }));
-}
+      } finally {
+        rmSync(temporary, { force: true });
+      }
+    },
+    catch: failure,
+  });
+}, Effect.scoped);
 
 function objectAt(root: SettingsBlock, key: string): SettingsBlock {
   const value = root[key];
@@ -194,32 +258,52 @@ function invalidBlockSource(snapshot: SettingsSnapshot, key: string): SettingsSo
   return undefined;
 }
 
-function readSettingsDocumentEffect(path: string, source: SettingsSource, env: SettingsEnv): Effect.Effect<{ document: SettingsBlock; exists: boolean }, SettingsError> {
-  return Effect.flatMap(readOptionalFileEffect(path, source, env), (content): Effect.Effect<{ document: SettingsBlock; exists: boolean }, SettingsDecodeError> => {
-    if (content === null) return Effect.succeed({ document: {}, exists: false });
-    return Effect.map(decodeJsonObjectEffect(content, path, source), (document) => ({ document, exists: true }));
-  });
+function readSettingsDocumentEffect(
+  path: string,
+  source: SettingsSource,
+  env: SettingsEnv,
+): Effect.Effect<{ document: SettingsBlock; exists: boolean }, SettingsError> {
+  return Effect.flatMap(
+    readOptionalFileEffect(path, source, env),
+    (content): Effect.Effect<{ document: SettingsBlock; exists: boolean }, SettingsDecodeError> => {
+      if (content === null) return Effect.succeed({ document: {}, exists: false });
+      return Effect.map(decodeJsonObjectEffect(content, path, source), (document) => ({
+        document,
+        exists: true,
+      }));
+    },
+  );
 }
 
-function readOptionalFileEffect(path: string, source: SettingsSource, env: SettingsEnv): Effect.Effect<string | null, SettingsReadError> {
-  return Effect.catch(
+function readOptionalFileEffect(
+  path: string,
+  source: SettingsSource,
+  env: SettingsEnv,
+): Effect.Effect<string | null, SettingsReadError> {
+  return Effect.catchIf(
     Effect.try({
       try: () => env.readFile(path, "utf8"),
       catch: (cause) => new SettingsReadError({ source, path, cause }),
     }),
-    (error) => isMissingFileError(error.cause) ? Effect.succeed(null) : Effect.fail(error),
+    (error) => isMissingFileError(error.cause),
+    () => Effect.succeed(null),
   );
 }
 
-function decodeJsonObjectEffect(content: string, path: string, source: SettingsSource): Effect.Effect<SettingsBlock, SettingsDecodeError> {
+function decodeJsonObjectEffect(
+  content: string,
+  path: string,
+  source: SettingsSource,
+): Effect.Effect<SettingsBlock, SettingsDecodeError> {
   return Effect.flatMap(
     Effect.try({
       try: () => JSON.parse(content) as unknown,
       catch: (cause) => new SettingsDecodeError({ source, path, cause }),
     }),
-    (parsed) => Schema.decodeUnknownEffect(SettingsObjectSchema)(parsed).pipe(
-      Effect.mapError((cause) => new SettingsDecodeError({ source, path, cause })),
-    ),
+    (parsed) =>
+      Schema.decodeUnknownEffect(SettingsObjectSchema)(parsed).pipe(
+        Effect.mapError((cause) => new SettingsDecodeError({ source, path, cause })),
+      ),
   );
 }
 
