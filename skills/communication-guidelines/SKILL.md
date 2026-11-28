@@ -9,6 +9,10 @@ When drafting or reviewing a design document or architecture proposal, also read
 
 Use the terms readers encounter in the relevant code, interfaces, and documentation. Explain unfamiliar terms where they first matter, and distinguish concepts whose similar names could cause confusion. Follow the destination's spelling and terminology conventions.
 
+## Prose line wrapping
+
+Keep each prose paragraph on one source line and let the editor or renderer soft-wrap it. Do not insert fixed-width or sentence-per-line breaks unless the destination explicitly requires them. Preserve line breaks that carry meaning, such as list structure, addresses, poetry, and code.
+
 ## Procedures
 
 State prerequisites and the tested environment when they affect reproducibility. Distinguish tested support from assumptions about other environments.
