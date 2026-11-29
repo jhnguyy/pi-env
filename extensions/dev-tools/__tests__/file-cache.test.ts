@@ -100,9 +100,21 @@ describe("FileCache", () => {
     const cache = createCache();
 
     await expect(cache.readFile("/changing.ts")).resolves.toBeNull();
+    expect(fsMocks.readFile).not.toHaveBeenCalled();
     await expect(cache.readFile("/changing.ts")).resolves.toBe("now-small");
     expect(fsMocks.stat).toHaveBeenCalledTimes(2);
     expect(fsMocks.readFile).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips reading when stat fails and retries on the next lookup", async () => {
+    fsMocks.stat.mockRejectedValueOnce(new Error("stat failed"));
+    fsMocks.readFile.mockResolvedValue("ready");
+    const cache = createCache();
+
+    await expect(cache.readFile("/retry-stat.ts")).resolves.toBeNull();
+    expect(fsMocks.readFile).not.toHaveBeenCalled();
+    await expect(cache.readFile("/retry-stat.ts")).resolves.toBe("ready");
+    expect(fsMocks.stat).toHaveBeenCalledTimes(2);
   });
 
   it("retries a file after a read failure", async () => {
