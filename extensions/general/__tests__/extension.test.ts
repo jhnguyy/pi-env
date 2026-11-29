@@ -12,12 +12,13 @@ type SettledHandler = (event: AgentSettledEvent, context: ExtensionContext) => u
 function settledHandler(): SettledHandler {
   let handler: SettledHandler | undefined;
   const pi = {
+    registerToolRenderer() {},
     on(event: string, candidate: unknown) {
       if (event === AgentTools.PiEvent.AgentSettled) handler = candidate as SettledHandler;
     },
   };
 
-  agentNotificationExtension(pi as ExtensionAPI);
+  agentNotificationExtension(pi as unknown as ExtensionAPI);
   expect(handler).toBeTypeOf("function");
   return handler!;
 }
