@@ -21,8 +21,6 @@ Apply these ASD-STE100 practices without requiring the controlled dictionary or 
 - Use one technical term for one concept in context. Prefer the term readers see in the relevant code, interface, or documentation. Explain unfamiliar terms where they first matter. Keep exact commands, names, and quoted output unchanged.
 - Split a sentence when it asks the reader to follow multiple actions or claims. Keep the words that show cause, contrast, or order. Follow the destination’s spelling conventions.
 
-For example, replace “Validation completed successfully” with “The unit tests passed. I did not check the installed extension” when the reader needs to decide whether the change is ready to use.
-
 ## Prose line wrapping
 
 Keep each prose paragraph on one source line and let the editor or renderer soft-wrap it. Do not insert fixed-width or sentence-per-line breaks unless the destination explicitly requires them. Preserve line breaks that carry meaning, such as list structure, addresses, poetry, and code.
