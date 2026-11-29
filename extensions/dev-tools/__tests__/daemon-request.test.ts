@@ -1,4 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Effect } from "effect";
+import { LspBackendError, LspBackendErrorKind } from "../backend";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -208,6 +210,12 @@ describe("parsed daemon requests", () => {
           return read.promise;
         },
       });
+      const compatibilityCalls = [
+        vi.spyOn(backend, "ensureFile"),
+        vi.spyOn(backend, "lspRequest"),
+        vi.spyOn(fileCache, "expandToBlock"),
+        vi.spyOn(fileCache, "extractLines"),
+      ];
       const executeConcurrent = createDaemonRequestExecutor({
         backends: [backend],
         fileCache,
@@ -234,6 +242,7 @@ describe("parsed daemon requests", () => {
         );
         expect(started).toHaveLength(5);
         expect(started).toEqual(expect.arrayContaining(paths.slice(0, 5)));
+        for (const call of compatibilityCalls) expect(call).not.toHaveBeenCalled();
         expect(backend.lastSemanticRequest).toEqual({
           method: `textDocument/${action}`,
           itemCount: 5,
@@ -242,6 +251,43 @@ describe("parsed daemon requests", () => {
         for (const read of reads.values()) read.resolve("");
         await pending;
       }
+    },
+  );
+
+  it.each(["definition", "implementation"] as const)(
+    "preserves %s validation, preparation and LSP failures",
+    async (action) => {
+      expect(await execute(request(action, { ...position(), line: 0 }))).toMatchObject({
+        ok: false,
+        error: `positive integer line and character values required for ${action}`,
+      });
+      vi.spyOn(backend, "ensureFileEffect").mockReturnValueOnce(
+        Effect.fail(
+          new LspBackendError({
+            kind: LspBackendErrorKind.Document,
+            message: "document preparation failed",
+          }),
+        ),
+      );
+      expect(await execute(request(action, position()))).toEqual({
+        id: 41,
+        ok: false,
+        error: "document preparation failed",
+      });
+      backend.failures.set(`textDocument/${action}`, new Error("LSP request failed"));
+      expect(await execute(request(action, position()))).toEqual({
+        id: 41,
+        ok: false,
+        error: "LSP request failed",
+      });
+      backend.failures.clear();
+      backend.responses.set(`textDocument/${action}`, [
+        {
+          uri: pathToFileURL(join(root, "unavailable.ts")).href,
+          range: range(),
+        },
+      ]);
+      expect(result(await execute(request(action, position())), action).locations[0].body).toBe("");
     },
   );
 

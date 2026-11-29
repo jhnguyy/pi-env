@@ -87,24 +87,43 @@ export class FileCache {
    * Extract lines from a file (0-indexed start, 0-indexed inclusive end).
    * Returns null if the file can't be read.
    */
-  async extractLines(path: string, startLine: number, endLine: number): Promise<string | null> {
-    const entry = await this.readEntry(path);
+  extractLines(path: string, startLine: number, endLine: number): Promise<string | null> {
+    return Effect.runPromise(this.extractLinesEffect(path, startLine, endLine));
+  }
+
+  extractLinesEffect = Effect.fnUntraced(function* (
+    this: FileCache,
+    path: string,
+    startLine: number,
+    endLine: number,
+  ) {
+    const entry = yield* this.readEntryEffect(path);
     if (!entry?.content) return null;
     return entry.lines.slice(startLine, endLine + 1).join("\n");
-  }
+  });
 
   /**
    * Expand a range to include the full declaration block.
    * Starting from startLine (0-indexed), finds a reasonable end by looking for
    * matching braces. Returns the final 0-indexed end line.
    */
-  async expandToBlock(
+  expandToBlock(
     path: string,
     startLine: number,
     givenEndLine: number,
     maxLines = 30,
   ): Promise<number> {
-    const entry = await this.readEntry(path);
+    return Effect.runPromise(this.expandToBlockEffect(path, startLine, givenEndLine, maxLines));
+  }
+
+  expandToBlockEffect = Effect.fnUntraced(function* (
+    this: FileCache,
+    path: string,
+    startLine: number,
+    givenEndLine: number,
+    maxLines = 30,
+  ) {
+    const entry = yield* this.readEntryEffect(path);
     if (!entry?.content) return givenEndLine;
     const lines = entry.lines;
 
@@ -126,7 +145,7 @@ export class FileCache {
     }
 
     return Math.min(startLine + maxLines - 1, lines.length - 1);
-  }
+  });
 
   /** Invalidate a specific path after the file changes. */
   invalidate(path: string): void {
@@ -139,6 +158,10 @@ export class FileCache {
   }
 
   private readEntry(path: string): Promise<CacheEntry | null> {
-    return Effect.runPromise(Cache.get(this.cache, path).pipe(Effect.orElseSucceed(() => null)));
+    return Effect.runPromise(this.readEntryEffect(path));
+  }
+
+  private readEntryEffect(path: string): Effect.Effect<CacheEntry | null> {
+    return Cache.get(this.cache, path).pipe(Effect.orElseSucceed(() => null));
   }
 }

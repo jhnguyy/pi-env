@@ -33,7 +33,10 @@ process.stdin.on("data", (chunk) => {
     const message = JSON.parse(buffer.subarray(split + 4, end).toString("utf8"));
     buffer = buffer.subarray(end);
     if (message.id !== undefined) {
-      send({ jsonrpc: "2.0", id: message.id, result: message.method === "initialize" ? { capabilities: {} } : null });
+      const reply = message.method === "textDocument/implementation"
+        ? { error: { code: -32603, message: "native-request-failure-sentinel" } }
+        : { result: message.method === "initialize" ? { capabilities: {} } : null };
+      send({ jsonrpc: "2.0", id: message.id, ...reply });
     }
     if (message.method === "exit") process.exit(0);
   }
@@ -246,6 +249,17 @@ describe("dev-tools tooling telemetry", () => {
           character: 1,
         });
         expect(response).toMatchObject({ id: 1, ok: false });
+        for (const action of ["definition", "implementation"] as const) {
+          expect(
+            await sendDaemonRequest(socketPath, {
+              id: 5,
+              action,
+              path: privateFile,
+              line: 1,
+              character: 1,
+            }),
+          ).toMatchObject({ id: 5, ok: false });
+        }
         const unknown = await sendDaemonRequest(socketPath, {
           id: 2,
           action: unknownAction,
@@ -284,6 +298,21 @@ describe("dev-tools tooling telemetry", () => {
       error_kind: "response",
     });
     expect(backendSpan?.parentSpanContext?.spanId).toBe(hoverDaemonSpan?.spanContext().spanId);
+    for (const action of ["definition", "implementation"] as const) {
+      const parent = finished.find(
+        (span) => span.name === DevToolsSpanName.DaemonRequest && span.attributes.action === action,
+      );
+      const child = finished.find(
+        (span) =>
+          span.name === DevToolsSpanName.BackendRequest &&
+          span.attributes.method === `textDocument/${action}`,
+      );
+      expect(child?.parentSpanContext?.spanId).toBe(parent?.spanContext().spanId);
+      expect(parent?.attributes).toMatchObject({
+        outcome: "failure",
+        error_kind: action === "definition" ? "response" : "dispatch",
+      });
+    }
     expect(
       finished.find(
         (span) =>
@@ -294,7 +323,7 @@ describe("dev-tools tooling telemetry", () => {
       error_kind: "response",
     });
     const requestSpans = finished.filter((span) => span.name === DevToolsSpanName.DaemonRequest);
-    expect(requestSpans).toHaveLength(4);
+    expect(requestSpans).toHaveLength(6);
     expect(
       requestSpans.find((span) => span.attributes.action === "diagnostics")?.attributes,
     ).toMatchObject({
@@ -306,6 +335,13 @@ describe("dev-tools tooling telemetry", () => {
     ).toMatchObject({
       outcome: "success",
     });
-    assertSafeSpans(finished, [root, socketPath, pidPath, privateFile, unknownAction]);
+    assertSafeSpans(finished, [
+      root,
+      socketPath,
+      pidPath,
+      privateFile,
+      unknownAction,
+      "native-request-failure-sentinel",
+    ]);
   });
 });

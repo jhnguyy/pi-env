@@ -17,7 +17,9 @@ import type {
   LspResult,
   PublicLspAction,
 } from "./protocol";
-import type { HandlerDeps } from "./handlers";
+import type { Effect } from "effect";
+import type { LspBackendError } from "./backend";
+import type { HandlerDeps, HandlerFailure } from "./handlers";
 import type { ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
 import type { ToolResultRenderContext } from "../_shared/tool-render";
 import type { RenderTheme } from "./render-contracts";
@@ -28,7 +30,7 @@ import type { Text } from "@earendil-works/pi-tui";
 export type ActionHandler = (
   req: DaemonRequest,
   deps: HandlerDeps,
-) => Promise<DaemonResponse> | DaemonResponse;
+) => Effect.Effect<DaemonResponse, HandlerFailure | LspBackendError>;
 export type ResultFormatter = (result: any) => string;
 export type ResultRenderer = (
   result: any,
