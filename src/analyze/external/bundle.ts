@@ -27,6 +27,7 @@ interface PackageSideEffectsResult {
 interface PackageManifest {
   workspaces?: readonly string[];
   pi?: { extensions?: readonly string[] };
+  sideEffects?: PackageSideEffectsResult["sideEffects"];
 }
 
 const Strings = Schema.Array(Schema.String);
@@ -50,14 +51,14 @@ const decodeSideEffects = Schema.decodeUnknownResult(
 function readJsonOrEffect(path: string): Effect.Effect<unknown> {
   return Effect.tryPromise(() => readFile(path, "utf8")).pipe(
     Effect.map((text) => Result.getOrElse(decodeJson(text), () => undefined)),
-    Effect.catch(() => Effect.succeed(undefined)),
+    Effect.orElseSucceed(() => undefined),
   );
 }
 
 function fileExistsEffect(path: string): Effect.Effect<boolean> {
   return Effect.tryPromise(() => access(path)).pipe(
     Effect.as(true),
-    Effect.catch(() => Effect.succeed(false)),
+    Effect.orElseSucceed(() => false),
   );
 }
 
@@ -66,25 +67,29 @@ function extensionDirectoriesEffect(cwd: string): Effect.Effect<readonly string[
     Effect.map((entries) =>
       entries.filter((entry) => entry.isDirectory()).map((entry) => `extensions/${entry.name}`),
     ),
-    Effect.catch(() => Effect.succeed<readonly string[]>([])),
+    Effect.orElseSucceed(() => []),
   );
+}
+
+function manifestSideEffects(input: unknown): PackageSideEffectsResult["sideEffects"] {
+  const decoded = decodeSideEffects(input);
+  return Result.isSuccess(decoded) ? decoded.success.sideEffects : undefined;
 }
 
 function packageSideEffectsEffect(
   cwd: string,
   entryPoint: string,
+  rootSideEffects: PackageManifest["sideEffects"],
 ): Effect.Effect<PackageSideEffectsResult> {
-  return Effect.gen(function* () {
-    for (const [path, source] of [
-      [resolve(cwd, dirname(entryPoint), "package.json"), "package"],
-      [resolve(cwd, "package.json"), "root"],
-    ] as const) {
-      const value = decodeSideEffects(yield* readJsonOrEffect(path));
-      if (Result.isSuccess(value) && value.success.sideEffects !== undefined)
-        return { sideEffects: value.success.sideEffects, source };
-    }
-    return { source: "missing" };
-  });
+  return Effect.map(
+    readJsonOrEffect(resolve(cwd, dirname(entryPoint), "package.json")),
+    (input) => {
+      const sideEffects = manifestSideEffects(input);
+      if (sideEffects !== undefined) return { sideEffects, source: "package" };
+      if (rootSideEffects !== undefined) return { sideEffects: rootSideEffects, source: "root" };
+      return { source: "missing" };
+    },
+  );
 }
 
 function readConfiguredExternalsEffect(
@@ -101,12 +106,21 @@ function readPackageManifestEffect(cwd: string): Effect.Effect<PackageManifest> 
   return Effect.map(readJsonOrEffect(resolve(cwd, "package.json")), (input) => ({
     ...Result.getOrElse(decodeWorkspaces(input), () => ({})),
     ...Result.getOrElse(decodePi(input), () => ({})),
+    sideEffects: manifestSideEffects(input),
   }));
 }
 
 export function discoverExtensionEntrypointsEffect(cwd: string): Effect.Effect<readonly string[]> {
+  return Effect.flatMap(readPackageManifestEffect(cwd), (manifest) =>
+    discoverFromManifestEffect(cwd, manifest),
+  );
+}
+
+function discoverFromManifestEffect(
+  cwd: string,
+  manifest: PackageManifest,
+): Effect.Effect<readonly string[]> {
   return Effect.gen(function* () {
-    const manifest = yield* readPackageManifestEffect(cwd);
     const registered = [...(manifest.pi?.extensions ?? []), ...(manifest.workspaces ?? [])].filter(
       (extension) => /^extensions\/[^/]+$/.test(extension),
     );
@@ -129,7 +143,6 @@ export function discoverExtensionEntrypointsEffect(cwd: string): Effect.Effect<r
 }
 
 function scopedExtensionEntrypoints(
-  cwd: string,
   scope: Scope,
   allEntrypoints: readonly string[],
 ): readonly string[] {
@@ -216,59 +229,58 @@ function workerMetafileEffect(
     // The cleanup operation is best-effort. It matches the previous force-remove behavior.
     (outputDirectory) =>
       Effect.tryPromise(() => rm(outputDirectory, { recursive: true, force: true })).pipe(
-        Effect.catch(() => Effect.void),
+        Effect.ignore,
       ),
   );
 }
 
-export function bundleAnalyzerEffect(
+export const bundleAnalyzerEffect = Effect.fnUntraced(function* (
   cwd: string,
   scope: Scope,
   maxMemoryMb: number,
   timeoutMs: number = DEFAULT_EXTERNAL_TIMEOUT_MS,
   controls: BundleControls = {},
-): Effect.Effect<Finding[], AnalyzerRunError, ProcessService> {
-  return Effect.gen(function* () {
-    const entryPoints = scopedExtensionEntrypoints(
+): Effect.fn.Return<Finding[], AnalyzerRunError, ProcessService> {
+  const manifest = yield* readPackageManifestEffect(cwd);
+  const entryPoints = scopedExtensionEntrypoints(
+    scope,
+    yield* discoverFromManifestEffect(cwd, manifest),
+  );
+  if (entryPoints.length === 0) return [];
+  const { externals, configured } = yield* readConfiguredExternalsEffect(cwd);
+  const findings: Finding[] = [];
+  for (const entryPoint of entryPoints) {
+    if (controls.beforeEntry?.(entryPoint) === false) break;
+    const metafile = yield* workerMetafileEffect(
       cwd,
-      scope,
-      yield* discoverExtensionEntrypointsEffect(cwd),
+      entryPoint,
+      externals,
+      maxMemoryMb,
+      timeoutMs,
     );
-    const { externals, configured } = yield* readConfiguredExternalsEffect(cwd);
-    const findings: Finding[] = [];
-    for (const entryPoint of entryPoints) {
-      if (controls.beforeEntry?.(entryPoint) === false) break;
-      const metafile = yield* workerMetafileEffect(
-        cwd,
-        entryPoint,
+    const summary = normalizeBundleMetafile(metafile);
+    const sideEffects = yield* packageSideEffectsEffect(cwd, entryPoint, manifest.sideEffects);
+    findings.push({
+      id: "",
+      analyzer: AnalyzerName.Bundle,
+      kind: FindingKind.Bundle,
+      severity: Severity.Info,
+      message: `Bundle: ${summary.outputBytes} bytes, ${summary.inputCount} inputs (${summary.packageInputCount} package inputs)`,
+      location: { path: entryPoint, line: 1, column: 1 },
+      data: {
+        ...summary,
+        ...(sideEffects.sideEffects !== undefined
+          ? {
+              packageSideEffects: sideEffects.sideEffects,
+              treeShakeable: sideEffects.sideEffects === false,
+              sideEffectsSource: sideEffects.source,
+            }
+          : { sideEffectsSource: sideEffects.source }),
         externals,
-        maxMemoryMb,
-        timeoutMs,
-      );
-      const summary = normalizeBundleMetafile(metafile);
-      const sideEffects = yield* packageSideEffectsEffect(cwd, entryPoint);
-      findings.push({
-        id: "",
-        analyzer: AnalyzerName.Bundle,
-        kind: FindingKind.Bundle,
-        severity: Severity.Info,
-        message: `Bundle: ${summary.outputBytes} bytes, ${summary.inputCount} inputs (${summary.packageInputCount} package inputs)`,
-        location: { path: entryPoint, line: 1, column: 1 },
-        data: {
-          ...summary,
-          ...(sideEffects.sideEffects !== undefined
-            ? {
-                packageSideEffects: sideEffects.sideEffects,
-                treeShakeable: sideEffects.sideEffects === false,
-                sideEffectsSource: sideEffects.source,
-              }
-            : { sideEffectsSource: sideEffects.source }),
-          externals,
-          externalsConfigured: configured,
-        },
-      });
-      yield* Effect.yieldNow;
-    }
-    return findings;
-  });
-}
+        externalsConfigured: configured,
+      },
+    });
+    yield* Effect.yieldNow;
+  }
+  return findings;
+});
