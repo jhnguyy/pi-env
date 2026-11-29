@@ -1,22 +1,26 @@
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { it } from "@effect/vitest";
+import { Effect, Fiber, Result } from "effect";
+import { TestClock } from "effect/testing";
+import { describe, expect, onTestFinished, vi } from "vitest";
 
 import * as TempDir from "../../../src/testing/temp-dir";
 import { resolveNodeCommand } from "../../../src/process/platform";
-import { LspBackend } from "../backend";
+import { LspBackend, LspBackendErrorKind } from "../backend";
+import { LSP_INIT_TIMEOUT_MS, LSP_REQUEST_TIMEOUT_MS } from "../timeouts";
 
 const fixturePath = fileURLToPath(new URL("./controlled-lsp-fixture.ts", import.meta.url));
 
-function testBackend(countFile: string): LspBackend {
+function testBackend(countFile: string, ...fixtureArgs: string[]): LspBackend {
   return new LspBackend({
     mode: "lsp",
     name: "typescript",
     binaryName: "test-language-server",
     binaryArgs: [],
     launchCommand: resolveNodeCommand(),
-    launchArgs: [fixturePath, countFile],
+    launchArgs: [fixturePath, countFile, ...fixtureArgs],
     extensions: new Map([[".ts", "typescript"]]),
     rootMarkers: [],
     capabilities: {},
@@ -126,6 +130,105 @@ describe("LspBackend lifecycle", () => {
       expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
     }
   });
+
+  it.effect("times out a held request and ignores its late reply", () =>
+    Effect.gen(function* () {
+      const root = TempDir.forTestSync("pi-dev-tools-backend-");
+      const backend = testBackend(join(root, "starts"));
+      yield* Effect.acquireRelease(
+        Effect.promise(() => backend.ensureStarted()),
+        () => backend.shutdownEffect(),
+      );
+
+      const request = yield* backend
+        .lspRequestEffect("fixture/hold", {})
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Effect.yieldNow;
+      const held = yield* backend.lspRequestEffect("fixture/heldCount", {});
+      expect(held?.result).toBe(1);
+      yield* TestClock.adjust(LSP_REQUEST_TIMEOUT_MS - 1);
+      expect(request.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(1);
+      expect(yield* Fiber.join(request)).toEqual(
+        Result.fail(
+          expect.objectContaining({
+            kind: LspBackendErrorKind.Request,
+            message: "typescript LSP request timed out: fixture/hold",
+          }),
+        ),
+      );
+      expect(backend["pendingLsp"].size).toBe(0);
+
+      const release = yield* backend.lspRequestEffect("fixture/release", {});
+      expect(release?.result).toBe("released");
+    }),
+  );
+
+  it.effect(
+    "removes an interrupted wait and fails other pending requests when the server exits",
+    () =>
+      Effect.gen(function* () {
+        const root = TempDir.forTestSync("pi-dev-tools-backend-");
+        const backend = testBackend(join(root, "starts"));
+        yield* Effect.acquireRelease(
+          Effect.promise(() => backend.ensureStarted()),
+          () => backend.shutdownEffect(),
+        );
+
+        const abandoned = yield* backend
+          .lspRequestEffect("fixture/hold", {})
+          .pipe(Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect((yield* backend.lspRequestEffect("fixture/heldCount", {}))?.result).toBe(1);
+        yield* Fiber.interrupt(abandoned);
+        expect(backend["pendingLsp"].size).toBe(0);
+
+        const active = yield* backend
+          .lspRequestEffect("fixture/hold", {})
+          .pipe(Effect.result, Effect.forkChild);
+        yield* Effect.yieldNow;
+        expect((yield* backend.lspRequestEffect("fixture/heldCount", {}))?.result).toBe(2);
+        yield* backend.lspRequestEffect("fixture/exit", {}).pipe(Effect.ignore);
+        expect(yield* Fiber.join(active)).toEqual(
+          Result.fail(
+            expect.objectContaining({
+              kind: LspBackendErrorKind.ProcessExit,
+              message: "typescript LSP exited with code 7",
+            }),
+          ),
+        );
+        expect(backend["pendingLsp"].size).toBe(0);
+      }),
+  );
+
+  it.effect("times out initialization on its own deadline and releases the server", () =>
+    Effect.gen(function* () {
+      const root = TempDir.forTestSync("pi-dev-tools-backend-");
+      const starts = join(root, "starts");
+      const receipt = join(root, "initialize-received");
+      const backend = testBackend(starts, receipt);
+      yield* Effect.addFinalizer(() => backend.shutdownEffect());
+
+      const startup = yield* backend.ensureStartedEffect().pipe(Effect.result, Effect.forkChild);
+      yield* Effect.promise(() => vi.waitFor(() => expect(existsSync(receipt)).toBe(true)));
+      const pid = Number(readFileSync(starts, "utf8").trim());
+      yield* TestClock.adjust(LSP_INIT_TIMEOUT_MS - 1);
+      expect(startup.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust(1);
+
+      expect(yield* Fiber.join(startup)).toEqual(
+        Result.fail(
+          expect.objectContaining({
+            kind: LspBackendErrorKind.Initialize,
+            message: "typescript LSP initialize timed out",
+          }),
+        ),
+      );
+      expect(backend.isRunning).toBe(false);
+      expect(backend["pendingLsp"].size).toBe(0);
+      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    }),
+  );
 
   it("immediate shutdown rejects startup without reporting a running backend", async () => {
     const backend = new LspBackend({
