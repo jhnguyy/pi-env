@@ -11,7 +11,7 @@ import { createToolingTelemetryRuntime } from "../../../src/telemetry/tooling";
 import { LspBackend } from "../backend";
 import { LspDaemon } from "../daemon";
 import { parseResponse, serializeRequest } from "../protocol";
-import { DevToolsSpanName } from "../telemetry";
+import { DevToolsSpanName, withSafeDevToolsSpan } from "../telemetry";
 
 const SIMPLE_LSP = String.raw`
 let buffer = Buffer.alloc(0);
@@ -125,6 +125,35 @@ function assertSafeSpans(finished: ReadableSpan[], sentinels: string[]): void {
 }
 
 describe("dev-tools tooling telemetry", () => {
+  it("returns the original typed failure without exporting its message", async () => {
+    const finished: ReadableSpan[] = [];
+    const runtime = await telemetryRuntime(finished);
+    const failure = new Error("private-backend-failure-sentinel");
+
+    await withCleanup(
+      async () => {
+        const operation = withSafeDevToolsSpan(
+          runtime.diagnostics,
+          DevToolsSpanName.BackendRequest,
+          { operation: "request" },
+          Effect.fail(failure),
+          () => "backend_error",
+        );
+        const result = await Effect.runPromise(Effect.result(runtime.provide(operation)));
+        expect(result._tag === "Failure" && result.failure).toBe(failure);
+      },
+      () => Effect.runPromise(runtime.disposeEffect),
+    );
+
+    expect(finished).toHaveLength(1);
+    expect(finished[0]?.attributes).toEqual({
+      operation: "request",
+      outcome: "failure",
+      error_kind: "backend_error",
+    });
+    assertSafeSpans(finished, [failure.message]);
+  });
+
   it("emits backend lifecycle fields and excludes supplied path and parameter sentinels", async () => {
     const root = TempDir.forTestSync("dev-tools-secret-path-");
     const pathSentinel = join(root, "private-file.ts");

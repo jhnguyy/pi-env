@@ -61,9 +61,5 @@ export function withSafeDevToolsSpan<A, E>(
       ),
     ),
   );
-  return observed.pipe(
-    Effect.flatMap((result) =>
-      Result.isFailure(result) ? Effect.fail(result.failure) : Effect.succeed(result.success),
-    ),
-  );
+  return Effect.flatMap(observed, Effect.fromResult);
 }
