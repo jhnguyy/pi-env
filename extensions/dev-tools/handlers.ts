@@ -265,25 +265,25 @@ async function handleLocationAction(
   }
 
   const rawLocations = Array.isArray(lspRes.result) ? lspRes.result : [lspRes.result];
-  const locations: DefinitionLocation[] = [];
+  const locations: DefinitionLocation[] = await Promise.all(
+    rawLocations.slice(0, 5).map(async (loc): Promise<DefinitionLocation> => {
+      const defPath = uriToPath(loc.uri);
+      const startLine = loc.range.start.line;
+      const endLine = loc.range.end.line;
+      const expandedEnd = await deps.fileCache.expandToBlock(defPath, startLine, endLine, 30);
+      const body = (await deps.fileCache.extractLines(defPath, startLine, expandedEnd)) ?? "";
+      const bodyLines = body.split("\n");
+      const truncated = bodyLines.length > 30 ? bodyLines.length - 30 : 0;
 
-  for (const loc of rawLocations.slice(0, 5)) {
-    const defPath = uriToPath(loc.uri);
-    const startLine = loc.range.start.line;
-    const endLine = loc.range.end.line;
-    const expandedEnd = await deps.fileCache.expandToBlock(defPath, startLine, endLine, 30);
-    const body = (await deps.fileCache.extractLines(defPath, startLine, expandedEnd)) ?? "";
-    const bodyLines = body.split("\n");
-    const truncated = bodyLines.length > 30 ? bodyLines.length - 30 : 0;
-
-    locations.push({
-      relativePath: relativePath(ctx.projectRoot, defPath),
-      absolutePath: defPath,
-      line: startLine + 1,
-      body: bodyLines.slice(0, 30).join("\n"),
-      ...(truncated > 0 ? { truncatedLines: truncated } : {}),
-    });
-  }
+      return {
+        relativePath: relativePath(ctx.projectRoot, defPath),
+        absolutePath: defPath,
+        line: startLine + 1,
+        body: bodyLines.slice(0, 30).join("\n"),
+        ...(truncated > 0 ? { truncatedLines: truncated } : {}),
+      };
+    }),
+  );
 
   ctx.backend.recordSemanticResult(lspMethod, locations.length);
   if (locations.length === 0) return errorResponse(req.id, emptyMsg);
