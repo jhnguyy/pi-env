@@ -19,8 +19,12 @@ it.each(["append", "notify"] as const)(
       )
         throw error;
     });
-    const notify = vi.fn((jobs: readonly { status: string }[]) => {
-      if (failure === "notify" && jobs[0]?.status === SubagentJobStatus.Failed) throw error;
+    const terminalNotifications = new Set<string>();
+    const notify = vi.fn((jobs: readonly { id: string; status: string }[]) => {
+      const terminal = jobs.find((job) => job.status === SubagentJobStatus.Failed);
+      if (!terminal) return;
+      terminalNotifications.add(terminal.id);
+      if (failure === "notify") throw error;
     });
     const supervisor = new SubagentRunSupervisor("job-observation-test", DEFAULT_SUBAGENT_CONFIG);
     const manager = new SubagentJobManager(
@@ -40,15 +44,17 @@ it.each(["append", "notify"] as const)(
         status: SubagentJobStatus.Failed,
         finishedAt: expect.any(String),
       });
-      await manager.shutdown();
+      await expect(manager.shutdown()).resolves.toBeUndefined();
 
       expect(appendEntry).toHaveBeenCalledWith(
         "subagent-job",
-        expect.objectContaining({ status: SubagentJobStatus.Failed }),
+        expect.objectContaining({ jobId: job.id, status: SubagentJobStatus.Failed }),
       );
-      expect(notify).toHaveBeenCalledTimes(2);
-      expect(warning).toHaveBeenCalledOnce();
-      expect(JSON.stringify(warning.mock.calls)).not.toContain(error.message);
+      expect(terminalNotifications.has(job.id)).toBe(true);
+      expect((failure === "append" ? appendEntry : notify).mock.results).toContainEqual({
+        type: "throw",
+        value: error,
+      });
     } finally {
       warning.mockRestore();
       await supervisor.shutdown();

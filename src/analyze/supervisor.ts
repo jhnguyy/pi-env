@@ -171,7 +171,6 @@ async function runAnalyze(
   });
   const runId = randomUUID();
   const runStarted = Date.now();
-  let terminalRecorded = false;
 
   const record = (
     type: AnalyzeDiagnosticEventType,
@@ -181,33 +180,28 @@ async function runAnalyze(
       diagnostics.record(createAnalysisDiagnosticEvent(runId, Date.now(), type, attributes)),
     );
 
-  const finish = async (
+  const finish = (
     type:
       | typeof AnalyzeDiagnosticEventType.RunCompleted
       | typeof AnalyzeDiagnosticEventType.RunTerminated,
     outcome: AnalyzeOutcome,
     reason: AnalyzeTerminationReason,
     attributes: Readonly<Record<string, unknown>> = {},
-  ): Promise<void> => {
-    if (terminalRecorded) return;
-    terminalRecorded = true;
-    await record(type, {
+  ): Promise<void> =>
+    record(type, {
       outcome,
       termination_reason: reason,
       duration_ms: Date.now() - runStarted,
       ...attributes,
     });
-  };
 
-  const rejectIfInterrupted = async (): Promise<void> => {
-    const error = control.failure;
-    if (!control.interrupted || error === undefined) return;
+  const fail = async (failure: AnalyzeSupervisorError): Promise<never> => {
     await finish(
       AnalyzeDiagnosticEventType.RunTerminated,
-      error.kind === "cancelled" ? AnalyzeOutcome.Interrupted : AnalyzeOutcome.Failure,
-      terminationReason(error),
+      failure.kind === "cancelled" ? AnalyzeOutcome.Interrupted : AnalyzeOutcome.Failure,
+      terminationReason(failure),
     );
-    throw error;
+    throw failure;
   };
 
   const sendRequest = async (
@@ -231,26 +225,13 @@ async function runAnalyze(
     protocolState: AnalyzeProtocolState,
     trailingOutput: boolean,
   ): Promise<AnalysisResult> => {
-    const failure = control.failure;
-    if (failure !== undefined) {
-      await finish(
-        AnalyzeDiagnosticEventType.RunTerminated,
-        failure.kind === "cancelled" ? AnalyzeOutcome.Interrupted : AnalyzeOutcome.Failure,
-        terminationReason(failure),
-      );
-      throw failure;
-    }
+    if (control.failure !== undefined) return fail(control.failure);
     if (protocolState.phase !== AnalyzeProtocolPhase.Complete || trailingOutput) {
-      const error = (control.failure = new AnalyzeSupervisorError(
+      control.failure = new AnalyzeSupervisorError(
         "process",
         "analyze worker exited without a complete bounded result",
-      ));
-      await finish(
-        AnalyzeDiagnosticEventType.RunTerminated,
-        AnalyzeOutcome.Failure,
-        AnalyzeTerminationReason.Unknown,
       );
-      throw error;
+      return fail(control.failure);
     }
 
     const result = protocolState.result;
@@ -268,7 +249,7 @@ async function runAnalyze(
 
   const lifecycle = async (): Promise<AnalysisResult> => {
     await record(AnalyzeDiagnosticEventType.RunStarted, analysisRunAttributes(request));
-    if (control.interrupted) await rejectIfInterrupted();
+    if (control.failure !== undefined) return fail(control.failure);
 
     const node = env.PI_ENV_NODE_BIN ?? process.execPath;
     const processScope = Scope.makeUnsafe();
@@ -304,32 +285,23 @@ async function runAnalyze(
       );
       child = await acquisition;
     } catch {
-      const error = (control.failure ??= new AnalyzeSupervisorError(
+      const failure = (control.failure ??= new AnalyzeSupervisorError(
         "process",
         "failed to spawn analyze worker",
       ));
       await closeProcessScope().catch(() => undefined);
-      await rejectIfInterrupted();
-      await finish(
-        AnalyzeDiagnosticEventType.RunTerminated,
-        AnalyzeOutcome.Failure,
-        AnalyzeTerminationReason.Unknown,
-      );
-      throw error;
+      return fail(failure);
     }
 
     let pendingStdout = "";
     let stdoutBytes = 0;
     let stderrBytes = 0;
-    let stopping: Promise<void> | undefined;
     let protocolQueue: Promise<AnalyzeProtocolState> = Promise.resolve(initialProtocolState(runId));
 
     const stop = (kind: AnalyzeSupervisorError["kind"], message: string): Promise<void> => {
-      if (stopping !== undefined) return stopping;
       control.failure ??= new AnalyzeSupervisorError(kind, message);
       child.stdin?.destroy();
-      stopping = closeProcessScope().catch(() => undefined);
-      return stopping;
+      return closeProcessScope().catch(() => undefined);
     };
 
     child.once("error", () => {
@@ -381,9 +353,7 @@ async function runAnalyze(
 
     await waitForClose(child);
     await closeProcessScope().catch(() => undefined);
-    const protocolState = await protocolQueue;
-    if (stopping !== undefined) await stopping;
-    return settle(protocolState, pendingStdout.length > 0);
+    return settle(await protocolQueue, pendingStdout.length > 0);
   };
 
   try {

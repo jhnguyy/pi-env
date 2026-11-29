@@ -920,6 +920,14 @@ export class LspBackend {
       : detach;
   }
 
+  private stopBackendResourceEffect(resource: BackendResource): Effect.Effect<void> {
+    return Effect.gen({ self: this }, function* () {
+      // Only external stops join startup; startup failure releases its own resources.
+      if (resource.startup) yield* Fiber.interrupt(resource.startup);
+      yield* this.cleanupResourceEffect(resource);
+    });
+  }
+
   private resetCaches(): void {
     this.docManager.clear();
     this.diagnostics.clear();
@@ -980,8 +988,7 @@ export class LspBackend {
         if (state._tag === "starting") {
           yield* Deferred.fail(state.ready, error).pipe(Effect.ignore);
         }
-        if (state.resource.startup) yield* Fiber.interrupt(state.resource.startup);
-        yield* this.cleanupResourceEffect(state.resource);
+        yield* this.stopBackendResourceEffect(state.resource);
       }).pipe(Effect.onExit((exit) => this.finishStopping(stopping, exit)));
     }).pipe(Effect.uninterruptible);
   }
@@ -1022,8 +1029,7 @@ export class LspBackend {
         yield* this.failAllPendingEffect(
           backendError(LspBackendErrorKind.Shutdown, `${this.name} LSP shutdown`),
         );
-        if (stopping.resource.startup) yield* Fiber.interrupt(stopping.resource.startup);
-        yield* this.cleanupResourceEffect(stopping.resource);
+        yield* this.stopBackendResourceEffect(stopping.resource);
       }).pipe(
         Effect.ensuring(
           Effect.sync(() => {

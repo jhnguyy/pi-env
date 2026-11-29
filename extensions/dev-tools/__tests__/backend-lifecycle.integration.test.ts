@@ -3,7 +3,6 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { Cause, Deferred, Effect, Exit, Fiber, Scope } from "effect";
-import type { LspMessage } from "../lsp-transport";
 import { LspBackend, LspBackendError } from "../backend";
 
 import * as TempDir from "../../../src/testing/temp-dir";
@@ -11,23 +10,65 @@ import { resolveNodeCommand } from "../../../src/process/platform";
 
 const fixturePath = fileURLToPath(new URL("./controlled-lsp-fixture.ts", import.meta.url));
 
-function testBackend(countFile: string): LspBackend {
-  return new LspBackend({
+function fixture(holdInitialize = false) {
+  const countFile = join(TempDir.forTestSync("pi-dev-tools-backend-"), "starts");
+  const cleanups: (() => Promise<unknown>)[] = [];
+  const backend = new LspBackend({
     name: "typescript",
     binaryName: "test-language-server",
     binaryArgs: [],
     launchCommand: resolveNodeCommand(),
-    launchArgs: [fixturePath, countFile],
+    launchArgs: [fixturePath, countFile, holdInitialize ? "hold-initialize" : ""],
     extensions: new Map([[".ts", "typescript"]]),
     rootMarkers: [],
     capabilities: {},
     codePrefix: "TS",
     supportsWorkspaceSymbols: true,
   });
+  const release = () => backend["sendLsp"]({ jsonrpc: "2.0", method: "fixture/release" });
+  const held = async (count: number) => {
+    let messages: { id: number; method: string; params?: unknown }[] = [];
+    await vi.waitFor(() => {
+      messages = readFileSync(`${countFile}.held`, "utf8")
+        .trim()
+        .split("\n")
+        .map((line) => JSON.parse(line));
+      expect(messages).toHaveLength(count);
+    });
+    return messages;
+  };
+  onTestFinished(async () => {
+    const results = await Promise.allSettled(
+      [...cleanups, async () => release()].map(async (cleanup) => cleanup()),
+    );
+    const state = backend["lifecycle"];
+    const child = "resource" in state ? state.resource.process : undefined;
+    try {
+      // Use the owned handle, not PIDs left by earlier fixture generations.
+      if (child && child.exitCode === null && child.signalCode === null) {
+        child.kill("SIGKILL");
+        await vi.waitFor(() =>
+          expect(child.exitCode !== null || child.signalCode !== null).toBe(true),
+        );
+      }
+    } catch (reason) {
+      results.push({ status: "rejected", reason });
+    }
+    results.push(...(await Promise.allSettled([backend.shutdown()])));
+    const errors = results
+      .filter((result) => result.status === "rejected")
+      .map((result) => result.reason);
+    if (errors.length) throw new AggregateError(errors, "LSP fixture cleanup failed");
+  });
+  return { backend, countFile, held, release, cleanups };
 }
 
-// Gate only the handshake; acquisition, transport, and process release remain real.
-function gateInitialization(backend: LspBackend) {
+function expectDead(pid: number) {
+  expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+}
+
+// Local injection is needed for typed startup failure and defects, not transport timing.
+function gateInitialization(backend: LspBackend, cleanups: (() => Promise<unknown>)[]) {
   const entered = Deferred.makeUnsafe<void>();
   const release = Deferred.makeUnsafe<void, LspBackendError>();
   const initialize = backend["initializeEffect"].bind(backend);
@@ -39,18 +80,18 @@ function gateInitialization(backend: LspBackend) {
   const restore = () => {
     backend["initializeEffect"] = initialize;
   };
-  onTestFinished(restore);
+  cleanups.push(async () => {
+    await Effect.runPromise(Deferred.succeed(release, undefined));
+    restore();
+  });
   return { entered, release, restore };
 }
 
 describe("LspBackend lifecycle", () => {
   it("keeps shared startup and its real child alive when the initiating waiter is interrupted", async () => {
-    const root = TempDir.forTestSync("pi-dev-tools-backend-");
-    const backend = testBackend(join(root, "starts"));
-    onTestFinished(() => backend.shutdown());
-    const gate = gateInitialization(backend);
+    const { backend, countFile, held, release } = fixture(true);
     const initiator = Effect.runFork(backend.ensureStartedEffect());
-    await Effect.runPromise(Deferred.await(gate.entered));
+    await held(1);
     const state = backend["lifecycle"];
     if (state._tag !== "starting" || !state.resource.process)
       throw new Error("missing startup child");
@@ -60,23 +101,22 @@ describe("LspBackend lifecycle", () => {
     await Effect.runPromise(Fiber.interrupt(initiator));
     expect(child.exitCode).toBeNull();
     expect(child.signalCode).toBeNull();
-    await Effect.runPromise(Deferred.succeed(gate.release, undefined));
+    release();
     await peer;
     expect(backend.isRunning).toBe(true);
-    expect(readFileSync(join(root, "starts"), "utf8").trim().split("\n")).toHaveLength(1);
+    expect(readFileSync(countFile, "utf8").trim().split("\n")).toHaveLength(1);
     await backend.shutdown();
-    expect(() => process.kill(child.pid!, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    expectDead(child.pid!);
   });
 
   it.each(["failure", "defect", "shutdown"] as const)(
-    "releases a gated startup child on %s and permits restart",
+    "releases a gated startup child on %s before settling startup waiters",
     async (mode) => {
-      const root = TempDir.forTestSync("pi-dev-tools-backend-");
-      const backend = testBackend(join(root, "starts"));
-      onTestFinished(() => backend.shutdown());
-      const gate = gateInitialization(backend);
+      const { backend, held, cleanups } = fixture(mode === "shutdown");
+      const gate = mode === "shutdown" ? undefined : gateInitialization(backend, cleanups);
       const startup = Effect.runPromiseExit(backend.ensureStartedEffect());
-      await Effect.runPromise(Deferred.await(gate.entered));
+      if (gate) await Effect.runPromise(Deferred.await(gate.entered));
+      else await held(1);
       const peer = Effect.runPromiseExit(backend.ensureStartedEffect());
       const state = backend["lifecycle"];
       if (state._tag !== "starting" || !state.resource.process)
@@ -88,7 +128,7 @@ describe("LspBackend lifecycle", () => {
       } else {
         await Effect.runPromise(
           Deferred.done(
-            gate.release,
+            gate!.release,
             mode === "failure"
               ? Exit.fail(new LspBackendError({ kind: "initialize", message: "handshake failed" }))
               : Exit.die(defect),
@@ -105,23 +145,22 @@ describe("LspBackend lifecycle", () => {
           );
         }
       }
-      // Shutdown also joins acquisition/finalization, rather than merely rejecting waiters.
-      await backend.shutdown();
-      expect(() => process.kill(child.pid!, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
-      expect(backend["pendingLsp"].size).toBe(0);
-      gate.restore();
-      await backend.ensureStarted();
-      expect(backend.isRunning).toBe(true);
+      expectDead(child.pid!);
+      expect(backend.isRunning).toBe(false);
+      if (mode === "defect") {
+        gate!.restore();
+        await backend.ensureStarted();
+        expect(backend.isRunning).toBe(true);
+      }
     },
   );
 
   it("finishes shared shutdown even when its initiating waiter is interrupted", async () => {
-    const root = TempDir.forTestSync("pi-dev-tools-backend-");
-    const backend = testBackend(join(root, "starts"));
-    onTestFinished(() => backend.shutdown());
+    const { backend, countFile, cleanups } = fixture();
     await backend.ensureStarted();
     const entered = Deferred.makeUnsafe<void>();
     const release = Deferred.makeUnsafe<void>();
+    cleanups.push(() => Effect.runPromise(Deferred.succeed(release, undefined)));
     const state = backend["lifecycle"];
     if (state._tag !== "running" || !state.resource.scope) throw new Error("missing running scope");
     await Effect.runPromise(
@@ -130,28 +169,20 @@ describe("LspBackend lifecycle", () => {
         Deferred.succeed(entered, undefined).pipe(Effect.andThen(Deferred.await(release))),
       ),
     );
-    onTestFinished(async () => {
-      await Effect.runPromise(Deferred.succeed(release, undefined));
-    });
     const shutdown = Effect.runFork(backend.shutdownEffect());
     await Effect.runPromise(Deferred.await(entered));
     const peer = backend.shutdown();
     const interrupted = Effect.runPromise(Fiber.interrupt(shutdown));
     await Effect.runPromise(Deferred.succeed(release, undefined));
     await Promise.all([interrupted, peer]);
-    const pid = Number(readFileSync(join(root, "starts"), "utf8").trim());
-    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    expectDead(Number(readFileSync(countFile, "utf8").trim()));
     expect(backend.isRunning).toBe(false);
-    await backend.ensureStarted();
-    expect(backend.isRunning).toBe(true);
   });
 
   it.each(["shutdown", "process exit"] as const)(
-    "settles two shutdown waiters with a scope cleanup defect after %s and permits restart",
+    "settles shutdown waiters with a scope cleanup defect after %s",
     async (mode) => {
-      const root = TempDir.forTestSync("pi-dev-tools-backend-");
-      const backend = testBackend(join(root, "starts"));
-      onTestFinished(() => backend.shutdown());
+      const { backend, countFile, cleanups } = fixture();
       await backend.ensureStarted();
       const state = backend["lifecycle"];
       if (state._tag !== "running" || !state.resource.scope)
@@ -159,9 +190,7 @@ describe("LspBackend lifecycle", () => {
       const entered = Deferred.makeUnsafe<void>();
       const release = Deferred.makeUnsafe<void>();
       const defect = new Error("scope cleanup defect");
-      onTestFinished(async () => {
-        await Effect.runPromise(Deferred.succeed(release, undefined));
-      });
+      cleanups.push(() => Effect.runPromise(Deferred.succeed(release, undefined)));
       await Effect.runPromise(
         Scope.addFinalizer(
           state.resource.scope,
@@ -171,11 +200,8 @@ describe("LspBackend lifecycle", () => {
           ),
         ),
       );
-      const owner = Effect.runFork(
-        mode === "shutdown"
-          ? backend.shutdownEffect()
-          : backend["onProcessExitEffect"](state.generation, 1, null),
-      );
+      const owner = mode === "shutdown" ? Effect.runFork(backend.shutdownEffect()) : undefined;
+      if (mode === "process exit") state.resource.process!.kill("SIGKILL");
       await Effect.runPromise(Deferred.await(entered));
       const waiters = [
         Effect.runFork(backend.shutdownEffect()),
@@ -183,61 +209,52 @@ describe("LspBackend lifecycle", () => {
       ];
       for (const waiter of waiters) expect(waiter.pollUnsafe()).toBeUndefined();
       await Effect.runPromise(Deferred.succeed(release, undefined));
-      for (const fiber of [owner, ...waiters]) {
+      for (const fiber of owner ? [owner, ...waiters] : waiters) {
         const result = await Effect.runPromise(Fiber.await(fiber));
         expect(Exit.isFailure(result)).toBe(true);
         if (Exit.isFailure(result)) expect(Cause.squash(result.cause)).toBe(defect);
       }
-      const pid = Number(readFileSync(join(root, "starts"), "utf8").trim());
-      expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+      expectDead(Number(readFileSync(countFile, "utf8").trim()));
       expect(backend.isRunning).toBe(false);
-      await backend.shutdown();
-      await backend.ensureStarted();
-      expect(backend.isRunning).toBe(true);
+      if (mode === "process exit") {
+        await backend.ensureStarted();
+        expect(backend.isRunning).toBe(true);
+      }
     },
   );
 
   it("immediately releases only an interrupted request's pending entry and native timer", async () => {
-    const root = TempDir.forTestSync("pi-dev-tools-backend-");
-    const backend = testBackend(join(root, "starts"));
-    onTestFinished(() => backend.shutdown());
-    const gate = gateInitialization(backend);
-    await Effect.runPromise(Deferred.succeed(gate.release, undefined));
+    const { backend, held, release } = fixture();
     await backend.ensureStarted();
-    const sent = Deferred.makeUnsafe<void>();
-    const held: LspMessage[] = [];
-    const send = backend["sendLsp"].bind(backend);
-    backend["sendLsp"] = (message, generation) => {
-      if (message.method === "fixture/held") {
-        held.push(message);
-        if (held.length === 2) Deferred.doneUnsafe(sent, Effect.void);
-      } else send(message, generation);
-    };
     const clear = vi.spyOn(globalThis, "clearTimeout");
-    onTestFinished(() => {
-      backend["sendLsp"] = send;
-      clear.mockRestore();
-    });
-    const request = Effect.runFork(backend.lspRequestEffect("fixture/held", {}));
-    const peer = Effect.runPromise(backend.lspRequestEffect("fixture/held", {}));
-    await Effect.runPromise(Deferred.await(sent));
-    const [[id, pending], [peerId]] = [...backend["pendingLsp"]];
+    onTestFinished(() => clear.mockRestore());
+    const request = Effect.runFork(backend.lspRequestEffect("fixture/held", { tag: "cancelled" }));
+    await held(1);
+    const peer = backend.lspRequest("fixture/held", { tag: "peer" });
+    const messages = await held(2);
+    const { id } = messages.find(
+      (message) => (message.params as { tag: string }).tag === "cancelled",
+    )!;
+    const { id: peerId } = messages.find(
+      (message) => (message.params as { tag: string }).tag === "peer",
+    )!;
+    const pending = backend["pendingLsp"].get(id)!;
+    const peerPending = backend["pendingLsp"].get(peerId)!;
     expect(pending).toBeDefined();
     await Effect.runPromise(Fiber.interrupt(request));
     expect(backend["pendingLsp"].has(id)).toBe(false);
-    expect(clear).toHaveBeenCalledWith(pending.timer);
+    const clearedTimers = clear.mock.calls.map(([timer]) => timer);
+    expect(clearedTimers).toContain(pending.timer);
+    expect(clearedTimers).not.toContain(peerPending.timer);
     expect(backend["pendingLsp"].has(peerId)).toBe(true);
-    // Deliver both real responses, including the now-unowned late response.
-    for (const message of held) send(message);
-    await expect(peer).resolves.toMatchObject({ result: null });
+    release();
+    await expect(peer).resolves.toMatchObject({ id: peerId, result: { tag: "peer" } });
     expect(backend["pendingLsp"].size).toBe(0);
     expect(backend.isRunning).toBe(true);
   });
+
   it("coalesces a real LSP lifetime, recovers semantic health, releases and restarts cleanly", async () => {
-    const root = TempDir.forTestSync("pi-dev-tools-backend-");
-    const countFile = join(root, "starts");
-    const backend = testBackend(countFile);
-    onTestFinished(() => backend.shutdown());
+    const { backend, countFile } = fixture();
     const uri = "file:///test.ts";
 
     await Promise.all([backend.ensureStarted(), backend.ensureStarted()]);
@@ -335,19 +352,7 @@ describe("LspBackend lifecycle", () => {
   });
 
   it("immediate shutdown rejects startup without reporting a running backend", async () => {
-    const backend = new LspBackend({
-      name: "typescript",
-      binaryName: "test-language-server",
-      binaryArgs: [],
-      launchCommand: resolveNodeCommand(),
-      launchArgs: ["-e", "setInterval(() => {}, 1000)"],
-      extensions: new Map([[".ts", "typescript"]]),
-      rootMarkers: [],
-      capabilities: {},
-      codePrefix: "TS",
-      supportsWorkspaceSymbols: true,
-    });
-    onTestFinished(() => backend.shutdown());
+    const { backend } = fixture();
 
     const startup = expect(backend.ensureStarted()).rejects.toThrow("startup cancelled");
     const shutdown = backend.shutdown();

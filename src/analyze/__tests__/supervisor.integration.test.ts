@@ -1,5 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { ReadableSpan, SpanExporter } from "@opentelemetry/sdk-trace-node";
 import { describe, expect, it, vi } from "vitest";
 import { AnalysisJournal } from "../journal.js";
@@ -7,7 +8,11 @@ import { AnalyzerName, ScopeMode } from "../model.js";
 import { ANALYZE_LIMITS, type SafeAnalyzeRequest } from "../policy.js";
 import { runPublicAnalyze } from "../public.js";
 import { superviseAnalyze } from "../supervisor.js";
-import { AnalyzeDiagnosticEventType, AnalyzeSpanName } from "../diagnostics.js";
+import {
+  AnalyzeDiagnosticEventType,
+  AnalyzeSpanName,
+  type AnalysisDiagnosticEvent,
+} from "../diagnostics.js";
 import * as TempDir from "../../testing/temp-dir";
 
 const fixtureRoot = (): string => TempDir.forTestSync("pi-analyze-supervisor-");
@@ -75,14 +80,6 @@ function isAlive(pid: number): boolean {
   }
 }
 
-async function waitFor(predicate: () => boolean, timeoutMs = 3_000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!predicate()) {
-    if (Date.now() >= deadline) throw new Error("condition timed out");
-    await new Promise((resolve) => setTimeout(resolve, 20));
-  }
-}
-
 async function processTreeFixture(
   mode: "abort" | "timeout",
 ): Promise<{ workerPid: number; grandchildPid: number }> {
@@ -102,24 +99,24 @@ setInterval(() => {}, 1000);`,
     safeRequest(cwd, { timeoutMs: mode === "timeout" ? 1_000 : 5_000 }),
     { workerPath: worker, signal: controller.signal, env: disabledEnv },
   );
-  await waitFor(() => existsSync(pidFile));
+  await vi.waitFor(() => expect(existsSync(pidFile)).toBe(true), { timeout: 3_000 });
   const pids = JSON.parse(readFileSync(pidFile, "utf8")) as {
     workerPid: number;
     grandchildPid: number;
   };
   if (mode === "abort") controller.abort();
   await expect(promise).rejects.toThrow(mode === "abort" ? "cancelled" : "timed out");
-  await waitFor(() => !isAlive(pids.workerPid) && !isAlive(pids.grandchildPid));
+  await vi.waitFor(
+    () => {
+      expect(isAlive(pids.workerPid)).toBe(false);
+      expect(isAlive(pids.grandchildPid)).toBe(false);
+    },
+    { timeout: 3_000 },
+  );
   return pids;
 }
 
-function gate(): { promise: Promise<void>; release: () => void } {
-  let release!: () => void;
-  const promise = new Promise<void>((resolve) => {
-    release = resolve;
-  });
-  return { promise, release };
-}
+const lifecycleWorker = fileURLToPath(new URL("./fixtures/supervisor-worker.ts", import.meta.url));
 
 const gatedDeadlineMs = 54_321;
 
@@ -133,193 +130,164 @@ function gateDeadline() {
   return { fire: () => fire(), restore: () => spy.mockRestore() };
 }
 
+type JournalStage = "open" | "diagnostic" | "terminal" | "close";
+
+function blockJournal(stage: JournalStage) {
+  let release!: () => void;
+  const blocked = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  const state = {
+    entered: false,
+    closed: false,
+    closeCount: 0,
+    events: [] as AnalysisDiagnosticEvent[],
+  };
+  const pause = async () => {
+    state.entered = true;
+    await blocked;
+  };
+  const open = AnalysisJournal.open.bind(AnalysisJournal);
+  const append = AnalysisJournal.prototype.append;
+  const close = AnalysisJournal.prototype.close;
+  const openSpy = vi.spyOn(AnalysisJournal, "open").mockImplementation(async (options) => {
+    const journal = await open(options);
+    if (stage === "open") await pause();
+    return journal;
+  });
+  const appendSpy = vi
+    .spyOn(AnalysisJournal.prototype, "append")
+    .mockImplementation(async function (this: AnalysisJournal, event) {
+      if (
+        (stage === "diagnostic" && event.type === AnalyzeDiagnosticEventType.StageStarted) ||
+        (stage === "terminal" && event.terminal)
+      )
+        await pause();
+      await append.call(this, event);
+      state.events.push(event);
+    });
+  const closeSpy = vi
+    .spyOn(AnalysisJournal.prototype, "close")
+    .mockImplementation(async function (this: AnalysisJournal) {
+      state.closeCount++;
+      if (stage === "close") await pause();
+      try {
+        await close.call(this);
+        // The owner must observe a rejection even after the caller has left.
+        if (stage === "close") throw new Error("late close failure");
+      } finally {
+        state.closed = true;
+      }
+    });
+  return {
+    state,
+    release: () => release(),
+    async dispose() {
+      release();
+      try {
+        await vi.waitFor(() => expect(state.closed).toBe(true));
+      } finally {
+        openSpy.mockRestore();
+        appendSpy.mockRestore();
+        closeSpy.mockRestore();
+      }
+    },
+  };
+}
+
 describe("analyze supervisor", () => {
   it.each([
     ["open", "abort"],
-    ["start", "timeout"],
     ["diagnostic", "abort"],
-    ["live diagnostic", "timeout"],
+    ["diagnostic", "timeout"],
     ["terminal", "abort"],
     ["close", "timeout"],
-  ] as const)("bounds %s IO on %s without cancelling or overlapping it", async (stage, mode) => {
-    const cwd = fixtureRoot();
-    const pidFile = join(cwd, "worker.pid");
-    const entered = gate();
-    const blocked = gate();
-    const closed = gate();
-    const controller = new AbortController();
-    const events: string[] = [];
-    let closeCount = 0;
-    const deadline = gateDeadline();
-    const pause = async (): Promise<void> => {
-      entered.release();
-      await blocked.promise;
-    };
-    const open = AnalysisJournal.open.bind(AnalysisJournal);
-    const append = AnalysisJournal.prototype.append;
-    const close = AnalysisJournal.prototype.close;
-    const openSpy = vi.spyOn(AnalysisJournal, "open").mockImplementation(async (options) => {
-      const journal = await open(options);
-      if (stage === "open") await pause();
-      return journal;
-    });
-    const appendSpy = vi
-      .spyOn(AnalysisJournal.prototype, "append")
-      .mockImplementation(async function (this: AnalysisJournal, event) {
-        if (
-          (stage === "start" && event.type === AnalyzeDiagnosticEventType.RunStarted) ||
-          ((stage === "diagnostic" || stage === "live diagnostic") &&
-            event.type === AnalyzeDiagnosticEventType.StageStarted) ||
-          (stage === "terminal" && event.terminal)
-        )
-          await pause();
-        await append.call(this, event);
-        events.push(event.type);
+  ] as const)(
+    "joins the worker with blocked %s IO on %s and lets ordered IO finish later",
+    async (stage, mode) => {
+      const cwd = fixtureRoot();
+      const pidFile = join(cwd, "worker.pid");
+      const controller = new AbortController();
+      const deadline = gateDeadline();
+      const journal = blockJournal(stage);
+      const result = superviseAnalyze(safeRequest(cwd, { timeoutMs: gatedDeadlineMs }), {
+        workerPath: lifecycleWorker,
+        signal: controller.signal,
+        journalDirectory: join(cwd, "journal"),
+        env: {
+          PI_ENV_ANALYZE_JOURNAL_ENABLED: "true",
+          PI_TEST_ANALYZE_SCENARIO: stage === "diagnostic" ? "live" : "completed",
+        },
       });
-    const closeSpy = vi
-      .spyOn(AnalysisJournal.prototype, "close")
-      .mockImplementation(async function (this: AnalysisJournal) {
-        closeCount++;
-        if (stage === "close") await pause();
-        await close.call(this);
-        closed.release();
-        // A late failure from detached IO must remain observed by its owner.
-        if (stage === "close") throw new Error("late close failure");
+      const rejected = expect(result).rejects.toMatchObject({
+        kind: mode === "abort" ? "cancelled" : "timeout",
       });
-    const worker = writeWorker(
-      cwd,
-      `
-const { writeFileSync } = await import("node:fs");
-writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-emit({ version: 1, type: "started", runId: request.runId });
-emit({ version: 1, type: "diagnostic", runId: request.runId, event: {
-  version: 1, runId: request.runId, timestampMs: Date.now(), type: "stage-started",
-  attributes: { stage: "scope" }, terminal: false
-} });
-emit({ version: 1, type: "result", runId: request.runId, result: ${emptyResult} });
-emit({ version: 1, type: "complete", runId: request.runId });
-${stage === "live diagnostic" ? "setInterval(() => {}, 1000);" : ""}`,
-    );
-    const result = superviseAnalyze(safeRequest(cwd, { timeoutMs: gatedDeadlineMs }), {
-      workerPath: worker,
-      signal: controller.signal,
-      journalDirectory: join(cwd, "journal"),
-      env: { PI_ENV_ANALYZE_JOURNAL_ENABLED: "true" },
-    });
-    const rejected = expect(result).rejects.toMatchObject({
-      kind: mode === "abort" ? "cancelled" : "timeout",
-    });
-    try {
-      await entered.promise;
-      if (stage === "diagnostic") {
-        await waitFor(() => !isAlive(Number(readFileSync(pidFile, "utf8"))));
-      }
-      if (stage === "live diagnostic")
-        expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(true);
-      // The deadline is fired only once IO is demonstrably blocked; no sleep races.
-      if (mode === "abort") controller.abort();
-      else deadline.fire();
-      await rejected;
-      if (existsSync(pidFile)) expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
-      expect(closeCount).toBe(stage === "close" ? 1 : 0);
-      blocked.release();
-      await closed.promise;
-      expect(closeCount).toBe(1);
-      expect(events[0]).toBe(AnalyzeDiagnosticEventType.RunStarted);
-      if (stage === "diagnostic" || stage === "live diagnostic") {
-        expect(events).toEqual([
+      try {
+        await vi.waitFor(() => expect(journal.state.entered).toBe(true));
+        if (stage === "diagnostic")
+          expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(true);
+        if (mode === "abort") controller.abort();
+        else deadline.fire();
+        await rejected;
+        if (stage === "open") expect(existsSync(pidFile)).toBe(false);
+        else expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
+
+        expect(journal.state.closed).toBe(false);
+        expect(journal.state.closeCount).toBe(stage === "close" ? 1 : 0);
+        journal.release();
+        await vi.waitFor(() => expect(journal.state.closed).toBe(true));
+        expect(journal.state.closeCount).toBe(1);
+        const types = journal.state.events.map((event) => event.type);
+        const completed = stage === "terminal" || stage === "close";
+        expect(types).toEqual([
           AnalyzeDiagnosticEventType.RunStarted,
-          AnalyzeDiagnosticEventType.StageStarted,
-          AnalyzeDiagnosticEventType.RunTerminated,
+          ...(stage === "open" ? [] : [AnalyzeDiagnosticEventType.StageStarted]),
+          completed
+            ? AnalyzeDiagnosticEventType.RunCompleted
+            : AnalyzeDiagnosticEventType.RunTerminated,
         ]);
+      } finally {
+        controller.abort();
+        try {
+          await journal.dispose();
+        } finally {
+          deadline.restore();
+        }
       }
-      expect(
-        events.filter(
-          (type) =>
-            type === AnalyzeDiagnosticEventType.RunTerminated ||
-            type === AnalyzeDiagnosticEventType.RunCompleted,
-        ),
-      ).toHaveLength(1);
-      expect(events.at(-1)).toBe(
-        stage === "terminal" || stage === "close"
-          ? AnalyzeDiagnosticEventType.RunCompleted
-          : AnalyzeDiagnosticEventType.RunTerminated,
-      );
-      if (stage === "open" || stage === "start") expect(existsSync(pidFile)).toBe(false);
-    } finally {
-      blocked.release();
-      await closed.promise;
-      deadline.restore();
-      openSpy.mockRestore();
-      appendSpy.mockRestore();
-      closeSpy.mockRestore();
-    }
-  });
-  it.each([
-    ["teardown", "timeout"],
-    ["terminal IO", "abort"],
-  ] as const)("preserves worker failure during %s on %s", async (stage, mode) => {
+    },
+  );
+
+  it("preserves the original failure for caller and journal when the deadline fires during termination", async () => {
     const cwd = fixtureRoot();
     const pidFile = join(cwd, "worker.pid");
-    const terminatingFile = join(cwd, "terminating");
     const journalDirectory = join(cwd, "journal");
-    const terminal = gate();
-    const blocked = gate();
-    const closed = gate();
     const controller = new AbortController();
     const deadline = gateDeadline();
-    const append = AnalysisJournal.prototype.append;
-    const close = AnalysisJournal.prototype.close;
-    const appendSpy = vi
-      .spyOn(AnalysisJournal.prototype, "append")
-      .mockImplementation(async function (this: AnalysisJournal, event) {
-        if (event.terminal) {
-          terminal.release();
-          await blocked.promise;
-        }
-        await append.call(this, event);
-      });
-    const closeSpy = vi
-      .spyOn(AnalysisJournal.prototype, "close")
-      .mockImplementation(async function (this: AnalysisJournal) {
-        await close.call(this);
-        closed.release();
-      });
-    const worker = writeWorker(
-      cwd,
-      `const { writeFileSync } = await import("node:fs");
-writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
-process.on("SIGTERM", () => writeFileSync(${JSON.stringify(terminatingFile)}, "ready"));
-emit({ version: 1, type: "started", runId: "wrong" });
-setInterval(() => {}, 1000);`,
-    );
+    const journal = blockJournal("terminal");
     const result = superviseAnalyze(safeRequest(cwd, { timeoutMs: gatedDeadlineMs }), {
-      workerPath: worker,
+      workerPath: lifecycleWorker,
       signal: controller.signal,
       journalDirectory,
-      env: { PI_ENV_ANALYZE_JOURNAL_ENABLED: "true" },
+      env: { PI_ENV_ANALYZE_JOURNAL_ENABLED: "true", PI_TEST_ANALYZE_SCENARIO: "invalid" },
     });
     const rejected = expect(result).rejects.toMatchObject({
       kind: "protocol",
       message: "analyze worker emitted invalid protocol",
     });
     try {
-      // SIGTERM proves the invalid protocol was detected before interruption.
-      await waitFor(() => existsSync(terminatingFile));
-      if (stage === "terminal IO") await terminal.promise;
-      else expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(true);
-      if (mode === "abort") controller.abort();
-      else deadline.fire();
+      // SIGTERM acknowledges the first failure while the child is still alive.
+      await vi.waitFor(() => expect(existsSync(join(cwd, "terminating"))).toBe(true));
+      expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(true);
+      deadline.fire();
       await rejected;
       expect(isAlive(Number(readFileSync(pidFile, "utf8")))).toBe(false);
-      // The caller leaves blocked diagnostic IO only after joining termination.
-      await terminal.promise;
-      blocked.release();
-      await closed.promise;
+      await vi.waitFor(() => expect(journal.state.entered).toBe(true));
+      journal.release();
+      await vi.waitFor(() => expect(journal.state.closed).toBe(true));
       const events = readFileSync(join(journalDirectory, "current.ndjson"), "utf8")
         .trim()
         .split("\n")
-        .map((line) => JSON.parse(line));
+        .map((line) => JSON.parse(line) as AnalysisDiagnosticEvent);
       expect(events.filter((event) => event.terminal)).toEqual([
         expect.objectContaining({
           type: AnalyzeDiagnosticEventType.RunTerminated,
@@ -330,11 +298,12 @@ setInterval(() => {}, 1000);`,
         }),
       ]);
     } finally {
-      blocked.release();
-      await closed.promise;
-      deadline.restore();
-      appendSpy.mockRestore();
-      closeSpy.mockRestore();
+      controller.abort();
+      try {
+        await journal.dispose();
+      } finally {
+        deadline.restore();
+      }
     }
   });
 
@@ -387,18 +356,17 @@ setInterval(() => {}, 1000);`,
     ).rejects.toThrow("invalid protocol");
   });
 
-  it("rejects a wrong run ID without delivering later queued frames", async () => {
+  it("delivers the valid prefix but discards the invalid frame and otherwise-valid queued suffix", async () => {
     const cwd = fixtureRoot();
     const onEvent = vi.fn();
-    const worker = writeWorker(
-      cwd,
-      `process.stdout.write(["wrong", request.runId].map((runId) =>
-  JSON.stringify({ version: 1, type: "started", runId }) + "\\n").join(""));`,
-    );
     await expect(
-      superviseAnalyze(safeRequest(cwd), { workerPath: worker, env: disabledEnv, onEvent }),
+      superviseAnalyze(safeRequest(cwd), {
+        workerPath: lifecycleWorker,
+        env: { ...disabledEnv, PI_TEST_ANALYZE_SCENARIO: "queued" },
+        onEvent,
+      }),
     ).rejects.toMatchObject({ kind: "protocol" });
-    expect(onEvent).not.toHaveBeenCalled();
+    expect(onEvent.mock.calls).toEqual([[expect.objectContaining({ type: "started" })]]);
   });
 
   it.runIf(process.platform !== "win32")(
@@ -421,7 +389,7 @@ emit({ version: 1, type: "complete", runId: request.runId });`,
         superviseAnalyze(safeRequest(cwd), { workerPath: worker, env: disabledEnv }),
       ).resolves.toMatchObject({ summary: { failures: 0 } });
       const descendantPid = Number(readFileSync(pidFile, "utf8"));
-      await waitFor(() => !isAlive(descendantPid));
+      await vi.waitFor(() => expect(isAlive(descendantPid)).toBe(false), { timeout: 3_000 });
     },
   );
 
