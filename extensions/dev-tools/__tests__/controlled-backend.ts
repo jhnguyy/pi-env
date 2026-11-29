@@ -1,4 +1,6 @@
 import { pathToFileURL } from "node:url";
+import { Effect } from "effect";
+import { LspBackendError, LspBackendErrorKind } from "../backend";
 import type { HandlerBackend } from "../handlers";
 import type { DiagnosticItem } from "../protocol";
 import type { LspMessage } from "../lsp-transport";
@@ -26,9 +28,14 @@ export class ControlledBackend implements HandlerBackend {
   handles(path: string): boolean {
     return path.endsWith(this.extension);
   }
-  async ensureFile(path: string): Promise<string> {
-    this.opened.push(path);
-    return pathToFileURL(path).href;
+  ensureFile(path: string): Promise<string> {
+    return Effect.runPromise(this.ensureFileEffect(path));
+  }
+  ensureFileEffect(path: string): Effect.Effect<string, LspBackendError> {
+    return Effect.sync(() => {
+      this.opened.push(path);
+      return pathToFileURL(path).href;
+    });
   }
   async ensureReady(): Promise<void> {}
   getProjectRoot(): string {
@@ -38,6 +45,19 @@ export class ControlledBackend implements HandlerBackend {
     return undefined;
   }
   async lspRequest(method: string, params: unknown): Promise<LspMessage> {
+    return this.respond(method, params);
+  }
+  lspRequestEffect(method: string, params: unknown): Effect.Effect<LspMessage, LspBackendError> {
+    return Effect.try({
+      try: () => this.respond(method, params),
+      catch: (cause) =>
+        new LspBackendError({
+          kind: LspBackendErrorKind.Request,
+          message: cause instanceof Error ? cause.message : "Unknown error",
+        }),
+    });
+  }
+  private respond(method: string, params: unknown): LspMessage {
     this.requests.push({ method, params });
     if (this.failures.has(method)) throw this.failures.get(method);
     return { jsonrpc: "2.0", id: 1, result: this.responses.get(method) ?? null };

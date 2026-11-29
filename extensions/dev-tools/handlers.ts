@@ -1,5 +1,6 @@
 /** Keep LSP handlers separate from the socket lifecycle so tests can call the protocol behavior directly. */
 
+import { Data, Effect, Result } from "effect";
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
 import { uriToPath, toZeroBased, relativePath, symbolKindLabel } from "./utils";
@@ -23,7 +24,7 @@ import type {
   SymbolsResult,
   StatusResult,
 } from "./protocol";
-import type { LspBackend } from "./backend";
+import type { LspBackend, LspBackendError } from "./backend";
 import type { LspMessage } from "./lsp-transport";
 import { applyWorkspaceEdit } from "./workspace-edit";
 
@@ -35,6 +36,8 @@ export type HandlerBackend = Pick<
   | "projectRoots"
   | "openUris"
   | "ensureFile"
+  | "ensureFileEffect"
+  | "lspRequestEffect"
   | "ensureReady"
   | "getProjectRoot"
   | "getDocumentSnapshot"
@@ -68,6 +71,19 @@ export interface RenameHandlerDeps {
   fileCache: Pick<FileCache, "invalidate">;
 }
 
+export class HandlerFailure extends Data.TaggedError("HandlerFailure")<{
+  readonly cause: unknown;
+}> {}
+
+export function handlerFailure(cause: unknown): HandlerFailure {
+  return new HandlerFailure({ cause });
+}
+
+export function handlerErrorMessage(error: unknown): string {
+  const cause = error instanceof HandlerFailure ? error.cause : error;
+  return cause instanceof Error ? cause.message : "Unknown error";
+}
+
 interface RequestContext<Backend extends RenameBackend = HandlerBackend> {
   backend: Backend;
   uri: string;
@@ -75,11 +91,7 @@ interface RequestContext<Backend extends RenameBackend = HandlerBackend> {
   projectRoot: string;
 }
 
-async function prepareRequest<Backend extends RenameBackend>(
-  req: DaemonRequest,
-  deps: { getBackend(filePath: string): Backend },
-  action: string,
-): Promise<RequestContext<Backend>> {
+function requestPosition(req: DaemonRequest, action: string) {
   if (!req.path || req.line == null || req.character == null) {
     throw new Error(`path, line, and character required for ${action}`);
   }
@@ -92,12 +104,40 @@ async function prepareRequest<Backend extends RenameBackend>(
   ) {
     throw new Error(`positive integer line and character values required for ${action}`);
   }
-  const backend = deps.getBackend(req.path);
-  const uri = await backend.ensureFile(req.path);
-  const pos = toZeroBased(req.line, req.character);
-  const projectRoot = backend.getProjectRoot(req.path);
+  return { path: req.path, pos: toZeroBased(req.line, req.character) };
+}
+
+async function prepareRequest<Backend extends RenameBackend>(
+  req: DaemonRequest,
+  deps: { getBackend(filePath: string): Backend },
+  action: string,
+): Promise<RequestContext<Backend>> {
+  const { path, pos } = requestPosition(req, action);
+  const backend = deps.getBackend(path);
+  const uri = await backend.ensureFile(path);
+  const projectRoot = backend.getProjectRoot(path);
   return { backend, uri, pos, projectRoot };
 }
+
+const prepareLocationRequest = Effect.fnUntraced(function* (
+  req: DaemonRequest,
+  deps: HandlerDeps,
+  action: string,
+) {
+  const { path, pos, backend } = yield* Effect.try({
+    try: () => {
+      const position = requestPosition(req, action);
+      return { ...position, backend: deps.getBackend(position.path) };
+    },
+    catch: handlerFailure,
+  });
+  const uri = yield* backend.ensureFileEffect(path);
+  const projectRoot = yield* Effect.try({
+    try: () => backend.getProjectRoot(path),
+    catch: handlerFailure,
+  });
+  return { backend, uri, pos, projectRoot };
+});
 
 const BULK_OPEN_CONCURRENCY = 4;
 
@@ -240,21 +280,18 @@ export async function handleHover(req: DaemonRequest, deps: HandlerDeps): Promis
   } as HoverResult);
 }
 
-async function handleLocationAction(
+const handleLocationAction = Effect.fnUntraced(function* (
   req: DaemonRequest,
   deps: HandlerDeps,
   action: "definition" | "implementation",
   lspMethod: string,
   emptyMsg: string,
-): Promise<DaemonResponse> {
-  let ctx: RequestContext;
-  try {
-    ctx = await prepareRequest(req, deps, action);
-  } catch (e) {
-    return errorResponse(req.id, (e as Error).message);
-  }
-
-  const lspRes = await ctx.backend.lspRequest(lspMethod, {
+): Effect.fn.Return<DaemonResponse, HandlerFailure | LspBackendError> {
+  const prepared = yield* Effect.result(prepareLocationRequest(req, deps, action));
+  if (Result.isFailure(prepared))
+    return errorResponse(req.id, handlerErrorMessage(prepared.failure));
+  const ctx = prepared.success;
+  const lspRes = yield* ctx.backend.lspRequestEffect(lspMethod, {
     textDocument: { uri: ctx.uri },
     position: ctx.pos,
   });
@@ -264,26 +301,41 @@ async function handleLocationAction(
     return errorResponse(req.id, emptyMsg);
   }
 
-  const rawLocations = Array.isArray(lspRes.result) ? lspRes.result : [lspRes.result];
-  const locations: DefinitionLocation[] = [];
-
-  for (const loc of rawLocations.slice(0, 5)) {
-    const defPath = uriToPath(loc.uri);
-    const startLine = loc.range.start.line;
-    const endLine = loc.range.end.line;
-    const expandedEnd = await deps.fileCache.expandToBlock(defPath, startLine, endLine, 30);
-    const body = (await deps.fileCache.extractLines(defPath, startLine, expandedEnd)) ?? "";
-    const bodyLines = body.split("\n");
-    const truncated = bodyLines.length > 30 ? bodyLines.length - 30 : 0;
-
-    locations.push({
-      relativePath: relativePath(ctx.projectRoot, defPath),
-      absolutePath: defPath,
-      line: startLine + 1,
-      body: bodyLines.slice(0, 30).join("\n"),
-      ...(truncated > 0 ? { truncatedLines: truncated } : {}),
-    });
-  }
+  const selected = yield* Effect.try({
+    try: () => {
+      const raw = Array.isArray(lspRes.result) ? lspRes.result : [lspRes.result];
+      return raw.slice(0, 5).map((loc) => ({
+        defPath: uriToPath(loc.uri),
+        startLine: loc.range.start.line,
+        endLine: loc.range.end.line,
+      }));
+    },
+    catch: handlerFailure,
+  });
+  const locations = yield* Effect.forEach(
+    selected,
+    ({ defPath, startLine, endLine }) =>
+      Effect.gen(function* () {
+        const expandedEnd = yield* deps.fileCache.expandToBlockEffect(
+          defPath,
+          startLine,
+          endLine,
+          30,
+        );
+        const body =
+          (yield* deps.fileCache.extractLinesEffect(defPath, startLine, expandedEnd)) ?? "";
+        const bodyLines = body.split("\n");
+        const truncated = bodyLines.length > 30 ? bodyLines.length - 30 : 0;
+        return {
+          relativePath: relativePath(ctx.projectRoot, defPath),
+          absolutePath: defPath,
+          line: startLine + 1,
+          body: bodyLines.slice(0, 30).join("\n"),
+          ...(truncated > 0 ? { truncatedLines: truncated } : {}),
+        } satisfies DefinitionLocation;
+      }),
+    { concurrency: 5 },
+  );
 
   ctx.backend.recordSemanticResult(lspMethod, locations.length);
   if (locations.length === 0) return errorResponse(req.id, emptyMsg);
@@ -295,12 +347,12 @@ async function handleLocationAction(
     character: req.character,
     locations,
   } as DefinitionResult | ImplementationResult);
-}
+});
 
-export async function handleDefinition(
+export function handleDefinition(
   req: DaemonRequest,
   deps: HandlerDeps,
-): Promise<DaemonResponse> {
+): Effect.Effect<DaemonResponse, HandlerFailure | LspBackendError> {
   return handleLocationAction(
     req,
     deps,
@@ -310,10 +362,10 @@ export async function handleDefinition(
   );
 }
 
-export async function handleImplementation(
+export function handleImplementation(
   req: DaemonRequest,
   deps: HandlerDeps,
-): Promise<DaemonResponse> {
+): Effect.Effect<DaemonResponse, HandlerFailure | LspBackendError> {
   return handleLocationAction(
     req,
     deps,

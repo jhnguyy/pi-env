@@ -1,5 +1,5 @@
 import { it } from "@effect/vitest";
-import { Deferred, Effect, Ref } from "effect";
+import { Deferred, Effect, Fiber, Ref } from "effect";
 import { beforeEach, describe, expect, vi } from "vitest";
 import { FileCache, MAX_FILE_SIZE_BYTES, type FileCacheFileSystem } from "../file-cache";
 
@@ -59,7 +59,7 @@ describe("FileCache", () => {
     expect(await cache.readFile("/b.ts")).toBe("b:two");
   });
 
-  it.effect("shares one in-flight lookup between concurrent reads of the same path", () =>
+  it.effect("keeps a shared lookup alive when its native waiter is interrupted", () =>
     Effect.gen(function* () {
       const context = yield* Effect.context();
       const runPromise = Effect.runPromiseWith(context);
@@ -78,15 +78,14 @@ describe("FileCache", () => {
       );
       const cache = createCache();
 
-      const first = cache.readFile("/shared.ts");
+      const first = yield* cache.extractLinesEffect("/shared.ts", 0, 0).pipe(Effect.forkChild);
       yield* Deferred.await(lookupStarted);
       const second = cache.readFile("/shared.ts");
+      yield* Effect.yieldNow;
+      yield* Fiber.interrupt(first);
       yield* Deferred.succeed(releaseLookup, undefined);
 
-      expect(yield* Effect.promise(() => Promise.all([first, second]))).toEqual([
-        "shared",
-        "shared",
-      ]);
+      expect(yield* Effect.promise(() => second)).toBe("shared");
       expect(yield* Ref.get(lookupCount)).toBe(1);
       expect(fsMocks.stat).toHaveBeenCalledTimes(1);
     }),

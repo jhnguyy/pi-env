@@ -1,4 +1,6 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import { Effect } from "effect";
+import { LspBackendError, LspBackendErrorKind } from "../backend";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pathToFileURL } from "node:url";
@@ -182,6 +184,110 @@ describe("parsed daemon requests", () => {
         line: 1,
         body: "interface User {\n  name: string;\n  age: number;\n}",
       });
+    },
+  );
+
+  it.each(["definition", "implementation"] as const)(
+    "overlaps up to five %s source reads while preserving location order",
+    async (action) => {
+      const paths = Array.from({ length: 6 }, (_, i) => join(root, `target-${i}.ts`));
+      const reads = new Map(
+        paths.slice(0, 5).map((path) => {
+          let resolve!: (content: string) => void;
+          const promise = new Promise<string>((done) => {
+            resolve = done;
+          });
+          return [path, { promise, resolve }] as const;
+        }),
+      );
+      const started: string[] = [];
+      const fileCache = new FileCache({
+        stat: async () => ({ size: 100 }),
+        readFile: async (path) => {
+          started.push(path);
+          const read = reads.get(path);
+          if (!read) throw new Error(`Unexpected source read: ${path}`);
+          return read.promise;
+        },
+      });
+      const compatibilityCalls = [
+        vi.spyOn(backend, "ensureFile"),
+        vi.spyOn(backend, "lspRequest"),
+        vi.spyOn(fileCache, "expandToBlock"),
+        vi.spyOn(fileCache, "extractLines"),
+      ];
+      const executeConcurrent = createDaemonRequestExecutor({
+        backends: [backend],
+        fileCache,
+        getIdleMs: () => 0,
+      });
+      backend.responses.set(
+        `textDocument/${action}`,
+        paths.map((path) => ({ uri: pathToFileURL(path).href, range: range() })),
+      );
+
+      const pending = executeConcurrent(request(action, position()));
+      try {
+        await vi.waitFor(() => expect(started).toHaveLength(5));
+        for (const i of [4, 2, 3, 1, 0]) reads.get(paths[i])!.resolve(`const target${i} = ${i};`);
+
+        const response = result(await pending, action);
+        expect(
+          response.locations.map(({ absolutePath, body }) => ({ absolutePath, body })),
+        ).toEqual(
+          paths.slice(0, 5).map((absolutePath, i) => ({
+            absolutePath,
+            body: `const target${i} = ${i};`,
+          })),
+        );
+        expect(started).toHaveLength(5);
+        expect(started).toEqual(expect.arrayContaining(paths.slice(0, 5)));
+        for (const call of compatibilityCalls) expect(call).not.toHaveBeenCalled();
+        expect(backend.lastSemanticRequest).toEqual({
+          method: `textDocument/${action}`,
+          itemCount: 5,
+        });
+      } finally {
+        for (const read of reads.values()) read.resolve("");
+        await pending;
+      }
+    },
+  );
+
+  it.each(["definition", "implementation"] as const)(
+    "preserves %s validation, preparation and LSP failures",
+    async (action) => {
+      expect(await execute(request(action, { ...position(), line: 0 }))).toMatchObject({
+        ok: false,
+        error: `positive integer line and character values required for ${action}`,
+      });
+      vi.spyOn(backend, "ensureFileEffect").mockReturnValueOnce(
+        Effect.fail(
+          new LspBackendError({
+            kind: LspBackendErrorKind.Document,
+            message: "document preparation failed",
+          }),
+        ),
+      );
+      expect(await execute(request(action, position()))).toEqual({
+        id: 41,
+        ok: false,
+        error: "document preparation failed",
+      });
+      backend.failures.set(`textDocument/${action}`, new Error("LSP request failed"));
+      expect(await execute(request(action, position()))).toEqual({
+        id: 41,
+        ok: false,
+        error: "LSP request failed",
+      });
+      backend.failures.clear();
+      backend.responses.set(`textDocument/${action}`, [
+        {
+          uri: pathToFileURL(join(root, "unavailable.ts")).href,
+          range: range(),
+        },
+      ]);
+      expect(result(await execute(request(action, position())), action).locations[0].body).toBe("");
     },
   );
 
