@@ -268,10 +268,10 @@ async function runAnalyze(
 
   const lifecycle = async (): Promise<AnalysisResult> => {
     await record(AnalyzeDiagnosticEventType.RunStarted, analysisRunAttributes(request));
-    await rejectIfInterrupted();
+    if (control.interrupted) await rejectIfInterrupted();
 
     const node = env.PI_ENV_NODE_BIN ?? process.execPath;
-    const processScope = await Effect.runPromise(Scope.make());
+    const processScope = Scope.makeUnsafe();
     let acquisition: Promise<ChildProcess> | undefined;
     let processScopeClosed: Promise<void> | undefined;
     const closeProcessScope = (): Promise<void> => {
@@ -282,10 +282,6 @@ async function runAnalyze(
       return processScopeClosed;
     };
     control.terminateProcess = closeProcessScope;
-    if (control.interrupted) {
-      await closeProcessScope();
-      await rejectIfInterrupted();
-    }
     let child: ChildProcess;
     try {
       acquisition = Effect.runPromise(
@@ -343,6 +339,7 @@ async function runAnalyze(
       // Termination can close stdin while the bounded request is being written.
     });
     child.stdout?.on("data", (chunk: Buffer) => {
+      if (control.failure !== undefined) return;
       stdoutBytes += chunk.byteLength;
       if (stdoutBytes > ANALYZE_LIMITS.stdoutBytes) {
         void stop("protocol", "analyze worker stdout exceeded its byte limit");
@@ -355,16 +352,16 @@ async function runAnalyze(
         const line = pendingStdout.slice(0, newline);
         pendingStdout = pendingStdout.slice(newline + 1);
         protocolQueue = protocolQueue.then(async (protocolState) => {
-          if (control.interrupted) return protocolState;
+          if (control.failure !== undefined) return protocolState;
           let nextState = protocolState;
           try {
             const transition = await Effect.runPromise(acceptProtocolLine(protocolState, line));
             nextState = transition.state;
-            if (control.interrupted) return nextState;
+            if (control.failure !== undefined) return nextState;
             if (transition.event.type === AnalyzeWorkerMessageType.Diagnostic) {
               await record(transition.event.event.type, transition.event.event.attributes);
             }
-            if (!control.interrupted) options.onEvent?.(transition.event);
+            if (control.failure === undefined) options.onEvent?.(transition.event);
           } catch {
             await stop("protocol", "analyze worker emitted invalid protocol");
           }
@@ -373,6 +370,7 @@ async function runAnalyze(
       }
     });
     child.stderr?.on("data", (chunk: Buffer) => {
+      if (control.failure !== undefined) return;
       stderrBytes += chunk.byteLength;
       if (stderrBytes > ANALYZE_LIMITS.stderrBytes) {
         void stop("protocol", "analyze worker stderr exceeded its byte limit");

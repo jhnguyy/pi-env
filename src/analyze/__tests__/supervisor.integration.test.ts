@@ -365,7 +365,6 @@ setInterval(() => {}, 1000);`,
       "result before started",
       `emit({ version: 1, type: "result", runId: request.runId, result: ${emptyResult} });`,
     ],
-    ["wrong run id", `emit({ version: 1, type: "started", runId: "wrong" });`],
     [
       "duplicate started",
       `emit({ version: 1, type: "started", runId: request.runId }); emit({ version: 1, type: "started", runId: request.runId });`,
@@ -386,6 +385,20 @@ setInterval(() => {}, 1000);`,
         env: disabledEnv,
       }),
     ).rejects.toThrow("invalid protocol");
+  });
+
+  it("rejects a wrong run ID without delivering later queued frames", async () => {
+    const cwd = fixtureRoot();
+    const onEvent = vi.fn();
+    const worker = writeWorker(
+      cwd,
+      `process.stdout.write(["wrong", request.runId].map((runId) =>
+  JSON.stringify({ version: 1, type: "started", runId }) + "\\n").join(""));`,
+    );
+    await expect(
+      superviseAnalyze(safeRequest(cwd), { workerPath: worker, env: disabledEnv, onEvent }),
+    ).rejects.toMatchObject({ kind: "protocol" });
+    expect(onEvent).not.toHaveBeenCalled();
   });
 
   it.runIf(process.platform !== "win32")(

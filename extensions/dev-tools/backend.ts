@@ -119,9 +119,10 @@ type BackendLifecycle = Data.TaggedEnum<{
     generation: number;
     done: Deferred.Deferred<void>;
     resource: BackendResource;
-    startup?: Deferred.Deferred<void, LspBackendError>;
   };
 }>;
+type ActiveBackend = Extract<BackendLifecycle, { _tag: "starting" | "running" }>;
+type StoppingBackend = Extract<BackendLifecycle, { _tag: "stopping" }>;
 
 const BackendLifecycle = Data.taggedEnum<BackendLifecycle>();
 
@@ -371,7 +372,7 @@ export class LspBackend {
             { operation: DevToolsOperation.Startup, backend: this.name },
             this.startEffect(generation, ready, resource),
             (error) => error.kind,
-          ).pipe(Effect.onError((cause) => this.failStartupEffect(generation, ready, cause)));
+          ).pipe(Effect.onError((cause) => this.failStartupEffect(generation, cause)));
           // Publish the backend-owned worker before restoring waiter interruption.
           return Effect.gen(function* () {
             resource.startup = yield* Effect.forkDetach(startup);
@@ -497,7 +498,6 @@ export class LspBackend {
 
   private failStartupEffect(
     generation: number,
-    ready: Deferred.Deferred<void, LspBackendError>,
     cause: Cause.Cause<LspBackendError>,
   ): Effect.Effect<void> {
     const failure = Cause.squash(cause);
@@ -512,29 +512,19 @@ export class LspBackend {
 
       this.semanticAvailable = false;
       this.startupFailureDetail = compactStatusDetail(error.message);
-      const done = Deferred.makeUnsafe<void>();
-      const stoppingGeneration = generation + 1;
-      this.lifecycle = BackendLifecycle.stopping({
-        generation: stoppingGeneration,
-        done,
-        resource: state.resource,
-        startup: ready,
-      });
-      this.resetCaches();
-      yield* this.failAllPendingEffect(error, generation);
-      yield* this.cleanupResourceEffect(state.resource).pipe(
+      const stopping = this.beginStopping(state);
+      const unavailable =
+        error.kind === LspBackendErrorKind.Unavailable ? error.message : undefined;
+      yield* Effect.gen({ self: this }, function* () {
+        this.resetCaches();
+        yield* this.failAllPendingEffect(error, generation);
+        yield* this.cleanupResourceEffect(state.resource);
+      }).pipe(
         Effect.onExit((exit) =>
-          Effect.gen({ self: this }, function* () {
-            this.lifecycle =
-              error.kind === LspBackendErrorKind.Unavailable
-                ? BackendLifecycle.unavailable({
-                    generation: stoppingGeneration,
-                    message: error.message,
-                  })
-                : BackendLifecycle.idle({ generation: stoppingGeneration });
-            yield* Deferred.failCause(ready, cause);
-            yield* Deferred.done(done, exit);
-          }),
+          this.finishStopping(stopping, exit, unavailable).pipe(
+            Effect.andThen(Deferred.failCause(state.ready, cause)),
+            Effect.asVoid,
+          ),
         ),
       );
     });
@@ -941,6 +931,35 @@ export class LspBackend {
     this.semanticFailure = undefined;
   }
 
+  private beginStopping(state: ActiveBackend): StoppingBackend {
+    const stopping = BackendLifecycle.stopping({
+      generation: state.generation + 1,
+      done: Deferred.makeUnsafe<void>(),
+      resource: state.resource,
+    });
+    this.lifecycle = stopping;
+    return stopping;
+  }
+
+  private finishStopping(
+    stopping: StoppingBackend,
+    exit: Exit.Exit<void>,
+    unavailable?: string,
+  ): Effect.Effect<void> {
+    return Effect.sync(() => {
+      if (this.lifecycle === stopping) {
+        this.lifecycle =
+          unavailable === undefined
+            ? BackendLifecycle.idle({ generation: stopping.generation })
+            : BackendLifecycle.unavailable({
+                generation: stopping.generation,
+                message: unavailable,
+              });
+      }
+      Deferred.doneUnsafe(stopping.done, exit);
+    });
+  }
+
   private failAndResetEffect(generation: number, error: LspBackendError): Effect.Effect<void> {
     return Effect.suspend(() => {
       const state = this.lifecycle;
@@ -954,32 +973,16 @@ export class LspBackend {
       if (state._tag === "starting") {
         this.startupFailureDetail = compactStatusDetail(error.message);
       }
-      const done = Deferred.makeUnsafe<void>();
-      const stoppingGeneration = generation + 1;
-      this.lifecycle = BackendLifecycle.stopping({
-        generation: stoppingGeneration,
-        done,
-        resource: state.resource,
-        startup: state._tag === "starting" ? state.ready : undefined,
-      });
-      this.resetCaches();
+      const stopping = this.beginStopping(state);
       return Effect.gen({ self: this }, function* () {
+        this.resetCaches();
         yield* this.failAllPendingEffect(error, generation);
         if (state._tag === "starting") {
           yield* Deferred.fail(state.ready, error).pipe(Effect.ignore);
         }
         if (state.resource.startup) yield* Fiber.interrupt(state.resource.startup);
         yield* this.cleanupResourceEffect(state.resource);
-      }).pipe(
-        Effect.onExit((exit) =>
-          Effect.gen({ self: this }, function* () {
-            if (this.lifecycle._tag === "stopping" && this.lifecycle.done === done) {
-              this.lifecycle = BackendLifecycle.idle({ generation: stoppingGeneration });
-            }
-            yield* Deferred.done(done, exit);
-          }),
-        ),
-      );
+      }).pipe(Effect.onExit((exit) => this.finishStopping(stopping, exit)));
     }).pipe(Effect.uninterruptible);
   }
 
@@ -989,24 +992,14 @@ export class LspBackend {
       if (state._tag === "idle" || state._tag === "unavailable") return Effect.void;
       if (state._tag === "stopping") return restore(Deferred.await(state.done));
 
-      const done = Deferred.makeUnsafe<void>();
-      const wasRunning = state._tag === "running";
-      const stopping = BackendLifecycle.stopping({
-        generation: state.generation + 1,
-        done,
-        resource: state.resource,
-        startup: state._tag === "starting" ? state.ready : undefined,
-      });
-      this.lifecycle = stopping;
-
+      const stopping = this.beginStopping(state);
       const shutdown = Effect.gen({ self: this }, function* () {
-        if (stopping.startup) {
+        if (state._tag === "starting") {
           yield* Deferred.fail(
-            stopping.startup,
+            state.ready,
             backendError(LspBackendErrorKind.Cancelled, `${this.name} LSP startup cancelled`),
-          ).pipe(Effect.ignore);
-        }
-        if (wasRunning) {
+          );
+        } else {
           yield* Effect.sync(() => {
             try {
               const stdin = stopping.resource.process?.stdin;
@@ -1032,16 +1025,13 @@ export class LspBackend {
         if (stopping.resource.startup) yield* Fiber.interrupt(stopping.resource.startup);
         yield* this.cleanupResourceEffect(stopping.resource);
       }).pipe(
-        Effect.onExit((exit) =>
-          Effect.gen({ self: this }, function* () {
+        Effect.ensuring(
+          Effect.sync(() => {
             this.resetCaches();
             this.resetSemanticState();
-            if (this.lifecycle._tag === "stopping" && this.lifecycle.done === done) {
-              this.lifecycle = BackendLifecycle.idle({ generation: stopping.generation });
-            }
-            yield* Deferred.done(done, exit);
           }),
         ),
+        Effect.onExit((exit) => this.finishStopping(stopping, exit)),
       );
       return withSafeDevToolsSpan(
         this.telemetry.diagnostics,

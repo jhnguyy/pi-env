@@ -152,12 +152,11 @@ export class SubagentJobManager {
       finishedAt: rejected ? new Date().toISOString() : undefined,
     };
     this.jobs.set(id, job);
-    this.record(job);
     if (rejected) {
-      Effect.runSync(Deferred.succeed(job.done, undefined));
-      this.pruneTerminalJobs();
+      this.finish(job);
       return job;
     }
+    this.record(job);
 
     // Jobs belong to the session, not the parent tool call; shutdown cancels and awaits them.
     Effect.runFork(this.runEffect(job, params, ctx));
@@ -320,7 +319,7 @@ export class SubagentJobManager {
 
   private finish(job: SubagentJob): void {
     this.record(job);
-    Effect.runSync(Deferred.succeed(job.done, undefined));
+    Deferred.doneUnsafe(job.done, Effect.void);
     this.pruneTerminalJobs();
   }
 
