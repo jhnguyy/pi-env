@@ -123,7 +123,7 @@ export class SubagentJobManager {
   private shutdownPromise: Promise<void> | undefined;
 
   constructor(
-    private readonly pi: ExtensionAPI,
+    private readonly pi: Pick<ExtensionAPI, "appendEntry">,
     private readonly onChildUsage?: RunSubagentOptions["onChildUsage"],
     private readonly telemetryRuntime?: ToolingTelemetryRuntime,
     private readonly config: SubagentRuntimeConfig = { ...DEFAULT_SUBAGENT_CONFIG },

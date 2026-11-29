@@ -523,7 +523,7 @@ export class LspBackend {
       this.resetCaches();
       yield* this.failAllPendingEffect(error, generation);
       yield* this.cleanupResourceEffect(state.resource).pipe(
-        Effect.ensuring(
+        Effect.onExit((exit) =>
           Effect.gen({ self: this }, function* () {
             this.lifecycle =
               error.kind === LspBackendErrorKind.Unavailable
@@ -533,7 +533,7 @@ export class LspBackend {
                   })
                 : BackendLifecycle.idle({ generation: stoppingGeneration });
             yield* Deferred.failCause(ready, cause);
-            yield* Deferred.succeed(done, undefined);
+            yield* Deferred.done(done, exit);
           }),
         ),
       );
@@ -970,14 +970,17 @@ export class LspBackend {
         }
         if (state.resource.startup) yield* Fiber.interrupt(state.resource.startup);
         yield* this.cleanupResourceEffect(state.resource);
-        yield* Effect.sync(() => {
-          if (this.lifecycle._tag === "stopping" && this.lifecycle.done === done) {
-            this.lifecycle = BackendLifecycle.idle({ generation: stoppingGeneration });
-          }
-        });
-        yield* Deferred.succeed(done, undefined).pipe(Effect.ignore);
-      });
-    });
+      }).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen({ self: this }, function* () {
+            if (this.lifecycle._tag === "stopping" && this.lifecycle.done === done) {
+              this.lifecycle = BackendLifecycle.idle({ generation: stoppingGeneration });
+            }
+            yield* Deferred.done(done, exit);
+          }),
+        ),
+      );
+    }).pipe(Effect.uninterruptible);
   }
 
   shutdownEffect(): Effect.Effect<void> {
@@ -1028,15 +1031,18 @@ export class LspBackend {
         );
         if (stopping.resource.startup) yield* Fiber.interrupt(stopping.resource.startup);
         yield* this.cleanupResourceEffect(stopping.resource);
-        yield* Effect.sync(() => {
-          this.resetCaches();
-          this.resetSemanticState();
-          if (this.lifecycle._tag === "stopping" && this.lifecycle.done === done) {
-            this.lifecycle = BackendLifecycle.idle({ generation: stopping.generation });
-          }
-        });
-        yield* Deferred.succeed(done, undefined).pipe(Effect.ignore);
-      });
+      }).pipe(
+        Effect.onExit((exit) =>
+          Effect.gen({ self: this }, function* () {
+            this.resetCaches();
+            this.resetSemanticState();
+            if (this.lifecycle._tag === "stopping" && this.lifecycle.done === done) {
+              this.lifecycle = BackendLifecycle.idle({ generation: stopping.generation });
+            }
+            yield* Deferred.done(done, exit);
+          }),
+        ),
+      );
       return withSafeDevToolsSpan(
         this.telemetry.diagnostics,
         DevToolsSpanName.BackendShutdown,

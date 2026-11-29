@@ -1,4 +1,4 @@
-import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import { DEFAULT_SUBAGENT_CONFIG } from "../config";
 import { SubagentRunSupervisor } from "../control";
@@ -9,15 +9,22 @@ it.each(["append", "notify"] as const)(
   async (failure) => {
     const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
     const error = new Error("private observation failure");
-    const appendEntry = vi.fn((_type: string, job: { status: string }) => {
-      if (failure === "append" && job.status === SubagentJobStatus.Failed) throw error;
+    const appendEntry = vi.fn((_type: string, data?: unknown) => {
+      if (
+        failure === "append" &&
+        data !== null &&
+        typeof data === "object" &&
+        "status" in data &&
+        data.status === SubagentJobStatus.Failed
+      )
+        throw error;
     });
     const notify = vi.fn((jobs: readonly { status: string }[]) => {
       if (failure === "notify" && jobs[0]?.status === SubagentJobStatus.Failed) throw error;
     });
     const supervisor = new SubagentRunSupervisor("job-observation-test", DEFAULT_SUBAGENT_CONFIG);
     const manager = new SubagentJobManager(
-      { appendEntry } as unknown as ExtensionAPI,
+      { appendEntry },
       undefined,
       undefined,
       DEFAULT_SUBAGENT_CONFIG,
