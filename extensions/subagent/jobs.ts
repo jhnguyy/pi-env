@@ -136,7 +136,7 @@ export class SubagentJobManager {
 
   start(params: SubagentParams, ctx: ExtensionContext): SubagentJob {
     const id = randomUUID();
-    const done = Effect.runSync(Deferred.make<void>());
+    const done = Deferred.makeUnsafe<void>();
     const controller = new AbortController();
     const rejected = this.shutdownStarted;
     const job: SubagentJob = {
@@ -159,6 +159,7 @@ export class SubagentJobManager {
       return job;
     }
 
+    // Jobs belong to the session, not the parent tool call; shutdown cancels and awaits them.
     Effect.runFork(this.runEffect(job, params, ctx));
     return job;
   }
@@ -176,7 +177,7 @@ export class SubagentJobManager {
     signal?: AbortSignal,
   ): Effect.Effect<SubagentJob | undefined, SubagentJobWaitInterrupted> {
     const job = this.jobs.get(id);
-    if (!job) return Effect.sync(() => undefined);
+    if (!job) return Effect.undefined;
     const waitForDone = Deferred.await(job.done).pipe(Effect.as(job));
     if (!signal) return waitForDone;
 
@@ -223,10 +224,7 @@ export class SubagentJobManager {
   async settle(): Promise<void> {
     for (const job of this.jobs.values()) this.cancel(job.id);
     await Effect.runPromise(
-      Effect.all(
-        [...this.jobs.values()].map((job) => Deferred.await(job.done)),
-        { discard: true },
-      ),
+      Effect.forEach([...this.jobs.values()], (job) => Deferred.await(job.done), { discard: true }),
     );
   }
 
@@ -263,62 +261,60 @@ export class SubagentJobManager {
     };
     const run = runSubagentEffect(params, ctx, options);
 
-    return Effect.acquireUseRelease(
-      Effect.void,
-      () =>
-        Effect.match(Effect.sandbox(run), {
-          onSuccess: (result) => {
-            if (job.status === SubagentJobStatus.Cancelled) return;
-            const bounded = boundedText(
-              result.content
-                .filter(
-                  (part): part is Extract<typeof part, { type: "text" }> => part.type === "text",
-                )
-                .map((part) => part.text)
-                .join("\n"),
-              this.config,
-            );
-            job.resultText = bounded.text;
-            job.resultTruncated = bounded.truncated;
-            const details = result.details as Partial<SubagentDetails>;
-            if (typeof details.task === "string" && details.usage) {
-              job.latestDetails = sanitizeDetails(result.details, bounded.text);
-            }
-            job.status = job.controller.signal.aborted
-              ? SubagentJobStatus.Cancelled
-              : details.stopReason === "aborted"
-                ? SubagentJobStatus.Interrupted
-                : details.isError
-                  ? SubagentJobStatus.Failed
-                  : SubagentJobStatus.Completed;
-          },
-          onFailure: (cause) => {
-            if (job.status === SubagentJobStatus.Cancelled) return;
-            const error = failureFromCause(cause);
-            job.status =
-              error instanceof SubagentAdmissionError
-                ? job.controller.signal.aborted
-                  ? SubagentJobStatus.Cancelled
-                  : SubagentJobStatus.Rejected
-                : job.controller.signal.aborted
-                  ? SubagentJobStatus.Cancelled
-                  : SubagentJobStatus.Failed;
-            job.errorMessage = safeJobFailureMessage(error);
-          },
-        }),
-      () =>
-        Effect.sync(() => {
-          if (terminal(job.status) && job.finishedAt) return;
-          if (
-            job.status === SubagentJobStatus.Running ||
-            job.status === SubagentJobStatus.Cancelling
-          ) {
-            job.status = SubagentJobStatus.Interrupted;
-            job.errorMessage = "Subagent execution ended without a terminal result.";
+    return Effect.ensuring(
+      Effect.match(Effect.sandbox(run), {
+        onSuccess: (result) => {
+          if (job.status === SubagentJobStatus.Cancelled) return;
+          const bounded = boundedText(
+            result.content
+              .filter(
+                (part): part is Extract<typeof part, { type: "text" }> => part.type === "text",
+              )
+              .map((part) => part.text)
+              .join("\n"),
+            this.config,
+          );
+          job.resultText = bounded.text;
+          job.resultTruncated = bounded.truncated;
+          const details = result.details as Partial<SubagentDetails>;
+          if (typeof details.task === "string" && details.usage) {
+            job.latestDetails = sanitizeDetails(result.details, bounded.text);
           }
-          job.finishedAt = new Date().toISOString();
-          this.finish(job);
-        }),
+          if (job.controller.signal.aborted) {
+            job.status = SubagentJobStatus.Cancelled;
+          } else if (details.stopReason === "aborted") {
+            job.status = SubagentJobStatus.Interrupted;
+          } else if (details.isError) {
+            job.status = SubagentJobStatus.Failed;
+          } else {
+            job.status = SubagentJobStatus.Completed;
+          }
+        },
+        onFailure: (cause) => {
+          if (job.status === SubagentJobStatus.Cancelled) return;
+          const error = failureFromCause(cause);
+          if (job.controller.signal.aborted) {
+            job.status = SubagentJobStatus.Cancelled;
+          } else if (error instanceof SubagentAdmissionError) {
+            job.status = SubagentJobStatus.Rejected;
+          } else {
+            job.status = SubagentJobStatus.Failed;
+          }
+          job.errorMessage = safeJobFailureMessage(error);
+        },
+      }),
+      Effect.sync(() => {
+        if (terminal(job.status) && job.finishedAt) return;
+        if (
+          job.status === SubagentJobStatus.Running ||
+          job.status === SubagentJobStatus.Cancelling
+        ) {
+          job.status = SubagentJobStatus.Interrupted;
+          job.errorMessage = "Subagent execution ended without a terminal result.";
+        }
+        job.finishedAt = new Date().toISOString();
+        this.finish(job);
+      }),
     );
   }
 
