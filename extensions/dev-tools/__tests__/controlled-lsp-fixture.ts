@@ -7,9 +7,10 @@ interface Message {
   params?: unknown;
 }
 
-const countFile = process.argv[2];
+const [, , countFile, heldInitializeReceipt] = process.argv;
 if (countFile) appendFileSync(countFile, `${process.pid}\n`);
 let buffer = Buffer.alloc(0);
+const held: number[] = [];
 function send(message: LspMessage): void {
   const body = JSON.stringify(message);
   process.stdout.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
@@ -30,7 +31,18 @@ process.stdin.on("data", (chunk: Buffer) => {
       send({ jsonrpc: "2.0", method: "textDocument/publishDiagnostics", params: message.params });
     }
     if (message.id !== undefined) {
-      if (message.method === "textDocument/hover") {
+      if (message.method === "initialize" && heldInitializeReceipt) {
+        appendFileSync(heldInitializeReceipt, "received\n");
+      } else if (message.method === "fixture/hold") {
+        held.push(message.id);
+      } else if (message.method === "fixture/heldCount") {
+        send({ jsonrpc: "2.0", id: message.id, result: held.length });
+      } else if (message.method === "fixture/release") {
+        for (const id of held.splice(0)) send({ jsonrpc: "2.0", id, result: "late" });
+        send({ jsonrpc: "2.0", id: message.id, result: "released" });
+      } else if (message.method === "fixture/exit") {
+        process.exit(7);
+      } else if (message.method === "textDocument/hover") {
         send({
           jsonrpc: "2.0",
           id: message.id,

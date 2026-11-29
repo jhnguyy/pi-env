@@ -53,7 +53,6 @@ export async function findBinary(name: string): Promise<string | null> {
 
 type Pending = {
   deferred: Deferred.Deferred<LspMessage, LspBackendError>;
-  timer: ReturnType<typeof setTimeout>;
   generation: number;
 };
 
@@ -631,49 +630,26 @@ export class LspBackend {
 
   private initializeEffect(generation: number): Effect.Effect<void, LspBackendError> {
     return Effect.gen({ self: this }, function* () {
-      const id = this.nextLspId++;
-      const deferred = Deferred.makeUnsafe<LspMessage, LspBackendError>();
-      this.addPending(
-        id,
-        deferred,
+      yield* this.sendRequestEffect(
         generation,
-        LSP_INIT_TIMEOUT_MS,
-        backendError(LspBackendErrorKind.Initialize, `${this.name} LSP initialize timed out`),
+        "initialize",
+        () => ({
+          processId: process.pid,
+          rootPath: this.initialWorkspaceRoot,
+          rootUri: this.initialWorkspaceRoot ? pathToUri(this.initialWorkspaceRoot) : null,
+          capabilities: this.lspCapabilities,
+          initializationOptions: this.initializationOptions,
+          workspaceFolders: this.initialWorkspaceRoot
+            ? [
+                {
+                  uri: pathToUri(this.initialWorkspaceRoot),
+                  name: this.initialWorkspaceRoot.split("/").pop() ?? this.initialWorkspaceRoot,
+                },
+              ]
+            : null,
+        }),
+        LspBackendErrorKind.Initialize,
       );
-      yield* Effect.try({
-        try: () =>
-          this.sendLsp(
-            {
-              jsonrpc: "2.0",
-              id,
-              method: "initialize",
-              params: {
-                processId: process.pid,
-                rootPath: this.initialWorkspaceRoot,
-                rootUri: this.initialWorkspaceRoot ? pathToUri(this.initialWorkspaceRoot) : null,
-                capabilities: this.lspCapabilities,
-                initializationOptions: this.initializationOptions,
-                workspaceFolders: this.initialWorkspaceRoot
-                  ? [
-                      {
-                        uri: pathToUri(this.initialWorkspaceRoot),
-                        name:
-                          this.initialWorkspaceRoot.split("/").pop() ?? this.initialWorkspaceRoot,
-                      },
-                    ]
-                  : null,
-              },
-            },
-            generation,
-          ),
-        catch: (cause) =>
-          backendErrorFromCause(
-            LspBackendErrorKind.Initialize,
-            `${this.name} LSP initialize write failed`,
-            cause,
-          ),
-      });
-      yield* Deferred.await(deferred);
       yield* this.assertStartingEffect(generation);
       this.sendLsp({ jsonrpc: "2.0", method: "initialized", params: {} }, generation);
     });
@@ -774,25 +750,7 @@ export class LspBackend {
         );
       }
       const generation = this.lifecycle.generation;
-      const id = this.nextLspId++;
-      const deferred = Deferred.makeUnsafe<LspMessage, LspBackendError>();
-      this.addPending(
-        id,
-        deferred,
-        generation,
-        lspRequestTimeoutMs(method),
-        backendError(LspBackendErrorKind.Request, `${this.name} LSP request timed out: ${method}`),
-      );
-      const send = Effect.try({
-        try: () => this.sendLsp({ jsonrpc: "2.0", id, method, params }, generation),
-        catch: (cause) =>
-          backendErrorFromCause(
-            LspBackendErrorKind.Request,
-            `${this.name} LSP request write failed`,
-            cause,
-          ),
-      }).pipe(Effect.tapError((error) => this.failRequestEffect(id, error, generation)));
-      const request = send.pipe(Effect.andThen(Deferred.await(deferred)));
+      const request = this.sendRequestEffect(generation, method, () => params);
       return withSafeDevToolsSpan(
         this.telemetry.diagnostics,
         DevToolsSpanName.BackendRequest,
@@ -864,32 +822,66 @@ export class LspBackend {
     stdin.write(serializeMessage(message));
   }
 
-  private addPending(
-    id: number,
-    deferred: Deferred.Deferred<LspMessage, LspBackendError>,
+  private sendRequestEffect(
     generation: number,
-    timeoutMs: number,
-    timeoutError: LspBackendError,
-  ): void {
-    const timer = setTimeout(() => {
-      Effect.runFork(this.failRequestEffect(id, timeoutError, generation));
-    }, timeoutMs);
-    this.pendingLsp.set(id, { deferred, timer, generation });
+    method: string,
+    params: () => unknown,
+    kind: "initialize" | "request" = LspBackendErrorKind.Request,
+  ): Effect.Effect<LspMessage, LspBackendError> {
+    const initializing = kind === LspBackendErrorKind.Initialize;
+    return Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        const state = this.lifecycle;
+        if (
+          state._tag !== (initializing ? "starting" : "running") ||
+          state.generation !== generation
+        ) {
+          return Effect.fail(
+            backendError(LspBackendErrorKind.Shutdown, `${this.name} LSP shutdown`),
+          );
+        }
+        const id = this.nextLspId++;
+        const deferred = Deferred.makeUnsafe<LspMessage, LspBackendError>();
+        this.pendingLsp.set(id, { deferred, generation });
+        return Effect.succeed({ id, deferred });
+      }),
+      ({ id, deferred }) =>
+        Effect.try({
+          try: () => this.sendLsp({ jsonrpc: "2.0", id, method, params: params() }, generation),
+          catch: (cause) =>
+            backendErrorFromCause(kind, `${this.name} LSP ${kind} write failed`, cause),
+        }).pipe(
+          Effect.andThen(Deferred.await(deferred)),
+          Effect.timeoutOrElse({
+            duration: initializing ? LSP_INIT_TIMEOUT_MS : lspRequestTimeoutMs(method),
+            orElse: () =>
+              Effect.fail(
+                backendError(
+                  kind,
+                  `${this.name} LSP ${kind} timed out${initializing ? "" : `: ${method}`}`,
+                ),
+              ),
+          }),
+        ),
+      ({ id }) =>
+        Effect.sync(() => {
+          this.pendingLsp.delete(id);
+        }),
+    );
   }
 
-  private takePending(id: number, generation?: number): Pending | undefined {
+  private takePending(id: number, generation: number): Pending | undefined {
     const pending = this.pendingLsp.get(id);
-    if (!pending || (generation !== undefined && pending.generation !== generation)) {
+    if (!pending || pending.generation !== generation) {
       return undefined;
     }
     this.pendingLsp.delete(id);
-    clearTimeout(pending.timer);
     return pending;
   }
 
   private completePendingEffect(
     id: number,
-    generation: number | undefined,
+    generation: number,
     complete: (pending: Pending) => Effect.Effect<unknown>,
   ): Effect.Effect<void> {
     return Effect.suspend(() => {
@@ -911,7 +903,7 @@ export class LspBackend {
   private failRequestEffect(
     id: number,
     error: LspBackendError,
-    generation?: number,
+    generation: number,
   ): Effect.Effect<void> {
     return this.completePendingEffect(id, generation, (pending) =>
       Deferred.fail(pending.deferred, error),
@@ -924,7 +916,6 @@ export class LspBackend {
       for (const [id, pending] of this.pendingLsp) {
         if (generation !== undefined && pending.generation !== generation) continue;
         this.pendingLsp.delete(id);
-        clearTimeout(pending.timer);
         completions.push(Deferred.fail(pending.deferred, error));
       }
       return Effect.all(completions, { discard: true });
