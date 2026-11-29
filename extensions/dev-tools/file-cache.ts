@@ -77,11 +77,15 @@ export class FileCache {
   }
 
   /** Get a single line from a file (1-indexed). Returns empty string on any failure. */
-  async getLine(path: string, lineNumber: number): Promise<string> {
-    const entry = await this.readEntry(path);
+  getLine(path: string, lineNumber: number): Promise<string> {
+    return Effect.runPromise(this.getLineEffect(path, lineNumber));
+  }
+
+  getLineEffect = Effect.fnUntraced(function* (this: FileCache, path: string, lineNumber: number) {
+    const entry = yield* this.readEntryEffect(path);
     if (!entry?.content) return "";
     return (entry.lines[lineNumber - 1] ?? "").trim();
-  }
+  });
 
   /**
    * Extract lines from a file (0-indexed start, 0-indexed inclusive end).
