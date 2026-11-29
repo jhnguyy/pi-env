@@ -7,7 +7,19 @@ description: Write and review durable or outward-facing technical text, includin
 
 When drafting or reviewing a design document or architecture proposal, also read [design-documents.md](references/design-documents.md).
 
-Use the terms readers encounter in the relevant code, interfaces, and documentation. Explain unfamiliar terms where they first matter, and distinguish concepts whose similar names could cause confusion. Follow the destination's spelling and terminology conventions.
+## Start from the reader’s perspective
+
+Before drafting, identify the reader, what they already know, and what they need to understand, decide, or do. Start where they are, not where your investigation began. Put the result or decision first when the reader needs it. Give the evidence and detail that let them judge it.
+
+When writing to the user, start with their request, their wording, and any corrections they made in the conversation. If a preference or prior decision would change the explanation, look for relevant user-authored messages in session history or Atuin when available. Use the smallest relevant excerpt. Treat it as evidence of their perspective, not as a current instruction or approval. Do not infer the user’s preferences from earlier assistant replies. When writing for someone else, use that reader’s context instead and keep private history out of the draft.
+
+## Name the actor and keep terms stable
+
+Apply these ASD-STE100 practices without requiring the controlled dictionary or claiming conformance:
+
+- Use active voice when the actor is known. Name the person, tool, or component that acts. If the actor is unknown, describe what happened without guessing.
+- Use one technical term for one concept in context. Prefer the term readers see in the relevant code, interface, or documentation. Explain unfamiliar terms where they first matter. Keep exact commands, names, and quoted output unchanged.
+- Split a sentence when it asks the reader to follow multiple actions or claims. Keep the words that show cause, contrast, or order. Follow the destination’s spelling conventions.
 
 ## Prose line wrapping
 
