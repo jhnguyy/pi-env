@@ -755,8 +755,8 @@ export class LspBackend {
     });
   }
 
-  waitForDiagnostics(uri: string): Promise<void> {
-    return this.diagnostics.waitForSettled(uri);
+  waitForDiagnosticsEffect(uri: string): Effect.Effect<void> {
+    return this.diagnostics.waitForSettledEffect(uri);
   }
 
   getDiagnostics(uri: string): DiagnosticItem[] {

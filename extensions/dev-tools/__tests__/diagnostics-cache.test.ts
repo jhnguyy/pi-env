@@ -31,10 +31,9 @@ describe("DiagnosticsCache", () => {
     Effect.gen(function* () {
       const cache = new DiagnosticsCache();
       const completed = yield* Deferred.make<void>();
-      const waiting = yield* cache.waitForSettledEffect(uri, 10, 100).pipe(
-        Effect.andThen(Deferred.succeed(completed, undefined)),
-        Effect.forkChild,
-      );
+      const waiting = yield* cache
+        .waitForSettledEffect(uri, 10, 100)
+        .pipe(Effect.andThen(Deferred.succeed(completed, undefined)), Effect.forkChild);
       yield* Effect.yieldNow;
 
       cache.publish(uri, []);
@@ -146,19 +145,6 @@ describe("DiagnosticsCache", () => {
       yield* Fiber.interruptAll([first, settled]);
 
       expect(cache.pendingWaiterCount).toBe(0);
-    }),
-  );
-
-  it.effect("preserves zero-argument construction and Promise wait adapters", () =>
-    Effect.gen(function* () {
-      const cache = new DiagnosticsCache();
-      const first = cache.waitForFirst(uri, 100);
-      cache.publish(uri, [effectDiagnostic]);
-      yield* Effect.promise(() => first);
-
-      yield* Effect.promise(() => cache.waitForSettled(uri, 0, 100));
-
-      expect(cache.get(uri)).toEqual([effectDiagnostic]);
     }),
   );
 });

@@ -43,7 +43,7 @@ export type HandlerBackend = Pick<
   | "getDocumentSnapshot"
   | "lspRequest"
   | "recordSemanticResult"
-  | "waitForDiagnostics"
+  | "waitForDiagnosticsEffect"
   | "getDiagnostics"
   | "getStatusSnapshot"
 >;
@@ -147,16 +147,27 @@ interface PendingDiagnostics {
   uri: string;
 }
 
-async function prepareDiagnostics(path: string, deps: HandlerDeps): Promise<PendingDiagnostics> {
-  if (!existsSync(path)) throw new Error(`File not found: ${path}`);
-  const backend = deps.getBackend(path);
-  const uri = await backend.ensureFile(path);
+const prepareDiagnostics = Effect.fnUntraced(function* (
+  path: string,
+  deps: HandlerDeps,
+): Effect.fn.Return<PendingDiagnostics, HandlerFailure | LspBackendError> {
+  const backend = yield* Effect.try({
+    try: () => {
+      if (!existsSync(path)) throw new Error(`File not found: ${path}`);
+      return deps.getBackend(path);
+    },
+    catch: handlerFailure,
+  });
+  const uri = yield* backend.ensureFileEffect(path);
   return { path, backend, uri };
-}
+});
 
-async function finishDiagnostics(pending: PendingDiagnostics): Promise<DiagnosticsResult> {
-  const { path, backend, uri } = pending;
-  await backend.waitForDiagnostics(uri);
+const finishDiagnostics = Effect.fnUntraced(function* ({
+  path,
+  backend,
+  uri,
+}: PendingDiagnostics): Effect.fn.Return<DiagnosticsResult> {
+  yield* backend.waitForDiagnosticsEffect(uri);
   const items = backend.getDiagnostics(uri);
   const errors = items.filter((d) => d.severity === "error");
   const warns = items.filter((d) => d.severity === "warning");
@@ -168,70 +179,31 @@ async function finishDiagnostics(pending: PendingDiagnostics): Promise<Diagnosti
     items,
     language: backend.name,
   };
-}
+});
 
-async function diagForPath(path: string, deps: HandlerDeps): Promise<DiagnosticsResult> {
-  return finishDiagnostics(await prepareDiagnostics(path, deps));
-}
-
-async function finishPreparedDiagnostics(
-  prepared: PromiseSettledResult<PendingDiagnostics>,
-): Promise<PromiseSettledResult<DiagnosticsResult>> {
-  if (prepared.status === "rejected") return prepared;
-  try {
-    return { status: "fulfilled", value: await finishDiagnostics(prepared.value) };
-  } catch (reason) {
-    return { status: "rejected", reason };
-  }
-}
-
-async function mapConcurrent<T, R>(
-  items: T[],
-  limit: number,
-  fn: (item: T) => Promise<R>,
-): Promise<PromiseSettledResult<R>[]> {
-  const results: PromiseSettledResult<R>[] = new Array(items.length);
-  let next = 0;
-
-  async function worker(): Promise<void> {
-    while (next < items.length) {
-      const idx = next++;
-      try {
-        results[idx] = { status: "fulfilled", value: await fn(items[idx]) };
-      } catch (e) {
-        results[idx] = { status: "rejected", reason: e };
-      }
-    }
-  }
-
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, () => worker()));
-  return results;
-}
-
-export async function handleDiagnostics(
+export const handleDiagnostics = Effect.fnUntraced(function* (
   req: DaemonRequest,
   deps: HandlerDeps,
-): Promise<DaemonResponse> {
+): Effect.fn.Return<DaemonResponse, HandlerFailure | LspBackendError> {
   if (req.paths && req.paths.length > 0) {
     const unique = [...new Set(req.paths)];
-    const prepared = await mapConcurrent(unique, BULK_OPEN_CONCURRENCY, (p) =>
-      prepareDiagnostics(p, deps),
+    const prepared = yield* Effect.forEach(
+      unique,
+      (path) => Effect.result(prepareDiagnostics(path, deps)),
+      { concurrency: BULK_OPEN_CONCURRENCY },
     );
-    const settled = await Promise.all(prepared.map(finishPreparedDiagnostics));
 
-    const files: DiagnosticsResult[] = [];
+    const ready: PendingDiagnostics[] = [];
     const errors: string[] = [];
-
-    for (let i = 0; i < settled.length; i++) {
-      const r = settled[i];
-      if (r.status === "fulfilled") {
-        files.push(r.value);
+    for (const [i, entry] of prepared.entries()) {
+      if (Result.isSuccess(entry)) {
+        ready.push(entry.success);
       } else {
-        const msg = r.reason instanceof Error ? r.reason.message : String(r.reason);
-        errors.push(`${unique[i]}: ${msg}`);
+        errors.push(`${unique[i]}: ${handlerErrorMessage(entry.failure)}`);
       }
     }
 
+    const files = yield* Effect.forEach(ready, finishDiagnostics, { concurrency: "unbounded" });
     const totalErrors = files.reduce((s, f) => s + f.errorCount, 0);
     const totalWarns = files.reduce((s, f) => s + f.warnCount, 0);
 
@@ -247,8 +219,9 @@ export async function handleDiagnostics(
   }
 
   if (!req.path) return errorResponse(req.id, "path or paths required for diagnostics");
-  return okResponse(req.id, await diagForPath(req.path, deps));
-}
+  const pending = yield* prepareDiagnostics(req.path, deps);
+  return okResponse(req.id, yield* finishDiagnostics(pending));
+});
 
 export async function handleHover(req: DaemonRequest, deps: HandlerDeps): Promise<DaemonResponse> {
   let ctx: RequestContext;
