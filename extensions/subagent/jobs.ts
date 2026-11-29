@@ -1,11 +1,7 @@
 /** Session-scoped asynchronous subagent jobs with bounded retention and shared admission. */
 
 import { randomUUID } from "node:crypto";
-import {
-  truncateHead,
-  type ExtensionAPI,
-  type ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import { truncateHead, type ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { Cause, Deferred, Effect } from "effect";
 
 import type { ToolingTelemetryRuntime } from "../../src/telemetry/tooling";
@@ -123,7 +119,6 @@ export class SubagentJobManager {
   private shutdownPromise: Promise<void> | undefined;
 
   constructor(
-    private readonly pi: Pick<ExtensionAPI, "appendEntry">,
     private readonly onChildUsage?: RunSubagentOptions["onChildUsage"],
     private readonly telemetryRuntime?: ToolingTelemetryRuntime,
     private readonly config: SubagentRuntimeConfig = { ...DEFAULT_SUBAGENT_CONFIG },
@@ -156,7 +151,7 @@ export class SubagentJobManager {
       this.finish(job);
       return job;
     }
-    this.record(job);
+    this.notifyJobsChanged();
 
     // Jobs belong to the session, not the parent tool call; shutdown cancels and awaits them.
     Effect.runFork(this.runEffect(job, params, ctx));
@@ -212,7 +207,7 @@ export class SubagentJobManager {
       case SubagentJobStatus.Running:
         job.status = SubagentJobStatus.Cancelling;
         job.controller.abort();
-        this.record(job);
+        this.notifyJobsChanged();
         break;
       default:
         break;
@@ -242,7 +237,7 @@ export class SubagentJobManager {
     const onAdmitted = () => {
       if (job.status !== SubagentJobStatus.Queued) return;
       job.status = SubagentJobStatus.Running;
-      this.record(job);
+      this.notifyJobsChanged();
     };
     const onUsage = (details: SubagentDetails) => {
       job.latestDetails = sanitizeDetails(details, job.resultText ?? "");
@@ -318,36 +313,16 @@ export class SubagentJobManager {
   }
 
   private finish(job: SubagentJob): void {
-    this.record(job);
+    this.notifyJobsChanged();
     Deferred.doneUnsafe(job.done, Effect.void);
     this.pruneTerminalJobs();
   }
 
-  private record(job: SubagentJob): void {
-    // History and UI updates observe job state; neither owns job completion.
-    try {
-      this.pi.appendEntry("subagent-job", {
-        jobId: job.id,
-        name: job.name,
-        task: job.task,
-        status: job.status,
-        cwd: job.cwd,
-        sessionFile: job.latestDetails?.sessionFile,
-        errorMessage: job.errorMessage ?? job.latestDetails?.errorMessage,
-        resultText: job.resultText,
-        resultTruncated: job.resultTruncated,
-        createdAt: job.createdAt,
-        finishedAt: job.finishedAt,
-      });
-    } catch {
-      console.warn(
-        `[subagent] Failed to record job ${job.id} status (${job.status}) in session history.`,
-      );
-    }
+  private notifyJobsChanged(): void {
     try {
       this.onJobsChanged?.(this.list());
     } catch {
-      console.warn(`[subagent] Failed to notify job observers for ${job.id} (${job.status}).`);
+      console.warn("[subagent] Failed to notify job observers.");
     }
   }
 
