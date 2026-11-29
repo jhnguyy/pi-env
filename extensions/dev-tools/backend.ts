@@ -6,7 +6,7 @@ import type { ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
 import { dirname, extname, join, resolve as resolvePath } from "node:path";
 
-import { Data, Deferred, Effect, Exit, Scope } from "effect";
+import { Cause, Data, Deferred, Effect, Exit, Option, Scope } from "effect";
 
 import { scopedChildProcess } from "../../src/process/platform.js";
 import { serializeMessage, LspParser, type LspMessage } from "./lsp-transport";
@@ -65,7 +65,7 @@ type ListenerSet = {
 };
 
 type BackendResource = {
-  scope?: Scope.Closeable;
+  scope: Scope.Closeable;
   process?: ChildProcess;
   listeners?: ListenerSet;
   stderrTail: string;
@@ -168,10 +168,6 @@ function formatDiagnosticCode(
   if (!rawCode) return "";
   if (diagnostic.source === "effect") return `effect(${rawCode})`;
   return prefix && !rawCode.startsWith(prefix) ? `${prefix}${rawCode}` : rawCode;
-}
-
-function emptyResource(): BackendResource {
-  return { stderrTail: "" };
 }
 
 export class LspBackend {
@@ -345,37 +341,46 @@ export class LspBackend {
   }
 
   ensureStartedEffect(): Effect.Effect<void, LspBackendError> {
-    return Effect.suspend(() => {
-      switch (this.lifecycle._tag) {
-        case "running":
-          return Effect.void;
-        case "starting":
-          return Deferred.await(this.lifecycle.ready);
-        case "stopping":
-          return Effect.fail(
-            backendError(LspBackendErrorKind.ShuttingDown, `${this.name} LSP is shutting down`),
-          );
-        case "unavailable":
-          return Effect.fail(backendError(LspBackendErrorKind.Unavailable, this.lifecycle.message));
-        case "idle": {
-          this.resetSemanticState();
-          const ready = Deferred.makeUnsafe<void, LspBackendError>();
-          const generation = this.lifecycle.generation + 1;
-          this.lifecycle = BackendLifecycle.starting({
-            generation,
-            ready,
-            resource: emptyResource(),
-          });
-          return withSafeDevToolsSpan(
-            this.telemetry.diagnostics,
-            DevToolsSpanName.BackendStartup,
-            { operation: DevToolsOperation.Startup, backend: this.name },
-            this.startEffect(generation, ready),
-            (error) => error.kind,
-          );
+    return Effect.uninterruptibleMask((restore) =>
+      Effect.gen({ self: this }, function* () {
+        switch (this.lifecycle._tag) {
+          case "running":
+            return;
+          case "starting":
+            return yield* restore(Deferred.await(this.lifecycle.ready));
+          case "stopping":
+            return yield* backendError(
+              LspBackendErrorKind.ShuttingDown,
+              `${this.name} LSP is shutting down`,
+            );
+          case "unavailable":
+            return yield* backendError(LspBackendErrorKind.Unavailable, this.lifecycle.message);
+          case "idle": {
+            this.resetSemanticState();
+            const ready = Deferred.makeUnsafe<void, LspBackendError>();
+            const generation = this.lifecycle.generation + 1;
+            const resource: BackendResource = { scope: Scope.makeUnsafe(), stderrTail: "" };
+            this.lifecycle = BackendLifecycle.starting({ generation, ready, resource });
+            const startup = withSafeDevToolsSpan(
+              this.telemetry.diagnostics,
+              DevToolsSpanName.BackendStartup,
+              { operation: DevToolsOperation.Startup, backend: this.name },
+              this.startEffect(generation, ready, resource),
+              (error) => error.kind,
+            ).pipe(
+              Effect.onExit((exit) =>
+                Exit.isFailure(exit)
+                  ? this.failStartupEffect(generation, ready, resource, exit.cause)
+                  : Effect.void,
+              ),
+            );
+            // Callers own their waits. The generation scope owns startup and the child process.
+            yield* Effect.forkIn(startup, resource.scope, { uninterruptible: false });
+            return yield* restore(Deferred.await(ready));
+          }
         }
-      }
-    });
+      }),
+    );
   }
 
   ensureStarted(): Promise<void> {
@@ -385,9 +390,9 @@ export class LspBackend {
   private startEffect(
     generation: number,
     ready: Deferred.Deferred<void, LspBackendError>,
+    resource: BackendResource,
   ): Effect.Effect<void, LspBackendError> {
-    const owned = emptyResource();
-    const start = Effect.gen({ self: this }, function* () {
+    return Effect.gen({ self: this }, function* () {
       let command = this.launchCommand;
       let args = this.launchArgs;
       if (command === this.binaryName) {
@@ -413,10 +418,6 @@ export class LspBackend {
       }
 
       yield* this.assertStartingEffect(generation);
-      const scope = yield* Scope.make();
-      owned.scope = scope;
-      yield* this.installResourceEffect(generation, { scope });
-
       const env = this.nodeExecPathShim
         ? {
             ...process.env,
@@ -427,7 +428,7 @@ export class LspBackend {
         : process.env;
       const child = yield* Scope.provide(
         scopedChildProcess(command, args, { stdio: ["pipe", "pipe", "pipe"], env }),
-        scope,
+        resource.scope,
       ).pipe(
         Effect.mapError((cause) =>
           backendErrorFromCause(
@@ -437,11 +438,13 @@ export class LspBackend {
           ),
         ),
       );
-      owned.process = child;
-      yield* this.installResourceEffect(generation, { process: child });
+      resource.process = child;
+      yield* this.assertStartingEffect(generation);
 
-      const listeners = yield* Effect.try({
-        try: () => this.attach(child, generation),
+      yield* Effect.try({
+        try: () => {
+          resource.listeners = this.attach(child, generation);
+        },
         catch: (cause) =>
           backendErrorFromCause(
             LspBackendErrorKind.Startup,
@@ -449,8 +452,6 @@ export class LspBackend {
             cause,
           ),
       });
-      owned.listeners = listeners;
-      yield* this.installResourceEffect(generation, { listeners });
       yield* withSafeDevToolsSpan(
         this.telemetry.diagnostics,
         DevToolsSpanName.BackendInitialize,
@@ -460,10 +461,6 @@ export class LspBackend {
       );
       yield* this.publishRunningEffect(generation, ready);
     });
-
-    return start.pipe(
-      Effect.tapError((error) => this.failStartupEffect(generation, ready, owned, error)),
-    );
   }
 
   private assertStartingEffect(generation: number): Effect.Effect<void, LspBackendError> {
@@ -474,24 +471,6 @@ export class LspBackend {
             backendError(LspBackendErrorKind.Cancelled, `${this.name} LSP startup cancelled`),
           ),
     );
-  }
-
-  private installResourceEffect(
-    generation: number,
-    patch: Partial<BackendResource>,
-  ): Effect.Effect<void, LspBackendError> {
-    return Effect.suspend(() => {
-      if (this.lifecycle._tag !== "starting" || this.lifecycle.generation !== generation) {
-        return Effect.fail(
-          backendError(LspBackendErrorKind.Cancelled, `${this.name} LSP startup cancelled`),
-        );
-      }
-      this.lifecycle = {
-        ...this.lifecycle,
-        resource: { ...this.lifecycle.resource, ...patch },
-      };
-      return Effect.void;
-    });
   }
 
   private publishRunningEffect(
@@ -510,57 +489,42 @@ export class LspBackend {
       });
       this.startupFailureDetail = undefined;
       return Deferred.succeed(ready, undefined).pipe(Effect.asVoid);
-    });
+    }).pipe(Effect.uninterruptible);
   }
 
   private failStartupEffect(
     generation: number,
     ready: Deferred.Deferred<void, LspBackendError>,
-    owned: BackendResource,
-    error: LspBackendError,
+    resource: BackendResource,
+    cause: Cause.Cause<LspBackendError>,
   ): Effect.Effect<void> {
     return Effect.gen({ self: this }, function* () {
+      // Another transition already owns cleanup if this generation has stopped starting.
+      if (this.lifecycle._tag !== "starting" || this.lifecycle.generation !== generation) return;
+
+      const error = Option.getOrElse(Cause.findErrorOption(cause), () =>
+        backendError(LspBackendErrorKind.Startup, `${this.name} LSP startup failed`),
+      );
       this.semanticAvailable = false;
       this.startupFailureDetail = compactStatusDetail(error.message);
-      let ownedStopping:
-        | {
-            done: Deferred.Deferred<void>;
-            stoppingGeneration: number;
-            unavailable: boolean;
-          }
-        | undefined;
-      if (this.lifecycle._tag === "starting" && this.lifecycle.generation === generation) {
-        const done = Deferred.makeUnsafe<void>();
-        const stoppingGeneration = generation + 1;
-        this.lifecycle = BackendLifecycle.stopping({
-          generation: stoppingGeneration,
-          done,
-          resource: this.lifecycle.resource,
-          startup: ready,
-        });
-        ownedStopping = {
-          done,
-          stoppingGeneration,
-          unavailable: error.kind === LspBackendErrorKind.Unavailable,
-        };
-        this.resetCaches();
-      }
+      const done = Deferred.makeUnsafe<void>();
+      const stoppingGeneration = generation + 1;
+      this.lifecycle = BackendLifecycle.stopping({
+        generation: stoppingGeneration,
+        done,
+        resource,
+        startup: ready,
+      });
+      this.resetCaches();
+
       yield* this.failAllPendingEffect(error, generation);
-      yield* Deferred.fail(ready, error).pipe(Effect.ignore);
-      yield* this.cleanupResourceEffect(owned);
-      if (ownedStopping) {
-        yield* Effect.sync(() => {
-          if (this.lifecycle._tag === "stopping" && this.lifecycle.done === ownedStopping.done) {
-            this.lifecycle = ownedStopping.unavailable
-              ? BackendLifecycle.unavailable({
-                  generation: ownedStopping.stoppingGeneration,
-                  message: error.message,
-                })
-              : BackendLifecycle.idle({ generation: ownedStopping.stoppingGeneration });
-          }
-        });
-        yield* Deferred.succeed(ownedStopping.done, undefined).pipe(Effect.ignore);
-      }
+      yield* this.cleanupResourceEffect(resource);
+      this.lifecycle =
+        error.kind === LspBackendErrorKind.Unavailable
+          ? BackendLifecycle.unavailable({ generation: stoppingGeneration, message: error.message })
+          : BackendLifecycle.idle({ generation: stoppingGeneration });
+      yield* Deferred.failCause(ready, cause).pipe(Effect.ignore);
+      yield* Deferred.succeed(done, undefined).pipe(Effect.ignore);
     });
   }
 
@@ -934,9 +898,7 @@ export class LspBackend {
 
   private cleanupResourceEffect(resource: BackendResource): Effect.Effect<void> {
     const detach = Effect.sync(() => this.detach(resource));
-    return resource.scope
-      ? Scope.close(resource.scope, Exit.void).pipe(Effect.ensuring(detach))
-      : detach;
+    return Scope.close(resource.scope, Exit.void).pipe(Effect.ensuring(detach));
   }
 
   private resetCaches(): void {

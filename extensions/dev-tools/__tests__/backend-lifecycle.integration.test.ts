@@ -1,4 +1,4 @@
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { it } from "@effect/vitest";
@@ -229,6 +229,49 @@ describe("LspBackend lifecycle", () => {
       expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
     }),
   );
+
+  it("continues shared startup when the first caller stops waiting", async () => {
+    const root = TempDir.forTestSync("pi-dev-tools-backend-");
+    const starts = join(root, "starts");
+    const receipt = join(root, "initialize-received");
+    const release = join(root, "release-initialize");
+    const backend = testBackend(starts, receipt, release);
+    onTestFinished(() => backend.shutdown());
+
+    const first = Effect.runFork(backend.ensureStartedEffect());
+    await vi.waitFor(() => expect(existsSync(receipt)).toBe(true));
+    const second = Effect.runFork(backend.ensureStartedEffect());
+    try {
+      await Effect.runPromise(Fiber.interrupt(first));
+      writeFileSync(release, "");
+      await Effect.runPromise(Fiber.join(second).pipe(Effect.timeout(2_000)));
+
+      const pids = readFileSync(starts, "utf8").trim().split("\n").map(Number);
+      expect(pids).toHaveLength(1);
+      expect(backend.isRunning).toBe(true);
+      await backend.shutdown();
+      expect(() => process.kill(pids[0], 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+    } finally {
+      await Effect.runPromise(Fiber.interrupt(second));
+    }
+  });
+
+  it("shutdown settles a pending startup and reaps its worker", async () => {
+    const root = TempDir.forTestSync("pi-dev-tools-backend-");
+    const starts = join(root, "starts");
+    const receipt = join(root, "initialize-received");
+    const backend = testBackend(starts, receipt);
+    onTestFinished(() => backend.shutdown());
+
+    const startup = expect(backend.ensureStarted()).rejects.toThrow("startup cancelled");
+    await vi.waitFor(() => expect(existsSync(receipt)).toBe(true));
+    const pid = Number(readFileSync(starts, "utf8").trim());
+    await backend.shutdown();
+    await startup;
+
+    expect(backend.isRunning).toBe(false);
+    expect(() => process.kill(pid, 0)).toThrow(expect.objectContaining({ code: "ESRCH" }));
+  });
 
   it("immediate shutdown rejects startup without reporting a running backend", async () => {
     const backend = new LspBackend({

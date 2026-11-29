@@ -1,4 +1,4 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync, existsSync } from "node:fs";
 import type { LspMessage } from "../lsp-transport";
 
 interface Message {
@@ -7,7 +7,7 @@ interface Message {
   params?: unknown;
 }
 
-const [, , countFile, heldInitializeReceipt] = process.argv;
+const [, , countFile, heldInitializeReceipt, releaseInitialize] = process.argv;
 if (countFile) appendFileSync(countFile, `${process.pid}\n`);
 let buffer = Buffer.alloc(0);
 const held: number[] = [];
@@ -33,6 +33,14 @@ process.stdin.on("data", (chunk: Buffer) => {
     if (message.id !== undefined) {
       if (message.method === "initialize" && heldInitializeReceipt) {
         appendFileSync(heldInitializeReceipt, "received\n");
+        if (releaseInitialize) {
+          const id = message.id;
+          const timer = setInterval(() => {
+            if (!existsSync(releaseInitialize)) return;
+            clearInterval(timer);
+            send({ jsonrpc: "2.0", id, result: { capabilities: {} } });
+          }, 10);
+        }
       } else if (message.method === "fixture/hold") {
         held.push(message.id);
       } else if (message.method === "fixture/heldCount") {
