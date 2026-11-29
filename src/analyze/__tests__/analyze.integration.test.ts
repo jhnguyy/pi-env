@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import ts from "typescript";
 import { Effect, Result } from "effect";
+import { it as effectIt } from "@effect/vitest";
 import { describe, expect, it } from "vitest";
 import {
   asyncRisksEffect,
@@ -1262,6 +1263,25 @@ describe("external analyzers and parsers", () => {
 });
 
 describe("bundle entrypoints", () => {
+  const bundleProcess = (onStart: (request: { entryPoint: string; externals: string[] }) => void) =>
+    processServiceLayer((_command, _args, options) => {
+      const stdin = options?.stdin;
+      const input = typeof stdin === "string" ? stdin : Buffer.from(stdin ?? []).toString("utf8");
+      const request = JSON.parse(input) as { entryPoint: string; externals: string[] };
+      onStart(request);
+      return Effect.succeed({
+        stdout: JSON.stringify({
+          version: 1,
+          ok: true,
+          metafile: {
+            inputs: { [request.entryPoint]: { bytes: 1, imports: [] } },
+            outputs: {},
+          },
+        }),
+        stderr: "",
+      });
+    });
+
   it("discovers only actual extension index.ts entrypoints", async () => {
     const cwd = writeProject({
       "extensions/alpha/index.ts": "export const alpha = 1;",
@@ -1281,25 +1301,64 @@ describe("bundle entrypoints", () => {
     ]);
   });
 
+  effectIt.effect(
+    "uses one root manifest per bundle run and honors package-local sideEffects",
+    () =>
+      Effect.gen(function* () {
+        const cwd = writeProject({
+          "src/registered/index.ts": "export const registered = 1;",
+          "extensions/local/index.ts": "export const local = 1;",
+          "extensions/local/package.json": JSON.stringify({ sideEffects: ["./index.ts"] }),
+        });
+        // These links require manifest registration; directory scanning finds only the local package.
+        for (const name of ["original", "replacement"]) {
+          symlinkSync(join(cwd, "src/registered"), join(cwd, "extensions", name), "junction");
+        }
+        const manifest = join(cwd, "package.json");
+        writeFileSync(
+          manifest,
+          JSON.stringify({ pi: { extensions: ["extensions/original"] }, sideEffects: false }),
+        );
+        const local = {
+          location: { path: "extensions/local/index.ts" },
+          data: { packageSideEffects: ["./index.ts"], sideEffectsSource: "package" },
+        };
+        const bundle = bundleAnalyzerEffect(cwd, allScope, 2048).pipe(
+          Effect.provide(
+            bundleProcess(({ entryPoint }) => {
+              if (entryPoint === local.location.path) {
+                writeFileSync(
+                  manifest,
+                  JSON.stringify({
+                    pi: { extensions: ["extensions/replacement"] },
+                    sideEffects: true,
+                  }),
+                );
+              }
+            }),
+          ),
+        );
+
+        expect(yield* bundle).toMatchObject([
+          local,
+          {
+            location: { path: "extensions/original/index.ts" },
+            data: { packageSideEffects: false, sideEffectsSource: "root" },
+          },
+        ]);
+        expect(yield* bundle).toMatchObject([
+          local,
+          {
+            location: { path: "extensions/replacement/index.ts" },
+            data: { packageSideEffects: true, sideEffectsSource: "root" },
+          },
+        ]);
+      }),
+  );
+
   it("applies configured externals and falls back for malformed optional JSON", async () => {
     const requests: Array<{ entryPoint: string; externals: string[] }> = [];
-    const bundleProcess = processServiceLayer((_command, _args, options) => {
-      const stdin = options?.stdin;
-      const input = typeof stdin === "string" ? stdin : Buffer.from(stdin ?? []).toString("utf8");
-      const request = JSON.parse(input) as { entryPoint: string; externals: string[] };
-      requests.push(request);
-      return Effect.succeed({
-        stdout: JSON.stringify({
-          version: 1,
-          ok: true,
-          metafile: {
-            inputs: { [request.entryPoint]: { bytes: 1, imports: [] } },
-            outputs: {},
-          },
-        }),
-        stderr: "",
-      });
-    });
+    const process = bundleProcess((request) => requests.push(request));
     const configured = writeProject({
       "extensions/configured/index.ts": 'import "external-package"; export const value = 1;',
     });
@@ -1312,7 +1371,7 @@ describe("bundle entrypoints", () => {
       JSON.stringify({ externals: ["external-package"] }),
     );
     const configuredFindings = await Effect.runPromise(
-      bundleAnalyzerEffect(configured, allScope, 2048).pipe(Effect.provide(bundleProcess)),
+      bundleAnalyzerEffect(configured, allScope, 2048).pipe(Effect.provide(process)),
     );
     expect(configuredFindings[0]).toMatchObject({
       data: { externals: ["external-package"], externalsConfigured: true },
@@ -1323,7 +1382,7 @@ describe("bundle entrypoints", () => {
     writeFileSync(join(malformed, "package.json"), "{");
     writeFileSync(join(malformed, "pi-build.config.json"), "{");
     const fallbackFindings = await Effect.runPromise(
-      bundleAnalyzerEffect(malformed, allScope, 2048).pipe(Effect.provide(bundleProcess)),
+      bundleAnalyzerEffect(malformed, allScope, 2048).pipe(Effect.provide(process)),
     );
     expect(fallbackFindings[0]).toMatchObject({
       location: { path: "extensions/alpha/index.ts" },
