@@ -280,25 +280,26 @@ export class SubagentJobManager {
           if (typeof details.task === "string" && details.usage) {
             job.latestDetails = sanitizeDetails(result.details, bounded.text);
           }
-          job.status = job.controller.signal.aborted
-            ? SubagentJobStatus.Cancelled
-            : details.stopReason === "aborted"
-              ? SubagentJobStatus.Interrupted
-              : details.isError
-                ? SubagentJobStatus.Failed
-                : SubagentJobStatus.Completed;
+          if (job.controller.signal.aborted) {
+            job.status = SubagentJobStatus.Cancelled;
+          } else if (details.stopReason === "aborted") {
+            job.status = SubagentJobStatus.Interrupted;
+          } else if (details.isError) {
+            job.status = SubagentJobStatus.Failed;
+          } else {
+            job.status = SubagentJobStatus.Completed;
+          }
         },
         onFailure: (cause) => {
           if (job.status === SubagentJobStatus.Cancelled) return;
           const error = failureFromCause(cause);
-          job.status =
-            error instanceof SubagentAdmissionError
-              ? job.controller.signal.aborted
-                ? SubagentJobStatus.Cancelled
-                : SubagentJobStatus.Rejected
-              : job.controller.signal.aborted
-                ? SubagentJobStatus.Cancelled
-                : SubagentJobStatus.Failed;
+          if (job.controller.signal.aborted) {
+            job.status = SubagentJobStatus.Cancelled;
+          } else if (error instanceof SubagentAdmissionError) {
+            job.status = SubagentJobStatus.Rejected;
+          } else {
+            job.status = SubagentJobStatus.Failed;
+          }
           job.errorMessage = safeJobFailureMessage(error);
         },
       }),
