@@ -23,22 +23,30 @@ class FileCacheReadError extends Data.TaggedError("FileCacheReadError")<{
   readonly cause: unknown;
 }> {}
 
-function loadEntry(
+class FileCacheSizeError extends Data.TaggedError("FileCacheSizeError")<{
+  readonly size: number;
+}> {}
+
+type FileCacheLookupError = FileCacheReadError | FileCacheSizeError;
+
+const readError = (cause: unknown) => new FileCacheReadError({ cause });
+
+const loadEntry = Effect.fnUntraced(function* (
   fileSystem: FileCacheFileSystem,
   path: string,
-): Effect.Effect<CacheEntry, FileCacheReadError> {
-  return Effect.tryPromise({
-    try: async () => {
-      const file = await fileSystem.stat(path);
-      if (file.size > MAX_FILE_SIZE_BYTES) {
-        throw new Error(`File exceeds ${MAX_FILE_SIZE_BYTES} bytes`);
-      }
-      const content = await fileSystem.readFile(path, "utf8");
-      return { content, lines: content.split("\n") };
-    },
-    catch: (cause) => new FileCacheReadError({ cause }),
+): Effect.fn.Return<CacheEntry, FileCacheLookupError> {
+  const { size } = yield* Effect.tryPromise({
+    try: () => fileSystem.stat(path),
+    catch: readError,
   });
-}
+  if (size > MAX_FILE_SIZE_BYTES) return yield* new FileCacheSizeError({ size });
+
+  const content = yield* Effect.tryPromise({
+    try: () => fileSystem.readFile(path, "utf8"),
+    catch: readError,
+  });
+  return { content, lines: content.split("\n") };
+});
 
 /**
  * Async, size-bounded file reads shared across dev-tools handlers.
@@ -48,7 +56,7 @@ function loadEntry(
  * be retried after it changes.
  */
 export class FileCache {
-  private readonly cache: Cache.Cache<string, CacheEntry, FileCacheReadError>;
+  private readonly cache: Cache.Cache<string, CacheEntry, FileCacheLookupError>;
 
   constructor(fileSystem: FileCacheFileSystem = nodeFileSystem) {
     this.cache = Effect.runSync(
@@ -131,8 +139,6 @@ export class FileCache {
   }
 
   private readEntry(path: string): Promise<CacheEntry | null> {
-    return Effect.runPromise(
-      Cache.get(this.cache, path).pipe(Effect.catch(() => Effect.succeed(null))),
-    );
+    return Effect.runPromise(Cache.get(this.cache, path).pipe(Effect.orElseSucceed(() => null)));
   }
 }
