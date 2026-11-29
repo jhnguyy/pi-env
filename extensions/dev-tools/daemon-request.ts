@@ -1,20 +1,11 @@
-import { Data, Effect } from "effect";
+import { Effect } from "effect";
 import type { ToolingTelemetryRuntime } from "../../src/telemetry/tooling.js";
 import { noopToolingTelemetryRuntime } from "../../src/telemetry/tooling.js";
 import { getActionHandler } from "./action-handlers";
 import type { FileCache } from "./file-cache";
-import type { HandlerBackend, HandlerDeps } from "./handlers";
+import { handlerErrorMessage, type HandlerBackend, type HandlerDeps } from "./handlers";
 import { errorResponse, okResponse, type DaemonRequest, type DaemonResponse } from "./protocol";
-import {
-  DevToolsOperation,
-  DevToolsSpanName,
-  runWithDevToolsParentSpan,
-  withSafeDevToolsSpan,
-} from "./telemetry";
-
-class DaemonDispatchFailure extends Data.TaggedError("DaemonDispatchFailure")<{
-  readonly cause: unknown;
-}> {}
+import { DevToolsOperation, DevToolsSpanName, withSafeDevToolsSpan } from "./telemetry";
 
 export interface DaemonRequestDeps {
   readonly backends: readonly HandlerBackend[];
@@ -43,43 +34,32 @@ export function createDaemonRequestExecutor({
       backends.filter((backend) => backend.supportsWorkspaceSymbols),
   };
 
-  async function dispatch(req: DaemonRequest): Promise<DaemonResponse> {
+  function dispatch(req: DaemonRequest) {
     if (req.action === "shutdown") {
-      return okResponse(req.id, {
-        action: "status",
-        state: "initializing",
-        running: false,
-        backend: { name: "unknown", running: false },
-        project: { mode: "unknown" },
-        initialization: { state: "initializing" },
-        semantic: { available: false },
-        projects: [],
-        openFiles: [],
-        watchedFiles: 0,
-        idleMs: 0,
-      });
+      return Effect.succeed(
+        okResponse(req.id, {
+          action: "status",
+          state: "initializing",
+          running: false,
+          backend: { name: "unknown", running: false },
+          project: { mode: "unknown" },
+          initialization: { state: "initializing" },
+          semantic: { available: false },
+          projects: [],
+          openFiles: [],
+          watchedFiles: 0,
+          idleMs: 0,
+        }),
+      );
     }
     const handler = getActionHandler(req.action);
-    return handler ? handler(req, deps) : errorResponse(req.id, `Unknown action: ${req.action}`);
+    return handler
+      ? handler(req, deps)
+      : Effect.succeed(errorResponse(req.id, `Unknown action: ${req.action}`));
   }
 
   return async (req) => {
     try {
-      const dispatchWithoutParent = () =>
-        Effect.tryPromise({
-          try: () => dispatch(req),
-          catch: (cause) => new DaemonDispatchFailure({ cause }),
-        });
-      const execute = Effect.currentSpan.pipe(
-        Effect.matchEffect({
-          onFailure: dispatchWithoutParent,
-          onSuccess: (parent) =>
-            Effect.tryPromise({
-              try: () => runWithDevToolsParentSpan(parent, () => dispatch(req)),
-              catch: (cause) => new DaemonDispatchFailure({ cause }),
-            }),
-        }),
-      );
       return await Effect.runPromise(
         telemetry.provide(
           withSafeDevToolsSpan(
@@ -90,16 +70,19 @@ export function createDaemonRequestExecutor({
               action:
                 req.action === "shutdown" || getActionHandler(req.action) ? req.action : "unknown",
             },
-            execute,
+            Effect.suspend(() => dispatch(req)),
             () => "dispatch",
             (response) =>
               response.ok ? { outcome: "success" } : { outcome: "failure", error_kind: "response" },
+          ).pipe(
+            Effect.catch((error) =>
+              Effect.succeed(errorResponse(req.id, handlerErrorMessage(error))),
+            ),
           ),
         ),
       );
     } catch (error: unknown) {
-      const cause = error instanceof DaemonDispatchFailure ? error.cause : error;
-      return errorResponse(req.id, cause instanceof Error ? cause.message : "Unknown error");
+      return errorResponse(req.id, handlerErrorMessage(error));
     }
   };
 }
