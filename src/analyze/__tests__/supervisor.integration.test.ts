@@ -416,6 +416,27 @@ emit({ version: 1, type: "complete", runId: request.runId });`,
     expect(isAlive(pids.grandchildPid)).toBe(false);
   });
 
+  it.each([undefined, "", "true"])(
+    "only persists diagnostics when journaling is enabled (%s)",
+    async (enabled) => {
+      const cwd = fixtureRoot();
+      const stateHome = join(cwd, "state");
+      await superviseAnalyze(safeRequest(cwd), {
+        workerPath: validWorker(cwd),
+        env: {
+          XDG_STATE_HOME: stateHome,
+          PI_ENV_ANALYZE_OTEL_ENABLED: "false",
+          PI_ENV_ANALYZE_JOURNAL_DIR: undefined,
+          PI_ENV_ANALYZE_JOURNAL_ENABLED: enabled,
+        },
+      });
+      expect(existsSync(join(stateHome, "pi-env", "analyze", "current.ndjson"))).toBe(
+        enabled === "true",
+      );
+      if (enabled !== "true") expect(existsSync(stateHome)).toBe(false);
+    },
+  );
+
   it("owns one bounded OTel root and exactly one sanitized terminal journal event", async () => {
     const cwd = fixtureRoot();
     const journalDirectory = join(cwd, "journal");
@@ -446,6 +467,7 @@ emit({ version: 1, type: "complete", runId: request.runId });`,
       journalDirectory,
       otelExporter: exporter,
       env: {
+        PI_ENV_ANALYZE_JOURNAL_ENABLED: "true",
         PI_ENV_ANALYZE_OTEL_ENABLED: "true",
         PI_ENV_ANALYZE_OTEL_ENDPOINT: "http://collector.invalid:4318",
       },

@@ -1,6 +1,4 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -36,41 +34,6 @@ describe("native tool workflows", () => {
   it("discovers tools and composes safe nested calls through a scripted provider", async () => {
     const workspace = mkdtempSync(join(tmpdir(), "pi-native-tools-"));
     onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
-    const evidenceDir = process.env.PI_ENV_NATIVE_TOOL_ARTIFACT_DIR ?? tmpdir();
-    mkdirSync(evidenceDir, { recursive: true });
-    const artifact = join(mkdtempSync(join(evidenceDir, "pi-native-tools-")), "result.json");
-    const evidence: Record<string, unknown> = {
-      // Distributed artifacts deliberately omit Git metadata; unavailable is not clean.
-      revision: existsSync(join(repo, ".git"))
-        ? execFileSync("git", ["rev-parse", "HEAD"], { cwd: repo, encoding: "utf8" }).trim()
-        : null,
-      dirty: existsSync(join(repo, ".git"))
-        ? execFileSync("git", ["status", "--porcelain"], { cwd: repo, encoding: "utf8" }).trim()
-            .length > 0
-        : null,
-      repeat: "nub run build && nub run test:workflows",
-      input: {
-        defaultTools: ["+codemode", "+tool_search"],
-        query: "web fetch",
-        limit: 1,
-        notesVault: "temporary Obsidian vault",
-        webFixture: "https://example.invalid/pi-env-fixture (synthetic response)",
-        bundles: bundles.map((path) => path.slice(repo.length + 1)),
-      },
-      expected: {
-        activeBefore: ["codemode", "tool_search", "closeout", "subagent", "notes"],
-        callableBefore: ["analyze", "web_fetch", "dev-tools", "notes", "subagent"],
-        notCallable: ["closeout"],
-        loaded: "web_fetch through model-issued search",
-        webFetches: "synthetic result from deferred codemode and activated direct calls",
-        composition: "nested read and Bash results combined with session context",
-        bashFailure: "direct Bash reports an error; codemode receives structured exit_code 9",
-        notes:
-          "create and read a Wiki note in a temporary vault; reject an unguarded overwrite and release the provider",
-      },
-      actual: {},
-      verdict: "failed",
-    };
     let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
     const previousCwd = process.cwd;
     // Notes discovers project settings from process.cwd(), not the SDK session cwd.
@@ -81,16 +44,9 @@ describe("native tool workflows", () => {
     process.env.PI_CODING_AGENT_DIR = workspace;
     process.env.PI_TELEMETRY = "0";
     let fetchCount = 0;
-    let phase = "initialization";
     let notesShutdown = false;
     const failures: unknown[] = [];
     try {
-      evidence.bundleHashes = Object.fromEntries(
-        bundles.map((path) => [
-          path.slice(repo.length + 1),
-          createHash("sha256").update(readFileSync(path)).digest("hex"),
-        ]),
-      );
       const settingsManager = SettingsManager.inMemory({
         defaultTools: ["+codemode", "+tool_search"],
       });
@@ -129,10 +85,8 @@ describe("native tool workflows", () => {
         sessionManager: SessionManager.create(workspace, join(workspace, "sessions")),
       }));
       await session.bindExtensions({});
-      phase = "registry";
       const activeBefore = session.getActiveToolNames();
       const callableBefore = session.getCallableToolNames();
-      evidence.actual = { activeBefore, callableBefore };
       expect(activeBefore).toEqual(
         expect.arrayContaining(["codemode", "tool_search", "closeout", "subagent", "notes"]),
       );
@@ -221,14 +175,12 @@ describe("native tool workflows", () => {
         ),
         fauxAssistantMessage("done"),
       ]);
-      phase = "deferred codemode call";
       await session.prompt("Fetch the synthetic web fixture through codemode before discovery.");
       expect(session.getActiveToolNames()).not.toContain("web_fetch");
       const deferredFetch = session.messages
         .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
         .at(-1);
       expect(toolText(deferredFetch)).toContain("synthetic-web-fixture");
-      phase = "model-issued tool search";
       await session.prompt("Search for the web fetch tool.");
       const activeAfter = session.getActiveToolNames();
       const searchResult = session.messages.find(
@@ -236,23 +188,19 @@ describe("native tool workflows", () => {
       );
       const searchDetails =
         searchResult && "details" in searchResult ? searchResult.details : undefined;
-      evidence.actual = { activeBefore, callableBefore, activeAfter, loaded: searchDetails };
       expect(searchDetails).toEqual({ loaded: ["web_fetch"] });
       expect(activeAfter).toContain("web_fetch");
-      phase = "active direct web fetch";
       await session.prompt("Fetch the synthetic web fixture directly.");
       const directFetch = session.messages.find(
         (message) => message.role === "toolResult" && message.toolName === "web_fetch",
       );
       expect(toolText(directFetch)).toContain("synthetic-web-fixture");
-      phase = "ordinary read";
       await session.prompt("Read the ordinary fixture directly.");
       const ordinaryRead = session.messages
         .filter((message) => message.role === "toolResult" && message.toolName === "read")
         .at(-1);
       const ordinaryReadText = toolText(ordinaryRead);
       expect(ordinaryReadText).toBe("ordinary-fixture");
-      phase = "nested tool composition";
       await session.prompt("Compose an ordinary read and session-aware Bash call in codemode.");
       const composedResult = session.messages
         .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
@@ -268,7 +216,6 @@ describe("native tool workflows", () => {
         output: `session=${session.sessionManager.getSessionId()}`,
         exit_code: 0,
       });
-      phase = "Bash nonzero exit contract";
       await session.prompt("Check the structured exit code from Bash in codemode.");
       const nestedBashResult = session.messages
         .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
@@ -278,20 +225,15 @@ describe("native tool workflows", () => {
         .filter((message) => message.role === "toolResult" && message.toolName === "bash")
         .at(-1);
       const notePath = join(vault, "wiki/smoke.md");
-      phase = "notes creation";
       await session.prompt("Create a synthetic Wiki note in the temporary vault.");
       const noteCreated = existsSync(notePath);
-      evidence.actual = { ...(evidence.actual as object), noteCreated };
       expect(noteCreated).toBe(true);
-      phase = "notes read";
       await session.prompt("Read the synthetic Wiki note.");
       const noteRead = session.messages
         .filter((message) => message.role === "toolResult" && message.toolName === "notes")
         .at(-1);
       const noteReadReturnedContent = toolText(noteRead).includes("synthetic-note");
-      evidence.actual = { ...(evidence.actual as object), noteReadReturnedContent };
       expect(noteReadReturnedContent).toBe(true);
-      phase = "notes create-only conflict";
       await session.prompt("Attempt an unguarded overwrite of the synthetic Wiki note.");
       const noteConflict = session.messages
         .filter((message) => message.role === "toolResult" && message.toolName === "notes")
@@ -302,18 +244,8 @@ describe("native tool workflows", () => {
         "Note changed since it was read: wiki/smoke.md",
       );
       const noteContentPreserved = readFileSync(notePath, "utf8") === "# Smoke\n\nsynthetic-note";
-      evidence.actual = {
-        ...(evidence.actual as object),
-        noteConflictIsError,
-        noteConflictSpecific,
-        noteContentPreserved,
-      };
       expect(noteConflictIsError && noteConflictSpecific && noteContentPreserved).toBe(true);
-      evidence.actual = {
-        activeBefore,
-        callableBefore,
-        activeAfter,
-        loaded: searchDetails,
+      const actual = {
         webFetches: fetchCount,
         ordinaryRead: ordinaryReadText === "ordinary-fixture",
         nestedComposition:
@@ -329,9 +261,8 @@ describe("native tool workflows", () => {
         noteConflictIsError,
         noteConflictSpecific,
         noteContentPreserved,
-        fauxCalls: faux.state.callCount,
       };
-      expect(evidence.actual).toEqual(
+      expect(actual).toEqual(
         expect.objectContaining({
           webFetches: 2,
           ordinaryRead: true,
@@ -346,7 +277,6 @@ describe("native tool workflows", () => {
           noteContentPreserved: true,
         }),
       );
-      phase = "notes provider shutdown";
       writeFileSync(join(workspace, "settings.json"), "{}");
       await session.reload();
       notesShutdown = true;
@@ -359,16 +289,8 @@ describe("native tool workflows", () => {
           error instanceof Error &&
           error.message === "Configured notes provider is not registered: obsidian";
       }
-      evidence.actual = {
-        ...(evidence.actual as object),
-        notesUnregistered,
-        notesProviderUnregistered,
-      };
       expect(notesUnregistered && notesProviderUnregistered).toBe(true);
-      evidence.verdict = "passed";
     } catch (error) {
-      evidence.failedPhase = phase;
-      evidence.failureType = error instanceof Error ? error.name : "UnknownError";
       failures.push(error);
     } finally {
       for (const cleanup of [
@@ -399,13 +321,6 @@ describe("native tool workflows", () => {
         } catch (error) {
           failures.push(error);
         }
-      }
-      if (failures.length) evidence.verdict = "failed";
-      try {
-        writeFileSync(artifact, JSON.stringify(evidence, null, 2) + "\n");
-        console.info(`Native tool evidence: ${artifact}`);
-      } catch (error) {
-        failures.push(error);
       }
     }
     if (failures.length === 1) throw failures[0];

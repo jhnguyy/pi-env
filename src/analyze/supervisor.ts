@@ -61,7 +61,7 @@ function analyzeWorkerPath(
 }
 
 function journalEnabled(value: string | undefined): boolean {
-  if (value === undefined || value.trim() === "") return true;
+  if (value === undefined || value.trim() === "") return false;
   return !["0", "false", "no", "off"].includes(value.trim().toLowerCase());
 }
 
