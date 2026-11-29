@@ -65,7 +65,9 @@ export class ControlledBackend implements HandlerBackend {
   recordSemanticResult(method: string, itemCount: number): void {
     this.lastSemanticRequest = { method, itemCount };
   }
-  async waitForDiagnostics(): Promise<void> {}
+  waitForDiagnosticsEffect(): Effect.Effect<void> {
+    return Effect.void;
+  }
   getDiagnostics(uri: string): DiagnosticItem[] {
     return this.diagnostics.get(uri) ?? [];
   }
