@@ -20,4 +20,6 @@ These commands retain their existing exit thresholds. The repeated-scan check is
 
 Analyze keeps a bounded local NDJSON journal under `$XDG_STATE_HOME/pi-env/analyze`, or `~/.local/state/pi-env/analyze` when that variable is absent. It provides diagnostic context for worker failures. Set `PI_ENV_ANALYZE_JOURNAL_DIR` to choose another location or `PI_ENV_ANALYZE_JOURNAL_ENABLED=false` to disable it. Preserve relevant failure evidence before later runs rotate it, and review journals before sharing them.
 
+Cancellation and the request deadline stop the worker and wait for process termination. They do not wait for diagnostic I/O that has already started. That I/O can finish after the caller receives a cancellation or timeout; the journal may still record a completed worker run if completion was already being written.
+
 Trace export is off by default. It requires both `PI_ENV_ANALYZE_OTEL_ENABLED=true` and `PI_ENV_ANALYZE_OTEL_ENDPOINT` pointing to the intended OTLP collector. The endpoint is not emitted as telemetry.

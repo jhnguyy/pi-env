@@ -325,20 +325,31 @@ export class SubagentJobManager {
   }
 
   private record(job: SubagentJob): void {
-    this.pi.appendEntry("subagent-job", {
-      jobId: job.id,
-      name: job.name,
-      task: job.task,
-      status: job.status,
-      cwd: job.cwd,
-      sessionFile: job.latestDetails?.sessionFile,
-      errorMessage: job.errorMessage ?? job.latestDetails?.errorMessage,
-      resultText: job.resultText,
-      resultTruncated: job.resultTruncated,
-      createdAt: job.createdAt,
-      finishedAt: job.finishedAt,
-    });
-    this.onJobsChanged?.(this.list());
+    // History and UI updates observe job state; neither owns job completion.
+    try {
+      this.pi.appendEntry("subagent-job", {
+        jobId: job.id,
+        name: job.name,
+        task: job.task,
+        status: job.status,
+        cwd: job.cwd,
+        sessionFile: job.latestDetails?.sessionFile,
+        errorMessage: job.errorMessage ?? job.latestDetails?.errorMessage,
+        resultText: job.resultText,
+        resultTruncated: job.resultTruncated,
+        createdAt: job.createdAt,
+        finishedAt: job.finishedAt,
+      });
+    } catch {
+      console.warn(
+        `[subagent] Failed to record job ${job.id} status (${job.status}) in session history.`,
+      );
+    }
+    try {
+      this.onJobsChanged?.(this.list());
+    } catch {
+      console.warn(`[subagent] Failed to notify job observers for ${job.id} (${job.status}).`);
+    }
   }
 
   private pruneTerminalJobs(): void {

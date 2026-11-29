@@ -99,9 +99,48 @@ async function waitForClose(child: ChildProcess): Promise<void> {
   });
 }
 
+interface AnalyzeRunControl {
+  interruption?: AnalyzeSupervisorError;
+  terminateProcess?: () => Promise<void>;
+}
+
 export async function superviseAnalyze(
   request: SafeAnalyzeRequest,
   options: SupervisorOptions = {},
+): Promise<AnalysisResult> {
+  const control: AnalyzeRunControl = {};
+  let rejectInterrupted!: (error: AnalyzeSupervisorError) => void;
+  const interrupted = new Promise<never>((_resolve, reject) => {
+    rejectInterrupted = reject;
+  });
+  const interrupt = (kind: "timeout" | "cancelled", message: string): void => {
+    if (control.interruption !== undefined) return;
+    control.interruption = new AnalyzeSupervisorError(kind, message);
+    rejectInterrupted(control.interruption);
+  };
+  const abort = (): void => interrupt("cancelled", "analyze request was cancelled");
+  const timeout = setTimeout(
+    () => interrupt("timeout", "analyze request timed out"),
+    request.timeoutMs,
+  );
+  options.signal?.addEventListener("abort", abort, { once: true });
+  if (options.signal?.aborted) abort();
+
+  // Diagnostic IO cannot be cancelled. Let its owner finish and close the journal in order,
+  // but wait only for process termination before returning the interruption to the caller.
+  try {
+    return await Promise.race([runAnalyze(request, options, control), interrupted]);
+  } finally {
+    clearTimeout(timeout);
+    options.signal?.removeEventListener("abort", abort);
+    if (control.interruption !== undefined) await control.terminateProcess?.();
+  }
+}
+
+async function runAnalyze(
+  request: SafeAnalyzeRequest,
+  options: SupervisorOptions,
+  control: AnalyzeRunControl,
 ): Promise<AnalysisResult> {
   const env: Readonly<Record<string, string | undefined>> = {
     ...process.env,
@@ -158,13 +197,13 @@ export async function superviseAnalyze(
     });
   };
 
-  const rejectIfCancelled = async (): Promise<void> => {
-    if (!options.signal?.aborted) return;
-    const error = new AnalyzeSupervisorError("cancelled", "analyze request was cancelled");
+  const rejectIfInterrupted = async (): Promise<void> => {
+    const error = control.interruption;
+    if (error === undefined) return;
     await finish(
       AnalyzeDiagnosticEventType.RunTerminated,
-      AnalyzeOutcome.Interrupted,
-      AnalyzeTerminationReason.Cancelled,
+      error.kind === "cancelled" ? AnalyzeOutcome.Interrupted : AnalyzeOutcome.Failure,
+      terminationReason(error),
     );
     throw error;
   };
@@ -227,18 +266,27 @@ export async function superviseAnalyze(
 
   const lifecycle = async (): Promise<AnalysisResult> => {
     await record(AnalyzeDiagnosticEventType.RunStarted, analysisRunAttributes(request));
-    await rejectIfCancelled();
+    await rejectIfInterrupted();
 
     const node = env.PI_ENV_NODE_BIN ?? process.execPath;
     const processScope = await Effect.runPromise(Scope.make());
+    let acquisition: Promise<ChildProcess> | undefined;
     let processScopeClosed: Promise<void> | undefined;
     const closeProcessScope = (): Promise<void> => {
-      processScopeClosed ??= Effect.runPromise(Scope.close(processScope, Exit.void));
+      processScopeClosed ??= (async () => {
+        await acquisition?.catch(() => undefined);
+        await Effect.runPromise(Scope.close(processScope, Exit.void));
+      })();
       return processScopeClosed;
     };
+    control.terminateProcess = closeProcessScope;
+    if (control.interruption !== undefined) {
+      await closeProcessScope();
+      await rejectIfInterrupted();
+    }
     let child: ChildProcess;
     try {
-      child = await Effect.runPromise(
+      acquisition = Effect.runPromise(
         Scope.provide(
           scopedChildProcess(
             node,
@@ -256,8 +304,10 @@ export async function superviseAnalyze(
           processScope,
         ),
       );
+      child = await acquisition;
     } catch {
       await closeProcessScope().catch(() => undefined);
+      await rejectIfInterrupted();
       const error = new AnalyzeSupervisorError("process", "failed to spawn analyze worker");
       await finish(
         AnalyzeDiagnosticEventType.RunTerminated,
@@ -282,16 +332,6 @@ export async function superviseAnalyze(
       return stopping;
     };
 
-    const timeout = setTimeout(
-      () => void stop("timeout", "analyze worker timed out"),
-      request.timeoutMs,
-    );
-    const abort = (): void => {
-      void stop("cancelled", "analyze request was cancelled");
-    };
-    options.signal?.addEventListener("abort", abort, { once: true });
-    if (options.signal?.aborted) abort();
-
     child.once("error", () => {
       void stop("process", "analyze worker failed to spawn");
     });
@@ -311,14 +351,16 @@ export async function superviseAnalyze(
         const line = pendingStdout.slice(0, newline);
         pendingStdout = pendingStdout.slice(newline + 1);
         protocolQueue = protocolQueue.then(async (protocolState) => {
+          if (control.interruption !== undefined) return protocolState;
           let nextState = protocolState;
           try {
             const transition = await Effect.runPromise(acceptProtocolLine(protocolState, line));
             nextState = transition.state;
+            if (control.interruption !== undefined) return nextState;
             if (transition.event.type === AnalyzeWorkerMessageType.Diagnostic) {
               await record(transition.event.event.type, transition.event.event.attributes);
             }
-            options.onEvent?.(transition.event);
+            if (control.interruption === undefined) options.onEvent?.(transition.event);
           } catch {
             await stop("protocol", "analyze worker emitted invalid protocol");
           }
@@ -333,15 +375,13 @@ export async function superviseAnalyze(
       }
     });
 
-    await sendRequest(child, stop);
+    if (control.interruption === undefined) await sendRequest(child, stop);
 
     await waitForClose(child);
     await closeProcessScope().catch(() => undefined);
-    clearTimeout(timeout);
-    options.signal?.removeEventListener("abort", abort);
     const protocolState = await protocolQueue;
     if (stopping !== undefined) await stopping;
-    return settle(protocolState, failure, pendingStdout.length > 0);
+    return settle(protocolState, control.interruption ?? failure, pendingStdout.length > 0);
   };
 
   try {
