@@ -394,18 +394,19 @@ describe("parsed daemon requests", () => {
     expect(backend.requests).toEqual([]);
   });
 
-  it("returns references with source lines", async () => {
-    const path = file("references.ts", "function greet() {}\ngreet();\n");
-    backend.responses.set(
-      "textDocument/references",
-      [0, 1].map((line) => ({ uri: pathToFileURL(path).href, range: range(line) })),
-    );
+  it("returns the first twenty references with source lines in server order", async () => {
+    const lines = Array.from({ length: 22 }, (_, i) => `  greet(${i});`);
+    const path = file("references.ts", lines.join("\n"));
+    const uri = pathToFileURL(path).href;
+    const locations = lines.map((_, line) => ({ uri, range: range(line) })).reverse();
+    backend.responses.set("textDocument/references", locations);
+
     const response = result(await execute(request("references", position())), "references");
-    expect(response.total).toBe(2);
-    expect(response.items.map(({ line, content }) => ({ line, content }))).toEqual([
-      { line: 1, content: "function greet() {}" },
-      { line: 2, content: "greet();" },
-    ]);
+    expect(backend.requests[0]?.params).toMatchObject({ context: { includeDeclaration: true } });
+    expect(response).toMatchObject({ total: 22, truncated: true });
+    expect(response.items.map(({ line, content }) => ({ line, content }))).toEqual(
+      Array.from({ length: 20 }, (_, i) => ({ line: 22 - i, content: `greet(${21 - i});` })),
+    );
   });
 
   it("returns empty items for no references", async () => {

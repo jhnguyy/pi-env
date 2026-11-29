@@ -119,7 +119,7 @@ async function prepareRequest<Backend extends RenameBackend>(
   return { backend, uri, pos, projectRoot };
 }
 
-const prepareLocationRequest = Effect.fnUntraced(function* (
+const preparePositionRequest = Effect.fnUntraced(function* (
   req: DaemonRequest,
   deps: HandlerDeps,
   action: string,
@@ -223,15 +223,15 @@ export const handleDiagnostics = Effect.fnUntraced(function* (
   return okResponse(req.id, yield* finishDiagnostics(pending));
 });
 
-export async function handleHover(req: DaemonRequest, deps: HandlerDeps): Promise<DaemonResponse> {
-  let ctx: RequestContext;
-  try {
-    ctx = await prepareRequest(req, deps, "hover");
-  } catch (e) {
-    return errorResponse(req.id, (e as Error).message);
-  }
-
-  const lspRes = await ctx.backend.lspRequest("textDocument/hover", {
+export const handleHover = Effect.fnUntraced(function* (
+  req: DaemonRequest,
+  deps: HandlerDeps,
+): Effect.fn.Return<DaemonResponse, HandlerFailure | LspBackendError> {
+  const prepared = yield* Effect.result(preparePositionRequest(req, deps, "hover"));
+  if (Result.isFailure(prepared))
+    return errorResponse(req.id, handlerErrorMessage(prepared.failure));
+  const ctx = prepared.success;
+  const lspRes = yield* ctx.backend.lspRequestEffect("textDocument/hover", {
     textDocument: { uri: ctx.uri },
     position: ctx.pos,
   });
@@ -251,7 +251,7 @@ export async function handleHover(req: DaemonRequest, deps: HandlerDeps): Promis
     signature,
     ...(docs ? { docs } : {}),
   } as HoverResult);
-}
+});
 
 const handleLocationAction = Effect.fnUntraced(function* (
   req: DaemonRequest,
@@ -260,7 +260,7 @@ const handleLocationAction = Effect.fnUntraced(function* (
   lspMethod: string,
   emptyMsg: string,
 ): Effect.fn.Return<DaemonResponse, HandlerFailure | LspBackendError> {
-  const prepared = yield* Effect.result(prepareLocationRequest(req, deps, action));
+  const prepared = yield* Effect.result(preparePositionRequest(req, deps, action));
   if (Result.isFailure(prepared))
     return errorResponse(req.id, handlerErrorMessage(prepared.failure));
   const ctx = prepared.success;
@@ -437,18 +437,15 @@ export async function handleOutgoingCalls(
   return handleCallHierarchy(req, deps, "outgoing-calls", "callHierarchy/outgoingCalls", "to");
 }
 
-export async function handleReferences(
+export const handleReferences = Effect.fnUntraced(function* (
   req: DaemonRequest,
   deps: HandlerDeps,
-): Promise<DaemonResponse> {
-  let ctx: RequestContext;
-  try {
-    ctx = await prepareRequest(req, deps, "references");
-  } catch (e) {
-    return errorResponse(req.id, (e as Error).message);
-  }
-
-  const lspRes = await ctx.backend.lspRequest("textDocument/references", {
+): Effect.fn.Return<DaemonResponse, HandlerFailure | LspBackendError> {
+  const prepared = yield* Effect.result(preparePositionRequest(req, deps, "references"));
+  if (Result.isFailure(prepared))
+    return errorResponse(req.id, handlerErrorMessage(prepared.failure));
+  const ctx = prepared.success;
+  const lspRes = yield* ctx.backend.lspRequestEffect("textDocument/references", {
     textDocument: { uri: ctx.uri },
     position: ctx.pos,
     context: { includeDeclaration: true },
@@ -469,16 +466,28 @@ export async function handleReferences(
 
   const all = lspRes.result as Array<{ uri: string; range: any }>;
   const MAX = 20;
-  const items: ReferenceItem[] = await Promise.all(
-    all.slice(0, MAX).map(async (ref) => {
-      const refPath = uriToPath(ref.uri);
-      return {
-        relativePath: relativePath(ctx.projectRoot, refPath),
-        absolutePath: refPath,
+  const selected = yield* Effect.try({
+    try: () =>
+      all.slice(0, MAX).map((ref) => ({
+        refPath: uriToPath(ref.uri),
         line: ref.range.start.line + 1,
-        content: await deps.fileCache.getLine(refPath, ref.range.start.line + 1),
-      };
-    }),
+      })),
+    catch: handlerFailure,
+  });
+  const items = yield* Effect.forEach(
+    selected,
+    ({ refPath, line }) =>
+      Effect.map(
+        deps.fileCache.getLineEffect(refPath, line),
+        (content) =>
+          ({
+            relativePath: relativePath(ctx.projectRoot, refPath),
+            absolutePath: refPath,
+            line,
+            content,
+          }) satisfies ReferenceItem,
+      ),
+    { concurrency: MAX },
   );
 
   ctx.backend.recordSemanticResult("textDocument/references", all.length);
@@ -491,7 +500,7 @@ export async function handleReferences(
     items,
     truncated: all.length > MAX,
   } as ReferencesResult);
-}
+});
 
 export async function handleRename(
   req: DaemonRequest,
