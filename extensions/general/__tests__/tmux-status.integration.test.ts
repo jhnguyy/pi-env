@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, writeFile } from "node:fs/promises";
+import { mkdtemp, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -34,7 +34,6 @@ const glyphs = { idle: "○", done: "✓", error: "✗", running: "⠾" };
 // This does not exercise an actual model service or the interactive terminal renderer.
 class TmuxFixture {
   readonly socket: string;
-  readonly observations: unknown[] = [];
   readonly clients: { child: ChildProcess; closed: Promise<void> }[] = [];
   readonly transports: TmuxStatus[] = [];
   readonly sessions: AgentSession[] = [];
@@ -45,18 +44,12 @@ class TmuxFixture {
   }
 
   async command(...args: string[]): Promise<string> {
-    try {
-      const { stdout, stderr } = await execute("tmux", ["-S", this.socket, ...args], {
-        timeout: 5_000,
-        maxBuffer: 1024 * 1024,
-        env: { ...process.env, TMUX: "", TMUX_PANE: "" },
-      });
-      this.observations.push({ command: args, stdout, stderr });
-      return stdout.trim();
-    } catch (error) {
-      this.observations.push({ command: args, error: String(error) });
-      throw error;
-    }
+    const { stdout } = await execute("tmux", ["-S", this.socket, ...args], {
+      timeout: 5_000,
+      maxBuffer: 1024 * 1024,
+      env: { ...process.env, TMUX: "", TMUX_PANE: "" },
+    });
+    return stdout.trim();
   }
 
   async start(): Promise<void> {
@@ -74,7 +67,6 @@ class TmuxFixture {
     );
     [this.pane, this.window] = ids.split("|") as [string, string];
     await this.command("set-option", "-g", "status", "off");
-    this.observations.push({ tmuxVersion: (await execute("tmux", ["-V"])).stdout.trim() });
   }
 
   transport(pane = this.pane): TmuxStatus {
@@ -114,16 +106,6 @@ class TmuxFixture {
 
   async cleanup(): Promise<unknown[]> {
     const failures: unknown[] = [];
-    try {
-      await this.command(
-        "list-panes",
-        "-a",
-        "-F",
-        "#{pane_id}|#{window_id}|#{@pi_agent_owner}|#{@pi_agent_pane_status}|#{@pi_agent_status}",
-      );
-    } catch (error) {
-      this.observations.push({ finalSnapshotError: String(error) });
-    }
     for (const session of this.sessions) {
       for (const release of [
         () => session.abort(),
@@ -162,49 +144,16 @@ class TmuxFixture {
 }
 
 async function fixture(): Promise<TmuxFixture> {
-  const parent = process.env.PI_ENV_TMUX_STATUS_ARTIFACT_DIR ?? tmpdir();
-  await mkdir(parent, { recursive: true });
-  const root = await mkdtemp(join(parent, "pi-tmux-status-"));
+  const root = await mkdtemp(join(tmpdir(), "pi-tmux-status-"));
   const f = new TmuxFixture(root);
-  const scenario = expect.getState().currentTestName;
-  onTestFinished(async ({ task }) => {
-    const cleanupFailures = await f.cleanup();
-    vi.unstubAllEnvs();
-    await writeFile(
-      join(root, "evidence.json"),
-      JSON.stringify(
-        {
-          evidenceBoundary:
-            "Real isolated tmux transport and native Pi lifecycle with a local faux provider and UI adapter; no rendered UI qualification or remote inference",
-          reproduce:
-            "nub run test:integration extensions/general/__tests__/tmux-status.integration.test.ts",
-          inputs: {
-            socket: f.socket,
-            config: "/dev/null",
-            node: process.version,
-            credentials: "none; isolated empty auth path",
-          },
-          expected: {
-            scenario,
-            palette,
-            paneFormat: "state|seen(0/1)|color|0 (former frame field)",
-            assertions: "extensions/general/__tests__/tmux-status.integration.test.ts",
-          },
-          actual: f.observations,
-          result: {
-            ...task.result,
-            state: cleanupFailures.length ? "fail" : task.result?.state,
-            errors: task.result?.errors ?? [],
-            assertions: expect.getState().assertionCalls,
-            cleanupFailures,
-          },
-        },
-        null,
-        2,
-      ),
-    );
-    console.info(`tmux status evidence: ${root}`);
-    expect(cleanupFailures, "all fixture cleanup steps complete").toEqual([]);
+  onTestFinished(async () => {
+    try {
+      const cleanupFailures = await f.cleanup();
+      expect(cleanupFailures, "all fixture cleanup steps complete").toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+      await rm(root, { recursive: true, force: true });
+    }
   });
   await f.start();
   return f;
@@ -232,7 +181,6 @@ function theme(accent = "#123456"): Theme {
 }
 
 async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tui", retry = false) {
-  f.observations.push({ nativeInput: { mode, retry } });
   vi.stubEnv("TMUX", `${f.socket},0,0`);
   vi.stubEnv("TMUX_PANE", f.pane);
   const provider = fauxProvider({
@@ -294,7 +242,6 @@ async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tu
     uiContext: ui,
     onError: (error) => {
       errors.push(error);
-      f.observations.push({ extensionError: error });
     },
   });
   return {
