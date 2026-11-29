@@ -25,7 +25,7 @@ Nix supplies tools and can package Pi through its upstream flake. Nub installs r
 
 `--use-nix` means “invoke local Nix now.” Use it only when the machine can realize Nix store paths. `--nix-managed` means “Nix already provided the toolchain/config ownership boundary.” It does not call `nix run`. It uses existing host tools. For externally managed tools with Nub-installed Pi, follow the [external runtime setup contract](docs/setup.md#externally-managed-tools-with-checkout-owned-pi).
 
-Setup registers pi-env through Pi's package manager and preserves personal settings; `./setup.sh --reset` restores a baseline. See [setup and reset](docs/setup.md).
+Setup uses Pi's package manager to register `pi-env` in your user settings. Ordinary setup keeps your personal choices except for the managed retry and stall-timeout settings. Use `./setup.sh --reset` to restore the baseline. See [setup and reset](docs/setup.md).
 
 Use `pi config` to select package resources. Use `/skill:dependency-update` to assess a proposed dependency update.
 
