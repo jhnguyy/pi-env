@@ -171,10 +171,11 @@ describe("daemon socket lifecycle", () => {
       cleaning.release();
       await cleanup.promise;
     };
-    backend.lspRequest = async () => {
-      await work.promise;
-      return { jsonrpc: "2.0", id: 1, result: { contents: "ready" } };
-    };
+    backend.lspRequestEffect = () =>
+      Effect.promise(async () => {
+        await work.promise;
+        return { jsonrpc: "2.0", id: 1, result: { contents: "ready" } };
+      });
     await daemon.start();
     const peer = await open();
     const peerClosed = once(peer, "close");
@@ -274,11 +275,12 @@ describe("daemon socket lifecycle", () => {
     const work = gate();
     const entered = gate();
     releaseCleanup = work.release;
-    backend.lspRequest = async () => {
-      entered.release();
-      await work.promise;
-      return { jsonrpc: "2.0", id: 1, result: { contents: "ready" } };
-    };
+    backend.lspRequestEffect = () =>
+      Effect.promise(async () => {
+        entered.release();
+        await work.promise;
+        return { jsonrpc: "2.0", id: 1, result: { contents: "ready" } };
+      });
     await daemon.start();
     const socket = await open();
     const hover = { action: "hover" as const, path: join(root, "file.ts"), line: 1, character: 1 };
