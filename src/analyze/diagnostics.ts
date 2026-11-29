@@ -1,4 +1,4 @@
-import { Duration, Effect, Metric } from "effect";
+import { Effect } from "effect";
 import type { AnalyzerName, ScopeMode } from "./model.js";
 
 export const ANALYZE_DIAGNOSTIC_VERSION = 1 as const;
@@ -138,56 +138,6 @@ export const noopAnalysisDiagnostics: AnalysisDiagnostics = {
 
 export type DiagnosticEventSink = (event: AnalysisDiagnosticEvent) => Effect.Effect<void>;
 
-const runCounter = Metric.counter("pi_env_analyze_runs_total", { incremental: true });
-const failureCounter = Metric.counter("pi_env_analyze_failures_total", { incremental: true });
-const runDuration = Metric.timer("pi_env_analyze_run_duration", { description: "Analyze run duration" });
-const stageDuration = Metric.timer("pi_env_analyze_stage_duration", { description: "Analyze stage duration" });
-const currentRss = Metric.gauge("pi_env_analyze_rss_mib");
-const currentHeap = Metric.gauge("pi_env_analyze_heap_mib");
-const currentExternal = Metric.gauge("pi_env_analyze_external_mib");
-
-function metricEffects(event: AnalysisDiagnosticEvent): Effect.Effect<void> {
-  const attributes = event.attributes;
-  switch (event.type) {
-    case AnalyzeDiagnosticEventType.RunStarted:
-      return Metric.update(
-        Metric.withAttributes(runCounter, { scope_mode: String(attributes.scope_mode ?? "unknown") }),
-        1,
-      );
-    case AnalyzeDiagnosticEventType.Failure:
-    case AnalyzeDiagnosticEventType.RunTerminated:
-      return Metric.update(
-        Metric.withAttributes(failureCounter, {
-          termination_reason: String(attributes.termination_reason ?? "unknown"),
-        }),
-        1,
-      );
-    case AnalyzeDiagnosticEventType.RunCompleted:
-      return typeof attributes.duration_ms === "number"
-        ? Metric.update(runDuration, Duration.millis(attributes.duration_ms))
-        : Effect.void;
-    case AnalyzeDiagnosticEventType.StageCompleted:
-      return typeof attributes.duration_ms === "number"
-        ? Metric.update(
-            Metric.withAttributes(stageDuration, { stage: String(attributes.stage ?? "unknown") }),
-            Duration.millis(attributes.duration_ms),
-          )
-        : Effect.void;
-    case AnalyzeDiagnosticEventType.MemorySample: {
-      const updates: Effect.Effect<void>[] = [];
-      if (typeof attributes.rss_mib === "number")
-        updates.push(Metric.update(currentRss, attributes.rss_mib));
-      if (typeof attributes.heap_mib === "number")
-        updates.push(Metric.update(currentHeap, attributes.heap_mib));
-      if (typeof attributes.external_mib === "number")
-        updates.push(Metric.update(currentExternal, attributes.external_mib));
-      return Effect.all(updates, { discard: true });
-    }
-    case AnalyzeDiagnosticEventType.StageStarted:
-      return Effect.void;
-  }
-}
-
 function logEvent(event: AnalysisDiagnosticEvent): Effect.Effect<void> {
   const message = `analyze.${event.type}`;
   const annotations = { run_id: event.runId, ...event.attributes };
@@ -205,6 +155,7 @@ export function createEffectAnalysisDiagnostics(options: {
   readonly telemetryEnabled: boolean;
   readonly sink?: DiagnosticEventSink;
 }): AnalysisDiagnostics {
+  if (!options.telemetryEnabled && options.sink === undefined) return noopAnalysisDiagnostics;
   const sink = options.sink;
   return {
     span: (name, attributes, effect) =>
@@ -220,7 +171,6 @@ export function createEffectAnalysisDiagnostics(options: {
           Effect.annotateCurrentSpan({ run_id: event.runId, ...event.attributes }).pipe(
             Effect.ignore,
           ),
-          metricEffects(event),
           logEvent(event),
         );
       }

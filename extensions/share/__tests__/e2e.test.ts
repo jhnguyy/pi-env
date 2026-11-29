@@ -13,7 +13,6 @@ it("/share-private in real Pi opens the repository prompt", async () => {
   const tmux = (...args: string[]) =>
     execFileSync("tmux", ["-S", socket, "-f", "/dev/null", ...args], { encoding: "utf8" });
   let screen = "";
-  let verdict = "fail";
   onTestFinished(() => {
     const errors: unknown[] = [];
     const attempt = (cleanup: () => void) => {
@@ -27,29 +26,6 @@ it("/share-private in real Pi opens the repository prompt", async () => {
       if (existsSync(socket)) tmux("kill-server");
     });
     attempt(() => rmSync(root, { recursive: true, force: true }));
-    if (errors.length) verdict = "fail";
-    attempt(() => {
-      const evidence =
-        process.env["PI_ENV_E2E_ARTIFACT_DIR"] ?? join(tmpdir(), "pi-share-evidence");
-      mkdirSync(evidence, { recursive: true });
-      const path = join(evidence, `share-${Date.now()}.json`);
-      writeFileSync(
-        path,
-        JSON.stringify(
-          {
-            input: "/share-private in an isolated Pi TUI",
-            expected:
-              "Repository prompt appears; cancelling dismisses it without saving a share default",
-            actual: screen,
-            verdict,
-            repeat: "nub run test:e2e extensions/share/__tests__/e2e.test.ts",
-          },
-          null,
-          2,
-        ),
-      );
-      console.log(`Share TUI evidence: ${path}`);
-    });
     if (errors.length > 0) throw new AggregateError(errors, "Share E2E teardown failed");
   });
 
@@ -100,5 +76,4 @@ it("/share-private in real Pi opens the repository prompt", async () => {
   expect(JSON.parse(readFileSync(join(agent, "settings.json"), "utf8"))).not.toHaveProperty(
     "share",
   );
-  verdict = "pass";
 });
