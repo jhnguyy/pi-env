@@ -51,13 +51,10 @@ describe("SubagentSessionRuntime telemetry lifecycle", () => {
   });
 
   function makeRuntime() {
-    const pi = {
-      appendEntry: () => {},
-      registerTool: () => {},
-      on: () => {},
-      events: { emit: () => {}, on: () => {} },
-    };
-    const runtime = new SubagentSessionRuntime(pi as any, { telemetryRuntimeFactory });
+    const runtime = new SubagentSessionRuntime(
+      { appendEntry: () => {} },
+      { telemetryRuntimeFactory },
+    );
     testCleanup()(
       () => {
         runtimeState.blocked = false;

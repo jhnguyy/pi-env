@@ -128,7 +128,7 @@ export class SubagentSessionRuntime {
   private transitionTail: Promise<void> = Promise.resolve();
 
   constructor(
-    private readonly pi: ExtensionAPI,
+    pi: Pick<ExtensionAPI, "appendEntry">,
     private readonly dependencies: SubagentSessionRuntimeDependencies = {},
   ) {
     this.accounting = new SubagentUsageAccounting((type, data) => pi.appendEntry(type, data));
@@ -246,7 +246,6 @@ export class SubagentSessionRuntime {
         throw error;
       }
       const jobs = new SubagentJobManager(
-        this.pi,
         reportChildUsage,
         nextRuntime,
         config,

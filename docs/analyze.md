@@ -1,23 +1,19 @@
 # Analyze
 
+Analyze investigates questions about a code change that are better answered by inspecting a project than by adding a standing lint rule. This page shows where to trace a run and where its decisions live.
+
 ## On-demand investigations
 
-Routine verification does not run Analyze. Use the existing pattern checks and lint rules for precise, recurring mistakes; use conventions for decisions that require context. Select Analyze when investigating a specific question rather than treating every analyzer as a contribution gate.
+Find the changed-code investigations under `scripts` in [`package.json`](../package.json), and see [contribution guidance](../CONTRIBUTING.md#verification) for when to run them. When the cost of a scoped investigation matters, trace both [scope selection](../src/analyze/scope.ts), which determines what the run reports on, and [project construction](../src/analyze/program.ts), which determines what it loads.
 
-Run investigations individually in an environment with adequate capacity. Type similarity builds a TypeScript program, and external checks can launch additional processes. Diff scope limits reported findings but does not guarantee that a semantic analyzer loads only changed files. Supervision and serial execution do not guarantee aggregate memory containment.
+## Trace a run
 
-```bash
-# Inspect duplicate functions introduced or touched by the current delta.
-nub run check:duplicates:changed
+The [CLI](../scripts/analyze.ts) and [Pi tool](../extensions/analyze/index.ts) adapt inputs and render results. They meet at the [public boundary](../src/analyze/public.ts), which asks [request policy](../src/analyze/policy.ts) what may run before handing off to the supervisor. Start at this boundary when a request is refused or the two interfaces seem to disagree.
 
-# Inspect repeated scans in loops touched by the current delta.
-nub run check:async-risk:changed
-```
+The [supervisor](../src/analyze/supervisor.ts) owns the parent side of the run. Follow the [worker protocol](../src/analyze/protocol.ts) to the [worker entry point](../extensions/analyze/worker-main.ts) and then the [engine](../src/analyze/engine.ts). This boundary keeps project analysis out of the caller's process. Start at the protocol for a malformed or incomplete result; start at the engine for a missing or incorrect finding.
 
-These commands retain their existing exit thresholds. The repeated-scan check is heuristic: it does not prove quadratic complexity. Other capabilities remain available through `nub run analyze --help`; avoid an unselected full analysis when only one check is needed.
+## Trace a failure
 
-## Diagnostics
+A caller settling, a worker terminating, and diagnostic evidence reaching storage are distinct events. A journal entry is evidence about the run, not proof of what the caller received. Read the [supervisor](../src/analyze/supervisor.ts) for how those lifetimes meet, and its [integration tests](../src/analyze/__tests__/supervisor.integration.test.ts) for the failure and cancellation scenarios that protect that relationship.
 
-Analyze does not persist diagnostics by default. To investigate worker failures, set `PI_ENV_ANALYZE_JOURNAL_ENABLED=true` to record a bounded NDJSON journal under `$XDG_STATE_HOME/pi-env/analyze`, or `~/.local/state/pi-env/analyze` when that variable is absent. Set `PI_ENV_ANALYZE_JOURNAL_DIR` to choose another location. Preserve relevant failure evidence before later runs rotate it, and review journals before sharing them.
-
-Trace export is off by default. It requires both `PI_ENV_ANALYZE_OTEL_ENABLED=true` and `PI_ENV_ANALYZE_OTEL_ENDPOINT` pointing to the intended OTLP collector. The endpoint is not emitted as telemetry.
+Follow [diagnostic events](../src/analyze/diagnostics.ts) to the [local journal](../src/analyze/journal.ts) or [trace export configuration](../src/analyze/otel.ts). For the journal location and enablement, read the [supervisor's configuration](../src/analyze/supervisor.ts); for retention, read the journal implementation. Review diagnostic evidence before sharing it.
