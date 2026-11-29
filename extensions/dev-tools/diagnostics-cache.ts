@@ -31,16 +31,15 @@ export class DiagnosticsCache {
     this.settleWaiters(uri);
   }
 
-  waitForFirstEffect(
-    uri: string,
-    timeoutMs = DIAG_WAIT_TIMEOUT_MS,
-  ): Effect.Effect<void> {
+  waitForFirstEffect(uri: string, timeoutMs = DIAG_WAIT_TIMEOUT_MS): Effect.Effect<void> {
     return Effect.acquireUseRelease(
       Deferred.make<void>().pipe(
-        Effect.map((deferred): RegisteredWaiter => ({
-          deferred,
-          registered: this.addWaiter(uri, deferred),
-        })),
+        Effect.map(
+          (deferred): RegisteredWaiter => ({
+            deferred,
+            registered: this.addWaiter(uri, deferred),
+          }),
+        ),
       ),
       ({ deferred, registered }) =>
         registered
@@ -49,10 +48,6 @@ export class DiagnosticsCache {
       ({ deferred, registered }) =>
         registered ? Effect.sync(() => this.removeWaiter(uri, deferred)) : Effect.void,
     );
-  }
-
-  waitForFirst(uri: string, timeoutMs = DIAG_WAIT_TIMEOUT_MS): Promise<void> {
-    return Effect.runPromise(this.waitForFirstEffect(uri, timeoutMs));
   }
 
   waitForSettledEffect(
@@ -79,16 +74,12 @@ export class DiagnosticsCache {
     });
   }
 
-  waitForSettled(
-    uri: string,
-    settleMs = DIAG_SETTLE_MS,
-    timeoutMs = DIAG_WAIT_TIMEOUT_MS,
-  ): Promise<void> {
-    return Effect.runPromise(this.waitForSettledEffect(uri, settleMs, timeoutMs));
+  get(uri: string): DiagnosticItem[] {
+    return this.cache.get(uri) ?? [];
   }
-
-  get(uri: string): DiagnosticItem[] { return this.cache.get(uri) ?? []; }
-  has(uri: string): boolean { return this.cache.has(uri); }
+  has(uri: string): boolean {
+    return this.cache.has(uri);
+  }
 
   delete(uri: string): void {
     this.cache.delete(uri);

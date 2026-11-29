@@ -38,7 +38,7 @@ function fromLegacyHandler(
 
 /** Routing authority shared by daemon execution and the presentation registry. */
 export const actionHandlers = {
-  diagnostics: fromLegacyHandler(handleDiagnostics),
+  diagnostics: handleDiagnostics,
   hover: fromLegacyHandler(handleHover),
   definition: handleDefinition,
   implementation: handleImplementation,

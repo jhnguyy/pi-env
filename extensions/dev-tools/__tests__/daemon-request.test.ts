@@ -104,14 +104,26 @@ describe("parsed daemon requests", () => {
   it("returns ordered mixed bulk diagnostics, deduplicating before open and retaining file errors", async () => {
     const clean = file("clean.ts");
     const broken = file("broken.ts");
+    const rejected = file("rejected.ts");
     const missing = join(root, "missing.ts");
+    const open = backend.ensureFileEffect.bind(backend);
+    vi.spyOn(backend, "ensureFileEffect").mockImplementation((path) =>
+      path === rejected
+        ? Effect.fail(
+            new LspBackendError({
+              kind: LspBackendErrorKind.Document,
+              message: "document open failed",
+            }),
+          )
+        : open(path),
+    );
     backend.diagnostics.set(pathToFileURL(broken).href, [
       { line: 1, character: 7, severity: "error", code: "TS2322", message: "Bad type." },
       { line: 2, character: 1, severity: "warning", code: "TS7017", message: "Warning." },
     ]);
 
     const response = result(
-      await execute(request("diagnostics", { paths: [clean, broken, clean, missing] })),
+      await execute(request("diagnostics", { paths: [clean, rejected, broken, clean, missing] })),
       "diagnostics",
     );
     expect(response.files).toMatchObject([
@@ -124,8 +136,58 @@ describe("parsed daemon requests", () => {
       },
     ]);
     expect(response).toMatchObject({ errorCount: 1, warnCount: 1 });
-    expect(response.fileErrors).toEqual([`${missing}: File not found: ${missing}`]);
+    expect(response.fileErrors).toEqual([
+      `${rejected}: document open failed`,
+      `${missing}: File not found: ${missing}`,
+    ]);
     expect(backend.opened).toEqual([clean, broken]);
+  });
+
+  it("opens bulk diagnostics files at most four at a time before waiting for diagnostics", async () => {
+    const paths = Array.from({ length: 5 }, (_, i) => file(`bulk-${i}.ts`));
+    const opens = paths.map(() => {
+      let resolve!: () => void;
+      const promise = new Promise<void>((done) => {
+        resolve = done;
+      });
+      return { promise, resolve };
+    });
+    let started = 0;
+    let completed = 0;
+    let peak = 0;
+    const open = backend.ensureFileEffect.bind(backend);
+    vi.spyOn(backend, "ensureFileEffect").mockImplementation((path) =>
+      Effect.gen(function* () {
+        started++;
+        peak = Math.max(peak, started - completed);
+        yield* Effect.promise(() => opens[paths.indexOf(path)].promise);
+        const uri = yield* open(path);
+        completed++;
+        return uri;
+      }),
+    );
+    const completedAtWait: number[] = [];
+    vi.spyOn(backend, "waitForDiagnosticsEffect").mockImplementation(() =>
+      Effect.sync(() => {
+        completedAtWait.push(completed);
+      }),
+    );
+
+    const pending = execute(request("diagnostics", { paths }));
+    try {
+      await vi.waitFor(() => expect(started).toBeGreaterThanOrEqual(4));
+      opens[3].resolve();
+      await vi.waitFor(() => expect(started).toBe(5));
+      for (const i of [4, 2, 1, 0]) opens[i].resolve();
+
+      const response = result(await pending, "diagnostics");
+      expect(peak).toBe(4);
+      expect(completedAtWait).toEqual([5, 5, 5, 5, 5]);
+      expect(response.files?.map(({ path }) => path)).toEqual(paths);
+    } finally {
+      for (const open of opens) open.resolve();
+      await pending;
+    }
   });
 
   it("returns hover signature and translates one-based positions", async () => {
