@@ -287,6 +287,9 @@ describe("tmux status integration (real isolated server)", () => {
     "aggregates running > error > done > idle despite layout order (linked=%s)",
     async (linked) => {
       const f = await fixture();
+      // Exercise the transport without either of tmux's implicit UTF-8 hints.
+      vi.stubEnv("TMUX", undefined);
+      vi.stubEnv("LC_ALL", "C");
       if (linked) {
         await f.command("new-session", "-d", "-s", "linked", "sleep 300");
         await f.command("link-window", "-s", f.window, "-t", "linked:1");

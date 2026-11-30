@@ -208,7 +208,8 @@ export class TmuxStatus {
       // accumulate behind subsequent polls. Output is bounded as well.
       execFile(
         "tmux",
-        [...this.args, ...args],
+        // Without UTF-8 output tmux replaces snapshot tabs and indicator glyphs with '_'.
+        ["-u", ...this.args, ...args],
         {
           timeout: this.timeoutMs,
           killSignal: "SIGKILL",
