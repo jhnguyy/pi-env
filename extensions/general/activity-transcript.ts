@@ -17,7 +17,6 @@ import {
   assistant,
   assistantLayout,
   attachActivityHost,
-  messageRows,
   renderWithChildren,
   startsRequest,
   tool,
@@ -51,12 +50,12 @@ function kind(row: Component): ActivityKind {
   return "boundary";
 }
 
-type NativeRow = { key: Component; display: Component };
+type NativeRow = { key: Component; display: () => Component };
+type AssistantLayout = NonNullable<ReturnType<typeof assistantLayout>>;
 
-function countWork(row: Component): WorkCounts {
-  if (tool(row)) return { tools: 1 };
+function countWork(layout: AssistantLayout): WorkCounts {
   const counts = { updates: 0, thoughts: 0 };
-  for (const block of messageRows(assistant(row)?.lastMessage)) {
+  for (const block of layout.blocks) {
     if (block.name === "update") counts.updates++;
     else counts.thoughts++;
   }
@@ -102,12 +101,11 @@ function compactBlock(
 function renderAssistant(
   row: Component,
   a: AssistantView,
+  layout: AssistantLayout,
   width: number,
   theme: Theme,
   view: View,
 ) {
-  const layout = assistantLayout(a);
-  if (!layout) return row.render(width);
   // A live text block may be the final answer. Keep it native until Pi knows it leads to tools.
   const hasCalls = a.lastMessage?.content.some((part) => part.type === "toolCall");
   const children = layout.blocks.map((block) =>
@@ -120,44 +118,44 @@ function renderAssistant(
 
 function splitAnswer(
   row: Component,
+  layout: AssistantLayout,
   theme: Theme,
   view: View,
 ): ActivityRow<NativeRow>[] | undefined {
-  const a = assistant(row);
-  const layout = a && assistantLayout(a);
-  if (!layout) return;
   const { blocks, container, outputPad } = layout;
   const firstProse = blocks.findIndex((block) => block.name === "update");
   // Do not move later thinking ahead of visible prose in an interleaved answer.
   if (firstProse < 1 || blocks.slice(firstProse).some((block) => block.name === "thinking")) return;
-  const thoughts = new Container();
-  for (const block of blocks.slice(0, firstProse)) {
-    thoughts.addChild(compactBlock(block, false, outputPad, theme, view));
-  }
+  const displayThoughts = () => {
+    const thoughts = new Container();
+    for (const block of blocks.slice(0, firstProse)) {
+      thoughts.addChild(compactBlock(block, false, outputPad, theme, view));
+    }
+    return thoughts;
+  };
   const prose = container.children.slice(blocks[firstProse].slot);
   return [
-    { kind: "work", row: { key: row, display: thoughts }, counts: { thoughts: firstProse } },
+    { kind: "work", row: { key: row, display: displayThoughts }, counts: { thoughts: firstProse } },
     {
       kind: "answer",
       row: {
         key: row,
-        display: {
+        display: () => ({
           render: (width) => renderWithChildren(container, prose, () => row.render(width)),
           invalidate: () => row.invalidate(),
           handleMouse: (event) => row.handleMouse?.(event),
-        },
+        }),
       },
     },
   ];
 }
 
-function denseRow(row: Component, theme: Theme, view: View): Component {
+function denseRow(row: Component, paint = (width: number) => row.render(width)): Component {
   let top = 0;
   let height = 0;
   return {
     render(width) {
-      const a = assistant(row);
-      const lines = a ? renderAssistant(row, a, width, theme, view) : row.render(width);
+      const lines = paint(width);
       height = lines.length;
       top = 0;
       let end = height;
@@ -174,20 +172,26 @@ function denseRow(row: Component, theme: Theme, view: View): Component {
 /** Report ownership only while the host paints an activity projection. */
 export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => boolean {
   const widget = "pi-env-activity-transcript";
-  let host: ReturnType<typeof attachActivityHost>;
-  const view: View = { active: -1, updates: new WeakSet(), refresh() {} };
+  type Binding = { host: NonNullable<ReturnType<typeof attachActivityHost>>; view: View };
+  let current: Binding | undefined;
+  const release = (binding = current) => {
+    if (!binding) return;
+    binding.host.detach();
+    if (current === binding) current = undefined;
+  };
   const reset = () => {
-    view.active = -1;
+    if (current) current.view.active = -1;
   };
   pi.on("message_start", reset);
   pi.on("message_end", reset);
   pi.on("message_update", ({ assistantMessageEvent: event }) => {
+    if (!current) return;
     switch (event.type) {
       case "thinking_start":
       case "thinking_delta":
       case "text_start":
       case "text_delta":
-        view.active = event.contentIndex;
+        current.view.active = event.contentIndex;
         break;
       case "thinking_end":
       case "text_end":
@@ -196,41 +200,46 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
     }
   });
   pi.on("session_start", (_event, ctx) => {
+    release();
     if (ctx.mode !== "tui") return;
     ctx.ui.setWidget(widget, (tui, theme) => {
-      if (host) return new Container();
       const opened = new WeakSet<Component>();
-      const denseRows = new WeakMap<Component, Component>();
-      view.refresh = () => tui.requestRender();
-      const show = (row: Component) => {
-        const a = assistant(row);
-        const t = tool(row);
-        if (
-          !(t && !hasImages(t)) &&
-          !(a && (a.isStreaming || a.lastMessage?.stopReason === "toolUse"))
-        )
-          return row;
-        const current = denseRows.get(row);
-        if (current) return current;
-        const dense = denseRow(row, theme, view);
-        denseRows.set(row, dense);
+      const denseTools = new WeakMap<Component, Component>();
+      const view: View = { active: -1, updates: new WeakSet(), refresh: () => tui.requestRender() };
+      const showTool = (row: Component) => {
+        const existing = denseTools.get(row);
+        if (existing) return existing;
+        const dense = denseRow(row);
+        denseTools.set(row, dense);
         return dense;
       };
-      host = attachActivityHost(
+      const host = attachActivityHost(
         tui,
         () => !ctx.ui.getToolsExpanded(),
         (native) => {
           const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
             const type = kind(row);
-            const split = type === "answer" ? splitAnswer(row, theme, view) : undefined;
-            if (split) return split;
-            const entry = { key: row, display: show(row) };
+            const a = assistant(row);
+            const entry = { key: row, display: () => row };
+            if (a && (type === "work" || type === "answer" || a.isStreaming)) {
+              const layout = assistantLayout(a);
+              if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
+              if (type === "answer")
+                return splitAnswer(row, layout, theme, view) ?? [{ kind: type, row: entry }];
+              entry.display = () =>
+                denseRow(row, (width) => renderAssistant(row, a, layout, width, theme, view));
+              return type === "work"
+                ? [{ kind: type, row: entry, counts: countWork(layout) }]
+                : [{ kind: type, row: entry }];
+            }
+            const t = tool(row);
+            if (t && !hasImages(t)) entry.display = () => showTool(row);
             return type === "work"
-              ? [{ kind: type, row: entry, counts: countWork(row) }]
+              ? [{ kind: type, row: entry, counts: { tools: 1 } }]
               : [{ kind: type, row: entry }];
           });
           return planActivity(activity).flatMap((slot) => {
-            if (slot.kind === "row") return [slot.row.display];
+            if (slot.kind === "row") return [slot.row.display()];
             const key = slot.rows[0].key;
             const open = opened.has(key);
             const toggle = new MouseRegion(
@@ -251,17 +260,16 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
                 return { handled: true };
               },
             );
-            return open ? [toggle, ...slot.rows.map((row) => row.display)] : [toggle];
+            return open ? [toggle, ...slot.rows.map((row) => row.display())] : [toggle];
           });
         },
       );
-      return new Container();
+      if (!host) return new Container();
+      const binding = { host, view };
+      current = binding;
+      return Object.assign(new Container(), { dispose: () => release(binding) });
     });
   });
-  pi.on("session_shutdown", () => {
-    host?.detach();
-    host = undefined;
-    reset();
-  });
-  return () => host?.isPainting() === true;
+  pi.on("session_shutdown", () => release());
+  return () => current?.host.isPainting() === true;
 }

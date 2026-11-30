@@ -56,7 +56,7 @@ export function startsRequest(row: Component): boolean {
   return isHost(row, UserMessageComponent) || isHost(row, SkillInvocationMessageComponent);
 }
 
-export function messageRows(message?: Assistant): Block[] {
+function messageRows(message?: Assistant): Block[] {
   if (!message) return [];
   const result: Block[] = [];
   for (let i = 0; i < message.content.length; i++) {

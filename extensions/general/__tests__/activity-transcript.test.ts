@@ -2,10 +2,17 @@ import "../../__tests__/tui-setup";
 import {
   AssistantMessageComponent,
   SkillInvocationMessageComponent,
+  ToolExecutionComponent,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
-import { Container, ProcessTerminal, TuiAltScreen, type Component } from "@earendil-works/pi-tui";
+import {
+  Container,
+  ProcessTerminal,
+  TuiAltScreen,
+  type Component,
+  type TUI,
+} from "@earendil-works/pi-tui";
 import { expect, it, onTestFinished } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { bindActivityTranscript } from "../activity-transcript";
@@ -14,7 +21,7 @@ import { ToolSummaryGroups } from "../tool-summary-groups";
 const width = 88;
 const theme = { fg: (_color: string, text: string) => text } as Theme;
 
-function transcript(...rows: Component[]) {
+function transcriptHarness() {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
   const isPainting = bindActivityTranscript({
     on(event: string, handler: unknown) {
@@ -22,43 +29,51 @@ function transcript(...rows: Component[]) {
       return () => listeners.delete(event);
     },
   });
-  const chat = new Container();
-  for (const row of rows) chat.addChild(row);
-  const document = new Container();
-  for (const child of [new Container(), new Container(), chat]) document.addChild(child);
-  const tui = new TuiAltScreen(new ProcessTerminal());
-  tui.addChild(document);
-  listeners.get("session_start")?.(
-    {},
-    {
-      mode: "tui",
-      ui: {
-        getToolsExpanded: () => false,
-        setWidget: (_key: string, create: (view: TuiAltScreen, theme: Theme) => Component) =>
-          create(tui, theme),
-      },
-    },
-  );
   onTestFinished(() => {
     listeners.get("session_shutdown")?.();
   });
-  return {
-    isPainting,
-    text: () => componentText(chat, width),
-    thinkingStarted: () =>
-      listeners.get("message_update")?.({
-        assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
-      }),
-    click(label: string) {
-      const lines = componentText(chat, width).split("\n");
-      const y = lines.findIndex((line) => line.includes(label));
-      expect(y).toBeGreaterThanOrEqual(0);
-      expect(chat.handleMouse(leftClickAt(y, width, lines.length))).toMatchObject({
-        handled: true,
-      });
-    },
-  };
+  return { mount, isPainting };
+
+  function mount(...rows: Component[]) {
+    const chat = new Container();
+    for (const row of rows) chat.addChild(row);
+    const document = new Container();
+    for (const child of [new Container(), new Container(), chat]) document.addChild(child);
+    const tui = new TuiAltScreen(new ProcessTerminal());
+    tui.addChild(document);
+    let widget: (Component & { dispose?: () => void }) | undefined;
+    listeners.get("session_start")?.(
+      {},
+      {
+        mode: "tui",
+        ui: {
+          getToolsExpanded: () => false,
+          setWidget: (_key: string, create: (view: TuiAltScreen, theme: Theme) => Component) =>
+            (widget = create(tui, theme)),
+        },
+      },
+    );
+    return {
+      isPainting,
+      dispose: () => widget?.dispose?.(),
+      text: () => componentText(chat, width),
+      thinkingStarted: () =>
+        listeners.get("message_update")?.({
+          assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
+        }),
+      click(label: string) {
+        const lines = componentText(chat, width).split("\n");
+        const y = lines.findIndex((line) => line.includes(label));
+        expect(y).toBeGreaterThanOrEqual(0);
+        expect(chat.handleMouse(leftClickAt(y, width, lines.length))).toMatchObject({
+          handled: true,
+        });
+      },
+    };
+  }
 }
+
+const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
 
 it("moves live final-message thinking into completed work without folding the answer", () => {
   const thought = fauxThinking(`${"Preliminary reasoning. ".repeat(8)}\n\nFinal thought detail.`);
@@ -96,6 +111,50 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).toContain("Unanswered progress");
   expect(screen).toContain("Answer to the skill request.");
   expect(screen).not.toContain("Work ·");
+});
+
+it("leaves native thinking that Pi omits out of the Work count", () => {
+  const call = fauxToolCall("bash", {}, { id: "finished" });
+  const assistant = new AssistantMessageComponent(
+    fauxAssistantMessage([fauxThinking("Omitted thought."), call], { stopReason: "toolUse" }),
+    true,
+    undefined,
+    "",
+  );
+  const tool = new ToolExecutionComponent(
+    "bash",
+    call.id,
+    call.arguments,
+    {},
+    undefined,
+    { requestRender() {} } as TUI,
+    "/fixture",
+  );
+  tool.updateResult({ content: [{ type: "text", text: "Finished tool output." }], isError: false });
+  const answer = new AssistantMessageComponent(fauxAssistantMessage("The final answer."));
+  const view = transcript(assistant, tool, answer);
+  expect(view.text()).toMatch(/▸ Work · 1 tool[^\S\n]*\n/);
+  view.click("Work · 1 tool");
+  expect(view.text()).toContain("Finished tool output.");
+  expect(view.text()).toContain("The final answer.");
+  expect(view.text()).not.toContain("Omitted thought.");
+});
+
+it("moves the projection on rebind even if the old widget is disposed later", () => {
+  const { mount } = transcriptHarness();
+  const answer = () =>
+    new AssistantMessageComponent(
+      fauxAssistantMessage([fauxThinking("Thought."), fauxText("Answer.")]),
+      true,
+    );
+  const first = mount(answer());
+  expect(first.text()).toContain("Work · 1 thought");
+  const second = mount(answer());
+  expect(first.text()).not.toContain("Work ·");
+  first.dispose();
+  expect(second.text()).toContain("Work · 1 thought");
+  second.dispose();
+  expect(second.text()).not.toContain("Work ·");
 });
 
 it("retries a failed projection with normal tool grouping restored", () => {

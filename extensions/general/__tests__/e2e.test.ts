@@ -257,4 +257,16 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
   click(tool, "Saved output: first.");
   const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
   expect(closed).toContain("Restored thinking detail.");
+  command("send-keys", "-t", target, "C-o");
+  const native = await waitFor(
+    target,
+    (screen) => screen.includes("Saved output: second.") && !screen.includes("Work ·"),
+  );
+  expect(native).toContain("The fixture answer stays visible.");
+  command("send-keys", "-t", target, "C-o");
+  const compact = await waitFor(
+    target,
+    (screen) => screen.includes("Work · 2 tools") && !screen.includes("Saved output: second."),
+  );
+  expect(compact).toContain("The fixture answer stays visible.");
 });
