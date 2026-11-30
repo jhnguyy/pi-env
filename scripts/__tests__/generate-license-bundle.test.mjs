@@ -33,16 +33,19 @@ function packageRoot(repoRoot, virtualId, name, virtualStore = ".nub") {
   return join(repoRoot, "node_modules", virtualStore, virtualId, "node_modules", ...parts);
 }
 
-function addPackage(repoRoot, {
-  name,
-  version = "1.0.0",
-  license = "MIT",
-  repository = "https://example.test/project",
-  files = { LICENSE: "license text\n" },
-  virtualId = `${name.replaceAll("/", "+")}@${version}`,
-  virtualStore = ".nub",
-  linked = true,
-}) {
+function addPackage(
+  repoRoot,
+  {
+    name,
+    version = "1.0.0",
+    license = "MIT",
+    repository = "https://example.test/project",
+    files = { LICENSE: "license text\n" },
+    virtualId = `${name.replaceAll("/", "+")}@${version}`,
+    virtualStore = ".nub",
+    linked = true,
+  },
+) {
   const root = packageRoot(repoRoot, virtualId, name, virtualStore);
   mkdirSync(root, { recursive: true });
   const manifest = { name, version, repository };
@@ -59,13 +62,20 @@ function addPackage(repoRoot, {
 
 function writePolicy(repoRoot, overrides = [], sourceRepositories = []) {
   const path = join(repoRoot, "policy.json");
-  write(path, `${JSON.stringify({
-    allowedLicenseIds: ["Apache-2.0", "MIT", "MPL-2.0"],
-    prohibitedLicensePrefixes: ["AGPL-", "GPL-", "SSPL-"],
-    sourceRequiredLicenseIds: ["MPL-2.0"],
-    overrides,
-    sourceRepositories,
-  }, null, 2)}\n`);
+  write(
+    path,
+    `${JSON.stringify(
+      {
+        allowedLicenseIds: ["Apache-2.0", "MIT", "MPL-2.0"],
+        prohibitedLicensePrefixes: ["AGPL-", "GPL-", "SSPL-"],
+        sourceRequiredLicenseIds: ["MPL-2.0"],
+        overrides,
+        sourceRepositories,
+      },
+      null,
+      2,
+    )}\n`,
+  );
   return path;
 }
 
@@ -100,10 +110,13 @@ afterEach(() => {
 describe("license bundle generation", () => {
   it("uses the installed Nub package tree instead of declared dependencies", () => {
     const repoRoot = temporaryDirectory();
-    write(join(repoRoot, "package.json"), `${JSON.stringify({
-      license: "MIT",
-      dependencies: { "declared-only": "1.0.0" },
-    })}\n`);
+    write(
+      join(repoRoot, "package.json"),
+      `${JSON.stringify({
+        license: "MIT",
+        dependencies: { "declared-only": "1.0.0" },
+      })}\n`,
+    );
     addPackage(repoRoot, { name: "installed-package" });
 
     const result = generate(repoRoot);
@@ -152,13 +165,19 @@ describe("license bundle generation", () => {
       join(repoRoot, "package.json"),
       `${JSON.stringify({ license: "MIT", workspaces: ["packages/worker"] })}\n`,
     );
-    write(join(workspaceRoot, "package.json"), `${JSON.stringify({ name: "worker", private: true })}\n`);
-    write(join(dependencyRoot, "package.json"), `${JSON.stringify({
-      name: "workspace-package",
-      version: "1.0.0",
-      license: "MIT",
-      repository: "https://example.test/workspace-package",
-    })}\n`);
+    write(
+      join(workspaceRoot, "package.json"),
+      `${JSON.stringify({ name: "worker", private: true })}\n`,
+    );
+    write(
+      join(dependencyRoot, "package.json"),
+      `${JSON.stringify({
+        name: "workspace-package",
+        version: "1.0.0",
+        license: "MIT",
+        repository: "https://example.test/workspace-package",
+      })}\n`,
+    );
     write(join(dependencyRoot, "LICENSE"), "workspace license\n");
     mkdirSync(join(repoRoot, "node_modules", ".nub"), { recursive: true });
     mkdirSync(join(workspaceRoot, "node_modules"), { recursive: true });
@@ -167,6 +186,48 @@ describe("license bundle generation", () => {
     const result = generate(repoRoot);
 
     expect(result.javascriptPackages.map((pkg) => pkg.name)).toEqual(["workspace-package"]);
+  });
+
+  it("keeps distinct same-version copies and prefers the first copy with the most notices", () => {
+    const repoRoot = temporaryDirectory();
+    const workspace = join(repoRoot, "worker");
+    write(join(repoRoot, "package.json"), '{"license":"MIT","workspaces":["worker"]}\n');
+    write(join(workspace, "package.json"), '{"name":"worker","private":true}\n');
+    const name = "shared-package";
+    const rootCopy = addPackage(repoRoot, { name });
+    const workspaceCopy = addPackage(repoRoot, {
+      name,
+      virtualId: "workspace-copy",
+      linked: false,
+      files: { LICENSE: "workspace license\n", NOTICE: "workspace notice\n" },
+    });
+    const additionalCopy = addPackage(repoRoot, {
+      name,
+      virtualId: "additional-copy",
+      linked: false,
+      files: { LICENSE: "additional license\n", NOTICE: "additional notice\n" },
+    });
+    const workspaceModules = join(workspace, "node_modules");
+    const additionalModules = join(repoRoot, "external-node-modules");
+    mkdirSync(workspaceModules);
+    mkdirSync(additionalModules);
+    symlinkSync(rootCopy, join(workspaceModules, "shared-alias"), "dir");
+    symlinkSync(workspaceCopy, join(workspaceModules, name), "dir");
+    symlinkSync(additionalCopy, join(additionalModules, name), "dir");
+
+    const outputPath = join(repoRoot, "licenses");
+    const result = generateLicenseBundle({
+      repoRoot,
+      packageRoots: [additionalModules],
+      outputPath,
+      policyPath: writePolicy(repoRoot),
+    });
+
+    expect(result.javascriptPackages.map((pkg) => pkg.name)).toEqual([name]);
+    expect([...fileTree(join(outputPath, "packages")).values()].sort()).toEqual([
+      "workspace license\n",
+      "workspace notice\n",
+    ]);
   });
 
   it("discovers scoped and unscoped symlinks in an additional package tree", () => {
@@ -179,12 +240,15 @@ describe("license bundle generation", () => {
       [unscopedTarget, "global-package"],
       [scopedTarget, "@global/scoped-package"],
     ]) {
-      write(join(target, "package.json"), `${JSON.stringify({
-        name,
-        version: "1.0.0",
-        license: "MIT",
-        repository: `https://example.test/${name}`,
-      })}\n`);
+      write(
+        join(target, "package.json"),
+        `${JSON.stringify({
+          name,
+          version: "1.0.0",
+          license: "MIT",
+          repository: `https://example.test/${name}`,
+        })}\n`,
+      );
       write(join(target, "LICENSE"), `${name} license\n`);
     }
     mkdirSync(join(globalRoot, "@global"), { recursive: true });
@@ -236,10 +300,12 @@ describe("license bundle generation", () => {
     const packageDirectory = readdirSync(outputDirectory)[0];
 
     expect(record.files).toEqual(["LICENSE", "ThirdPartyNoticeText.txt"]);
-    expect(readFileSync(join(outputDirectory, packageDirectory, "LICENSE"), "utf8"))
-      .toBe("license text\n");
-    expect(readFileSync(join(outputDirectory, packageDirectory, "ThirdPartyNoticeText.txt"), "utf8"))
-      .toBe("third-party notice\n");
+    expect(readFileSync(join(outputDirectory, packageDirectory, "LICENSE"), "utf8")).toBe(
+      "license text\n",
+    );
+    expect(
+      readFileSync(join(outputDirectory, packageDirectory, "ThirdPartyNoticeText.txt"), "utf8"),
+    ).toBe("third-party notice\n");
   });
 
   it("uses a same-version, same-repository package as the license source", () => {
@@ -263,8 +329,10 @@ describe("license bundle generation", () => {
       type: "repository-package",
       package: "project-core@1.0.0",
     });
-    const copied = [...fileTree(join(repoRoot, "licenses", "packages"))]
-      .flatMap(([path, content]) => platform.files.some((file) => path.endsWith(`/${file}`)) ? [content] : []);
+    const copied = [...fileTree(join(repoRoot, "licenses", "packages"))].flatMap(
+      ([path, content]) =>
+        platform.files.some((file) => path.endsWith(`/${file}`)) ? [content] : [],
+    );
     expect(copied).toEqual(["shared project license\n"]);
   });
 
@@ -295,12 +363,14 @@ describe("license bundle generation", () => {
       repository: "https://example.test/metadata-only",
       files: {},
     });
-    const policyPath = writePolicy(repoRoot, [{
-      repository: "https://example.test/metadata-only",
-      license: "MIT",
-      versions: ["1.0.0"],
-      file: "reviewed-MIT.txt",
-    }]);
+    const policyPath = writePolicy(repoRoot, [
+      {
+        repository: "https://example.test/metadata-only",
+        license: "MIT",
+        versions: ["1.0.0"],
+        file: "reviewed-MIT.txt",
+      },
+    ]);
 
     const result = generate(repoRoot, policyPath);
     const [record] = result.javascriptPackages;
@@ -308,8 +378,9 @@ describe("license bundle generation", () => {
 
     expect(record.upstreamLicenseTextMissing).toBe(true);
     expect(record.licenseSource.type).toBe("reviewed-override");
-    expect([...fileTree(join(repoRoot, "licenses", "packages")).values()])
-      .toEqual(["reviewed license notice\n"]);
+    expect([...fileTree(join(repoRoot, "licenses", "packages")).values()]).toEqual([
+      "reviewed license notice\n",
+    ]);
     expect(notices).toContain("metadata-only@1.0.0");
   });
 
@@ -369,19 +440,24 @@ describe("license bundle generation", () => {
       license: "MPL-2.0",
       repository: "https://example.test/source-required",
     });
-    const policyPath = writePolicy(repoRoot, [], [{
-      repository: "https://example.test/source-required",
-      versions: ["1.0.0"],
-      revision: "0123456789abcdef0123456789abcdef01234567",
-      reference: "https://example.test/source-required/tree/{revision}",
-    }]);
+    const policyPath = writePolicy(
+      repoRoot,
+      [],
+      [
+        {
+          repository: "https://example.test/source-required",
+          versions: ["1.0.0"],
+          revision: "0123456789abcdef0123456789abcdef01234567",
+          reference: "https://example.test/source-required/tree/{revision}",
+        },
+      ],
+    );
 
     generate(repoRoot, policyPath);
 
-    expect(readFileSync(join(repoRoot, "licenses", "SOURCE_CODE.md"), "utf8"))
-      .toContain(
-        "https://example.test/source-required/tree/0123456789abcdef0123456789abcdef01234567",
-      );
+    expect(readFileSync(join(repoRoot, "licenses", "SOURCE_CODE.md"), "utf8")).toContain(
+      "https://example.test/source-required/tree/0123456789abcdef0123456789abcdef01234567",
+    );
   });
 
   it("rejects a mutable source reference", () => {
@@ -391,11 +467,17 @@ describe("license bundle generation", () => {
       license: "MPL-2.0",
       repository: "https://example.test/source-required",
     });
-    const policyPath = writePolicy(repoRoot, [], [{
-      repository: "https://example.test/source-required",
-      versions: ["1.0.0"],
-      reference: "https://example.test/source-required/tree/v{version}",
-    }]);
+    const policyPath = writePolicy(
+      repoRoot,
+      [],
+      [
+        {
+          repository: "https://example.test/source-required",
+          versions: ["1.0.0"],
+          reference: "https://example.test/source-required/tree/v{version}",
+        },
+      ],
+    );
 
     expect(() => generate(repoRoot, policyPath)).toThrow(
       "source-required@1.0.0: exact source reference is required for MPL-2.0",
