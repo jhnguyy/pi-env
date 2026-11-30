@@ -3,6 +3,7 @@ import { colorToHex, type Color } from "@earendil-works/pi-tui";
 import { TmuxStatus } from "./tmux-status";
 import { statusDefinitions, type StatusState } from "./status";
 import { compactToolRows } from "./tool-rows";
+import { bindToolSummaryGroups } from "./tool-summary-groups";
 
 function toTmuxColor(color: Color): string {
   return color.kind === "indexed" ? `colour${color.index}` : colorToHex(color);
@@ -63,8 +64,12 @@ class SessionStatus {
   }
 }
 
-export default function (pi: Pick<ExtensionAPI, "on" | "registerToolRenderer">): void {
-  pi.registerToolRenderer(compactToolRows);
+export default function (
+  pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings">,
+): void {
+  const groups =
+    process.env.PI_ENV_EXPERIMENTAL_TOOL_GROUPS === "1" ? bindToolSummaryGroups(pi) : undefined;
+  pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups));
 
   let status: SessionStatus | undefined;
   let runActive = false;

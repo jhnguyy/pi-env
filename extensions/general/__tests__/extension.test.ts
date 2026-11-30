@@ -8,6 +8,7 @@ type SettledHandler = (event: AgentSettledEvent, context: ExtensionContext) => u
 function settledHandler(): SettledHandler {
   let handler: SettledHandler | undefined;
   const pi = {
+    getSettings: () => ({}),
     registerToolRenderer() {},
     on(event: string, candidate: unknown) {
       if (event === AgentTools.PiEvent.AgentSettled) handler = candidate as SettledHandler;

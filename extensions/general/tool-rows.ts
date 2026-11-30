@@ -24,6 +24,7 @@ import {
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
 import { DETAIL_INSET, ToolDetailPanel } from "./tool-detail-panel";
+import type { ToolSummaryGroups } from "./tool-summary-groups";
 
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
 type RowStatus = ChildCall["status"];
@@ -274,7 +275,11 @@ function appendSection(
   panel.addChild(new Text(text, inset, 0));
 }
 
-export const compactToolRows: ToolRendererResolver = (name, next) => {
+export function compactToolRows(
+  name: string,
+  next: Parameters<ToolRendererResolver>[1],
+  groups?: ToolSummaryGroups,
+): ToolRenderers {
   const native = next();
   const staticCall = native?.renderCall ?? (() => new Container());
   const staticResult = native?.renderResult ?? (() => new Container());
@@ -303,30 +308,31 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
       const summary = codemode ? undefined : readToolCallSummary(native?.renderCall, args);
       const preview =
         summary === undefined ? argumentPreview(name, args) : shortDescription(summary, oneLine);
-      const result = new Container();
       // Pi calls renderCall before renderResult. Read the child snapshot at layout time.
-      result.addChild(
-        rowComponent(context.outputPad, (width) =>
-          rowLine(
-            {
-              name: toolName,
-              args: codemode
-                ? (state.summary ?? theme.fg("muted", "script"))
-                : theme.fg("muted", preview),
-              status: context.isPartial ? "running" : context.isError ? "error" : "ok",
-              durationMs: context.durationMs,
-            },
-            "  └─ ",
-            width,
-            theme,
-          ),
+      const component = rowComponent(context.outputPad, (width) =>
+        rowLine(
+          {
+            name: toolName,
+            args: codemode
+              ? (state.summary ?? theme.fg("muted", "script"))
+              : theme.fg("muted", preview),
+            status: context.isPartial ? "running" : context.isError ? "error" : "ok",
+            durationMs: context.durationMs,
+          },
+          "  └─ ",
+          width,
+          theme,
         ),
       );
-      return result;
+      return groups?.row(context.toolCallId, component) ?? component;
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);
       if (!state.interactive) return staticResult(result, options, theme, context);
+      groups?.setImageBoundary(
+        context.toolCallId,
+        result.content.some((part) => part.type === "image"),
+      );
 
       if (codemode) {
         const calls = codemodeCalls(result.details);
@@ -355,4 +361,4 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
     },
   };
   return renderers;
-};
+}

@@ -20,6 +20,7 @@ function tool(
 ): ToolExecutionComponent {
   let resolver: ToolRendererResolver | undefined;
   general({
+    getSettings: () => ({}),
     on() {
       return () => {};
     },
