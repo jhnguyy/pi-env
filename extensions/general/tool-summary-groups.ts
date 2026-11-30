@@ -7,7 +7,7 @@ import type {
 import { MouseRegion, type Component } from "@earendil-works/pi-tui";
 
 type Message = MessageEndEvent["message"];
-type Membership = { run: string[]; runIndex: number; batch: string[]; batchIndex: number };
+type Membership = { run: string[]; index: number; batch: { start: number; end: number } };
 type Summary = { component: Component; hasImage: boolean };
 type VisibleNotices = () => boolean;
 const EMPTY_ROWS: readonly string[] = [];
@@ -65,20 +65,20 @@ export class ToolSummaryGroups {
 
   private observeAssistant(message: Extract<Message, { role: "assistant" }>): void {
     const abnormal = message.stopReason !== "toolUse";
-    const batch: string[] = [];
+    const ids: string[] = [];
     for (const part of message.content) {
-      if (part.type === "toolCall") batch.push(part.id);
+      if (part.type === "toolCall") ids.push(part.id);
     }
-    // Pi draws the assistant message before its tool rows. Prose closes the old run,
-    // but the calls below it already belong to the new run.
-    if (abnormal || batch.length === 0 || message.content.length !== batch.length) this.breakRun();
-    if (!batch.length) return;
+    // Prose ends the preceding run; the calls below it start the next one.
+    if (abnormal || ids.length === 0 || message.content.length !== ids.length) this.breakRun();
+    if (!ids.length) return;
     const run = (this.tail ??= []);
-    for (const [batchIndex, id] of batch.entries()) {
+    const batch = { start: run.length, end: run.length + ids.length };
+    for (const id of ids) {
       // A provider may reuse IDs after a call settles. Neither occurrence can then
       // borrow a renderer by ID; leave both native rows in their original slots.
       if (this.members.has(id)) this.ambiguousIds.add(id);
-      this.members.set(id, { run, runIndex: run.length, batch, batchIndex });
+      this.members.set(id, { run, index: run.length, batch });
       run.push(id);
     }
     if (abnormal) this.breakRun();
@@ -136,13 +136,13 @@ export class ToolSummaryGroups {
     if (!member || member.run.length === 1 || this.expanded() || !this.groupable(id)) {
       return component.render(width);
     }
-    const canCross = member.run.length === member.batch.length || this.canCrossMessages();
-    const ids = canCross ? member.run : member.batch;
-    const index = canCross ? member.runIndex : member.batchIndex;
-    if (index > 0 && this.groupable(ids[index - 1])) return EMPTY_ROWS;
+    const { run, index, batch } = member;
+    const canCross = run.length === batch.end - batch.start || this.canCrossMessages();
+    if (index > (canCross ? 0 : batch.start) && this.groupable(run[index - 1])) return EMPTY_ROWS;
+    const end = canCross ? run.length : batch.end;
     const lines: string[] = [];
-    for (let i = index; i < ids.length; i++) {
-      const summary = this.groupable(ids[i]);
+    for (let i = index; i < end; i++) {
+      const summary = this.groupable(run[i]);
       if (!summary) break;
       lines.push(...summary.component.render(width));
     }

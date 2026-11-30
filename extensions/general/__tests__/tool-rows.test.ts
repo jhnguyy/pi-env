@@ -128,7 +128,8 @@ describe("compact tool transcript", () => {
       error: "exit 1: test failed because the expected record was unavailable",
       durationMs: 132,
     };
-    row.updateResult({ content: [], isError: false, details: { calls: [read] } }, true);
+    const invalid = { name: "invalid", args: "{}", status: "unrecognized" };
+    row.updateResult({ content: [], isError: false, details: { calls: [read, invalid] } }, true);
     expect(text(row)).toMatch(/… codemode +1 call$/);
     row.updateResult({
       content: [
@@ -137,7 +138,7 @@ describe("compact tool transcript", () => {
       ],
       isError: false,
       durationMs: 158,
-      details: { calls: [{ ...read, status: "cancelled" }, bash] },
+      details: { calls: [{ ...read, status: "cancelled" }, invalid, bash] },
     });
     expect(text(row)).toMatch(/✓ codemode +2 calls · 1 failed · 1 cancelled +158 ms$/);
     expect(clickRow(row)?.handled).toBe(true);
@@ -148,7 +149,7 @@ describe("compact tool transcript", () => {
     expect(expanded).toMatch(
       /exit 1[\s\S]*\n +Script[^\n]*\n +text\("from script"\)[\s\S]*\n +Output[^\n]*\n +script output/,
     );
-    expect(expanded).not.toMatch(/Wall time|^\s*codemode\s*$/m);
+    expect(expanded).not.toMatch(/Wall time|^\s*codemode\s*$|invalid/m);
     expect(text(row, 42)).toMatch(/\n {10}exit 1[^\n]*\n {10}\S/);
 
     for (const width of [42, defaultWidth, 100]) {
