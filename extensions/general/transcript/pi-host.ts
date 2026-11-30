@@ -32,8 +32,15 @@ export type ToolView = {
   isPartial?: boolean;
 };
 
-type Block = { name: "thinking" | "update"; text: string; start: number; end: number };
-export type NativeBlock = Block & { child: Component; slot: number; folded?: boolean };
+type Block = { text: string; start: number; end: number } & (
+  | { name: "update" }
+  | { name: "thinking"; run: number }
+);
+export type NativeBlock = Block & {
+  child: Component;
+  slot: number;
+  thinking?: { body: Component; folded: boolean; nativeDisclosure: boolean };
+};
 
 // The built extension and bundled CLI can load distinct copies of the SDK classes.
 function isHost<T>(value: unknown, type: abstract new (...args: never[]) => T): value is T {
@@ -62,6 +69,7 @@ export function startsRequest(row: Component): boolean {
 function messageRows(message?: Assistant): Block[] {
   if (!message) return [];
   const result: Block[] = [];
+  let run = 0;
   for (let i = 0; i < message.content.length; i++) {
     const block = message.content[i];
     if (block.type === "text" && block.text.trim()) {
@@ -76,9 +84,22 @@ function messageRows(message?: Assistant): Block[] {
       if (part.thinking.trim()) parts.push(part.thinking);
     }
     i--;
-    if (parts.length) result.push({ name: "thinking", text: parts.join(" "), start, end: i });
+    if (parts.length)
+      result.push({ name: "thinking", text: parts.join(" "), start, end: i, run: run++ });
   }
   return result;
+}
+
+function thinkingView(child: Component, hideThinkingBlock?: boolean, override?: boolean) {
+  if (!isHost(child, MouseRegion)) return;
+  const body = hostShape<{ child?: Component }>(child).child;
+  if (!body) return;
+  const folded = isHost(body, Text);
+  return {
+    body,
+    folded,
+    nativeDisclosure: folded || hideThinkingBlock === true || override !== undefined,
+  };
 }
 
 export function assistantLayout({
@@ -92,14 +113,13 @@ export function assistantLayout({
   if (!isHost(container, Container) || typeof outputPad !== "number") return;
   const source = messageRows(lastMessage);
   // Pi creates no child for a collapsed thinking run with a blank label.
-  let thinkingRun = 0;
   const visible =
     typeof hiddenThinkingLabel === "string" && !hiddenThinkingLabel.trim()
-      ? source.filter((block) => {
-          if (block.name !== "thinking") return true;
-          const run = thinkingRun++;
-          return !(thinkingVisibilityOverrides?.get(run) ?? hideThinkingBlock);
-        })
+      ? source.filter(
+          (block) =>
+            block.name !== "thinking" ||
+            !(thinkingVisibilityOverrides?.get(block.run) ?? hideThinkingBlock),
+        )
       : source;
   const blocks: NativeBlock[] = [];
   for (const [index, child] of container.children.entries()) {
@@ -108,10 +128,13 @@ export function assistantLayout({
     if (!block) return;
     const slot = isHost(container.children[index - 1], Spacer) ? index - 1 : index;
     if (block.name === "thinking") {
-      if (!isHost(child, MouseRegion)) return;
-      const body = hostShape<{ child?: Component }>(child).child;
-      if (!body) return;
-      blocks.push({ ...block, child, slot, folded: isHost(body, Text) });
+      const thinking = thinkingView(
+        child,
+        hideThinkingBlock,
+        thinkingVisibilityOverrides?.get(block.run),
+      );
+      if (!thinking) return;
+      blocks.push({ ...block, child, slot, thinking });
     } else {
       if (!isHost(child, Markdown)) return;
       blocks.push({ ...block, child, slot });

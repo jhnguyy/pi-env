@@ -173,7 +173,7 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
   mkdirSync(agent);
   writeFileSync(
     join(agent, "settings.json"),
-    JSON.stringify({ quietStartup: true, hideThinkingBlock: true }),
+    JSON.stringify({ quietStartup: true, hideThinkingBlock: false }),
   );
   const session = SessionManager.create(root, join(root, "sessions"));
   session.appendMessage({ role: "user", content: "Synthetic request", timestamp: Date.now() });
@@ -243,10 +243,12 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
     command("send-keys", "-t", target, "-l", `\x1b[<0;8;${row}M\x1b[<0;8;${row}m`);
   };
   const folded = await waitFor(target, (screen) => screen.includes("▸ Work · 2 tools · 1 thought"));
+  expect(folded).toMatch(/^ ▸ Work · 2 tools · 1 thought/m);
   expect(folded).toContain("The fixture answer stays visible.");
   expect(folded).not.toContain("Restored thinking detail.");
   click(folded, "Work · 2 tools");
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
+  expect(open).not.toContain("Restored thinking detail.");
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
   expect(detail).toMatch(/Restored thinking detail\.[\s\S]+The fixture answer stays visible\./);
@@ -263,6 +265,7 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
     (screen) => screen.includes("Saved output: second.") && !screen.includes("Work ·"),
   );
   expect(native).toContain("The fixture answer stays visible.");
+  expect(native).toContain("Restored thinking detail.");
   command("send-keys", "-t", target, "C-o");
   const compact = await waitFor(
     target,
