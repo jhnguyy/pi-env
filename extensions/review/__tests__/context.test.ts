@@ -179,6 +179,68 @@ describe("pull request context", () => {
     },
   );
 
+  it("does not read later comment bodies once the output is full", async () => {
+    const { get, fetchContext } = fixture();
+    const omittedBody = vi.fn(() => "This body cannot fit");
+    fetchContext.mockResolvedValue({
+      comments: connection([
+        { body: `visible first line\n${"é".repeat(50 * 1024)}` },
+        {
+          get body() {
+            return omittedBody();
+          },
+        },
+      ]),
+    });
+
+    const result = await get({ url, feedback: "conversation" });
+    expect(result.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringMatching(/visible first line[\s\S]*Compact output limit reached/),
+    });
+    expect(omittedBody).not.toHaveBeenCalled();
+  });
+
+  it("does not read a comment body when its header uses the final line", async () => {
+    const { get, fetchContext } = fixture();
+    const body = vi.fn(() => "This body cannot fit");
+    fetchContext.mockResolvedValue({
+      body: "line\n".repeat(1983),
+      comments: connection([
+        {
+          databaseId: 123,
+          get body() {
+            return body();
+          },
+        },
+      ]),
+    });
+
+    const result = await get({ url, feedback: "conversation" });
+    const first = result.content[0];
+    const lines = first.type === "text" ? first.text.split("\n") : [];
+    expect(lines).toHaveLength(2000);
+    expect(lines.slice(-3)).toEqual([
+      "- #123 · ghost",
+      "",
+      expect.stringContaining("Compact output limit reached"),
+    ]);
+    expect(body).not.toHaveBeenCalled();
+  });
+
+  it("rejects malformed inline connections even when the description fills the output", async () => {
+    const { get, fetchContext } = fixture();
+    fetchContext.mockResolvedValue({
+      body: "x".repeat(50 * 1024),
+      reviewThreads: connection([{ comments: {} }]),
+    });
+
+    expect(await get({ url, feedback: "inline" })).toMatchObject({
+      isError: true,
+      details: { error: expect.stringContaining("invalid inline thread comments connection") },
+    });
+  });
+
   it.each(["é".repeat(50 * 1024), "line\n".repeat(2001)])(
     "bounds total output and labels untrusted text",
     async (body) => {
