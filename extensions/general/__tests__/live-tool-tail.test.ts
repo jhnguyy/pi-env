@@ -11,7 +11,7 @@ const output = (toolCallId: string, text: string) => ({
   partialResult: { content: [{ type: "text", text }] },
 });
 
-it("shows a green running label and at most five wrapped, sanitized output lines", () => {
+it("shows a green running label and at most ten wrapped, sanitized output lines", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
   live.start({ toolCallId: "call" });
@@ -24,9 +24,9 @@ it("shows a green running label and at most five wrapped, sanitized output lines
   });
   live.update({ ...output("call", ""), partialResult: { details: { progress: 50 } } });
   expect(row.render(20)).toEqual(["summary"]);
-  live.update(output("call", `earlier\n${"A".repeat(70)}\x1b[2J\u0000last`));
+  live.update(output("call", `earlier\n${"A".repeat(145)}\x1b[2J\u0000last`));
   const lines = row.render(20);
-  expect(lines).toHaveLength(7);
+  expect(lines).toHaveLength(12);
   expect(lines[1]?.trim()).toBe("Running");
   expect(colors).toEqual(["success"]);
   expect(lines.join("\n")).not.toMatch(/earlier|\u0000|\u001b\[2J/u);

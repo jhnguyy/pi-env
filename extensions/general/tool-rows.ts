@@ -104,7 +104,7 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme, origin = 0
   return `${heading}${theme.fg("toolTitle", tool)}${args} ${theme.fg("dim", duration)}`;
 }
 
-function summaryRow(
+export function summaryRow(
   row: () => Row,
   tree: string,
   outputPad: number,

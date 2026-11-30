@@ -13,7 +13,7 @@ import {
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
 
-const OUTPUT_LINES = 5;
+const OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
 const BLOCK_LIMIT = 8;
 
