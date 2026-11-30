@@ -226,22 +226,25 @@ describe("native parent child-usage accounting", () => {
     },
   );
 
-  it("freezes inherited fork costs while the originating parent can recover later growth", () => {
+  it("freezes recovered child costs in a fork created before the first usage query", () => {
     const worker = child();
     accounting().report(snapshot(worker));
-    const fork = SessionManager.forkFrom(parent.getSessionFile()!, root, join(root, "forks"));
     assistant(worker, 3);
+    const resumed = SessionManager.open(parent.getSessionFile()!);
+    accounting(resumed);
+    const fork = SessionManager.forkFrom(resumed.getSessionFile()!, root, join(root, "forks"));
+    assistant(worker, 4);
     const forkAccounting = accounting(fork).ledger;
     expect(forkAccounting.summary()).toMatchObject({
-      children: { cost: 2 },
+      children: { cost: 5 },
       unavailableChildren: [],
     });
     expect(
       accounting(SessionManager.open(parent.getSessionFile()!)).ledger.summary().children.cost,
-    ).toBe(5);
+    ).toBe(9);
     rmSync(worker.getSessionFile()!);
     expect(accounting(SessionManager.open(fork.getSessionFile()!)).ledger.summary()).toMatchObject({
-      children: { cost: 2 },
+      children: { cost: 5 },
       unavailableChildren: [],
     });
   });
