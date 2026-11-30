@@ -8,6 +8,7 @@ import { dirname, join } from "node:path";
 import lockfile from "proper-lockfile";
 import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Data, Effect, Schema, type Scope } from "effect";
+import { isObject } from "./object";
 
 export type SettingsBlock = Record<string, unknown>;
 
@@ -242,10 +243,6 @@ export function parseBooleanSetting(value: unknown): boolean | undefined {
 
 export function booleanSetting(value: unknown, envValue: unknown, defaultValue: boolean): boolean {
   return parseBooleanSetting(envValue) ?? parseBooleanSetting(value) ?? defaultValue;
-}
-
-export function isObject(value: unknown): value is SettingsBlock {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 function mergeBlockFromSnapshot(snapshot: SettingsSnapshot, key: string): SettingsBlock {

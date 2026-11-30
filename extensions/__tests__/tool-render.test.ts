@@ -15,9 +15,9 @@ describe("shared compact tool rendering", () => {
     expect(shortDescription("abcdef", { limit: 5 })).toBe("abcde...");
   });
 
-  it("normalizes multiline prose only when requested", () => {
-    const source = "first line\n  second\tline";
-    expect(shortDescription(source, { oneLine: true })).toBe("first line second line");
+  it("removes control characters and normalizes whitespace in one-line previews", () => {
+    const source = "first line\n  second\tline\u0000third";
+    expect(shortDescription(source, { oneLine: true })).toBe("first line second line third");
     expect(shortDescription(source)).toBe(source);
   });
 

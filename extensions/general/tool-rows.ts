@@ -15,6 +15,7 @@ import {
   truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
+import { isObject } from "../_shared/object";
 import {
   readToolCallSummary,
   shortDescription,
@@ -31,21 +32,10 @@ const statusStyle = {
   cancelled: ["muted", "⊘"],
 } as const satisfies Record<RowStatus, readonly [string, string]>;
 
-function singleLine(text: string): string {
-  return shortDescription(replaceControlCharacters(stripTerminalSequences(text)), {
-    oneLine: true,
-  });
-}
+const oneLine = { oneLine: true } as const;
 
-function record(value: unknown): Record<string, unknown> | undefined {
-  return value && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : undefined;
-}
-
-function argumentPreview(name: string, args: unknown): string {
-  const fields = record(args);
-  if (!fields) return "";
+function argumentPreview(name: string, fields: unknown): string {
+  if (!isObject(fields)) return "";
   // Avoid dumping arbitrary values (including bodies, prompts and credentials) into the transcript.
   const primary =
     name === "bash"
@@ -56,15 +46,14 @@ function argumentPreview(name: string, args: unknown): string {
   const visible = [primary, fields.path, fields.job_id].filter(
     (value): value is string => typeof value === "string" && value.length > 0,
   );
-  if (visible.length) return visible.map(singleLine).join(" ");
-  const keys = Object.keys(fields);
-  return keys.length ? singleLine(keys.join(", ")) : "";
+  if (visible.length) return visible.map((value) => shortDescription(value, oneLine)).join(" ");
+  return shortDescription(Object.keys(fields).join(", "), oneLine);
 }
 
 function childPreview(call: ChildCall): string {
   if (!call.args) return "";
   if (call.name === "models.classify" || call.name === "models.generateImages") {
-    return singleLine(call.args);
+    return shortDescription(call.args, oneLine);
   }
   try {
     const args: unknown = JSON.parse(call.args);
@@ -135,10 +124,10 @@ function rowState(context: NativeToolRenderContext): RowState {
   return (state[compactState] ??= {});
 }
 
-function isChildCall(value: unknown): value is ChildCall {
-  const call = record(value);
+function isChildCall(call: unknown): call is ChildCall {
   return (
-    typeof call?.name === "string" &&
+    isObject(call) &&
+    typeof call.name === "string" &&
     typeof call.args === "string" &&
     typeof call.status === "string" &&
     Object.hasOwn(statusStyle, call.status) &&
@@ -149,8 +138,8 @@ function isChildCall(value: unknown): value is ChildCall {
 }
 
 function splitCodemodeResult(result: AgentToolResult<unknown>) {
-  const details = record(result.details);
-  if (!Array.isArray(details?.calls)) return { calls: [], body: result };
+  const { details } = result;
+  if (!isObject(details) || !Array.isArray(details.calls)) return { calls: [], body: result };
   // Replace the native child list without changing its script output or timing.
   return {
     calls: details.calls.filter(isChildCall),
@@ -183,7 +172,7 @@ function fallbackOutput(result: AgentToolResult<unknown>, showImages: boolean): 
     .flatMap((part) => {
       if (part.type === "text") return displayLines(part.text);
       if (part.type === "image" && (!imagesVisible || !part.data || !part.mimeType)) {
-        const mimeType = singleLine(part.mimeType ?? "") || "image/unknown";
+        const mimeType = shortDescription(part.mimeType ?? "", oneLine) || "image/unknown";
         return [imageFallback(mimeType)];
       }
       return [];
@@ -212,7 +201,7 @@ function appendChildren(
     const last = index === calls.length - 1;
     const branch = last ? "└─" : "├─";
     const continuation = last ? "        " : "     │  ";
-    const row = { ...call, name: singleLine(call.name), args: childPreview(call) };
+    const row = { ...call, name: shortDescription(call.name, oneLine), args: childPreview(call) };
     container.addChild(
       rowComponent(outputPad, (width) => rowLine(row, `     ${branch} `, width, theme)),
     );
@@ -241,7 +230,7 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
   const native = next();
   const staticCall = native?.renderCall ?? (() => new Container());
   const staticResult = native?.renderResult ?? (() => new Container());
-  const toolName = singleLine(name);
+  const toolName = shortDescription(name, oneLine);
   const codemode = name === "codemode";
   const renderers: ToolRenderers = {
     renderShell: "self",
@@ -253,7 +242,8 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
       if (!state.interactive) return staticCall(args, theme, context);
 
       const summary = codemode ? undefined : readToolCallSummary(native?.renderCall, args);
-      const preview = summary === undefined ? argumentPreview(name, args) : singleLine(summary);
+      const preview =
+        summary === undefined ? argumentPreview(name, args) : shortDescription(summary, oneLine);
       const result = new Container();
       // Pi calls renderCall before renderResult. Read the child snapshot at layout time.
       result.addChild(

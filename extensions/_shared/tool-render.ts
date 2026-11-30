@@ -6,6 +6,7 @@ import type {
 } from "@earendil-works/pi-coding-agent";
 import {
   Text,
+  replaceControlCharacters,
   stripTerminalSequences,
   truncateToWidth,
   type Component,
@@ -41,7 +42,9 @@ export function shortDescription(source: string, options: ShortDescriptionOption
     throw new RangeError("The short-description limit must be a non-negative safe integer.");
   }
   const plain = stripTerminalSequences(source);
-  const text = options.oneLine ? plain.replace(/\s+/gu, " ").trim() : plain;
+  const text = options.oneLine
+    ? replaceControlCharacters(plain).replace(/\s+/gu, " ").trim()
+    : plain;
   const characters = [...text];
   return characters.length > limit ? `${characters.slice(0, limit).join("")}...` : text;
 }

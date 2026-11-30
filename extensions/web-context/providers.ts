@@ -1,6 +1,7 @@
 import type { Api, Model } from "@earendil-works/pi-ai";
 import { Schema } from "effect";
-import { booleanSetting, decodeSettingsBlockSync, isObject } from "../_shared/settings";
+import { isObject } from "../_shared/object";
+import { booleanSetting, decodeSettingsBlockSync } from "../_shared/settings";
 
 // Keep the persisted settings keys, not the old conversation-tool injection path.
 const OpenAISettings = Schema.Struct({
