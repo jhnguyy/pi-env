@@ -30,7 +30,7 @@ The [runtime adapter](../setup/runtime.mjs) provides portable CLI installation a
 
 The exported [Home Manager module](../nix/home-manager.nix) can provision Pi and terminal integration from a locked flake input. When it does, editing a working checkout does not replace those activated artifacts. Update the consuming input and activate its generation when those are the intended changes. Builder access, binary-cache trust, and host activation belong to that consuming infrastructure, not portable setup; use isolated state rather than a live profile to validate setup changes.
 
-For a declaratively managed launcher, set the module's `pi-env.checkoutPath` option.
+For a declaratively managed launcher, set the module's `pi-env.checkoutPath` option. Other Nix consumers can use the [shared launcher export](../nix/outputs.nix) and its [runtime bindings](../nix/pi-launcher.nix); [setup policy](../setup/policy.mjs) owns setup integration.
 
 With `pi-env.homeManager.sync.enable`, setup reports when the consuming flake's pi-env input differs from `main`. Setup also runs from the post-merge hook, so it updates the input and switches generations only when you pass `--sync-home-manager`. See [Home Manager sync](../setup/home-manager.mjs) for the conditions it checks.
 

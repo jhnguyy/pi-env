@@ -94,12 +94,7 @@ in
       })
 
       (lib.mkIf (cfg.installTools || cfg.checkoutPath != null) {
-        home.sessionVariables = {
-          PI_ENV_NODE_BIN = "${packages.node}/bin/node";
-          NODE_EXECUTABLE = "${packages.node}/bin/node";
-          PI_PACKAGE_DIR = "${packages.pi}/lib/pi/node_modules/@earendil-works/pi-coding-agent";
-          PI_ENV_PI_EXECUTABLE = lib.getExe packages.pi;
-        };
+        home.sessionVariables = managedPiLauncher.runtimeEnvironment;
       })
 
       (lib.mkIf (cfg.shell.enable || cfg.shell.bashPrompt.enable || cfg.tmux.enable || cfg.ghostty.enable) {
