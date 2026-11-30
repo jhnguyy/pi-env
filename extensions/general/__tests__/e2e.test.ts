@@ -1,5 +1,5 @@
 import "../../__tests__/tui-setup";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +14,18 @@ import {
   type AgentSession,
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { componentText } from "../../__tests__/rendering";
+import { isolatedTmux } from "../../__tests__/tmux";
 
 const width = 80;
 const fixtureName = "fixture_stream";
@@ -121,10 +128,11 @@ it("routes native direct and nested tool progress into inline rows and regroups 
     sessionManager: SessionManager.inMemory(root),
   });
   try {
-    await session.bindExtensions({
-      mode: "tui",
-      uiContext: { getToolsExpanded: () => false } as ExtensionUIContext,
-    });
+    const uiContext: Pick<ExtensionUIContext, "getToolsExpanded" | "setWidget"> = {
+      getToolsExpanded: () => false,
+      setWidget() {},
+    };
+    await session.bindExtensions({ mode: "tui", uiContext: uiContext as ExtensionUIContext });
     const view = observeRows(session, root);
     try {
       faux.setResponses([
@@ -156,4 +164,109 @@ it("routes native direct and nested tool progress into inline rows and regroups 
   } finally {
     session.dispose();
   }
+});
+
+it("opens restored thinking and tool rows independently in the bundled fullscreen CLI", async () => {
+  const { root, command, waitFor } = isolatedTmux("pi-activity-e2e-");
+  const target = "activity";
+  const agent = join(root, "agent");
+  mkdirSync(agent);
+  writeFileSync(
+    join(agent, "settings.json"),
+    JSON.stringify({ quietStartup: true, hideThinkingBlock: true }),
+  );
+  const session = SessionManager.create(root, join(root, "sessions"));
+  session.appendMessage({ role: "user", content: "Synthetic request", timestamp: Date.now() });
+  const fixtures = ["first", "second"];
+  session.appendMessage(
+    fauxAssistantMessage(
+      fixtures.map((id) => fauxToolCall("bash", { command: `printf '${id} fixture'` }, { id })),
+      { stopReason: "toolUse" },
+    ),
+  );
+  for (const id of fixtures) {
+    session.appendMessage({
+      role: "toolResult",
+      toolCallId: id,
+      toolName: "bash",
+      content: [{ type: "text", text: `Saved output: ${id}.` }],
+      isError: false,
+      timestamp: Date.now(),
+    });
+  }
+  session.appendMessage(
+    fauxAssistantMessage([
+      fauxThinking(`${"A synthetic thought. ".repeat(10)}\n\nRestored thinking detail.`),
+      fauxText("**The fixture answer** stays visible."),
+    ]),
+  );
+  const sessionFile = session.getSessionFile();
+  if (!sessionFile) throw new Error("Expected a persisted fixture session");
+  const cli = join(
+    process.cwd(),
+    "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+  );
+  const extension = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+  command(
+    "new-session",
+    "-d",
+    "-s",
+    target,
+    "-x",
+    "110",
+    "-y",
+    "36",
+    "-c",
+    root,
+    "env",
+    "-i",
+    `HOME=${root}`,
+    `PATH=${process.env.PATH ?? "/usr/bin:/bin"}`,
+    "TERM=screen-256color",
+    `PI_CODING_AGENT_DIR=${agent}`,
+    "PI_TELEMETRY=0",
+    process.execPath,
+    cli,
+    "--offline",
+    "-na",
+    "--no-mcp",
+    "--tui-mode",
+    "fullscreen",
+    "-e",
+    extension,
+    "--session",
+    sessionFile,
+  );
+  const click = (screen: string, label: string) => {
+    const row = screen.split("\n").findIndex((line) => line.includes(label)) + 1;
+    expect(row).toBeGreaterThan(0);
+    command("send-keys", "-t", target, "-l", `\x1b[<0;8;${row}M\x1b[<0;8;${row}m`);
+  };
+  const folded = await waitFor(target, (screen) => screen.includes("▸ Work · 2 tools · 1 thought"));
+  expect(folded).toContain("The fixture answer stays visible.");
+  expect(folded).not.toContain("Restored thinking detail.");
+  click(folded, "Work · 2 tools");
+  const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
+  click(open, "✓ thinking");
+  const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
+  expect(detail).toMatch(/Restored thinking detail\.[\s\S]+The fixture answer stays visible\./);
+  click(detail, "first fixture");
+  const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
+  expect(tool).not.toContain("Saved output: second.");
+  expect(tool).toContain("▾ Work · 2 tools");
+  click(tool, "Saved output: first.");
+  const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
+  expect(closed).toContain("Restored thinking detail.");
+  command("send-keys", "-t", target, "C-o");
+  const native = await waitFor(
+    target,
+    (screen) => screen.includes("Saved output: second.") && !screen.includes("Work ·"),
+  );
+  expect(native).toContain("The fixture answer stays visible.");
+  command("send-keys", "-t", target, "C-o");
+  const compact = await waitFor(
+    target,
+    (screen) => screen.includes("Work · 2 tools") && !screen.includes("Saved output: second."),
+  );
+  expect(compact).toContain("The fixture answer stays visible.");
 });

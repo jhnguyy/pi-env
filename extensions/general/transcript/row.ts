@@ -1,0 +1,63 @@
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+
+export const ROOT_BRANCH = "  └─ ";
+
+const statusStyle = {
+  running: ["warning", "…"],
+  ok: ["success", "✓"],
+  error: ["error", "✗"],
+  cancelled: ["muted", "⊘"],
+} as const;
+
+interface Row {
+  status: keyof typeof statusStyle;
+  name: string;
+  args: string;
+  durationMs?: number;
+}
+
+function durationText(ms: number | undefined): string {
+  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
+  if (ms < 1000) return `${Math.round(ms)} ms`;
+  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
+  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} m`;
+  return `${(ms / 3_600_000).toFixed(1)} h`;
+}
+
+function rowLine(row: Row, tree: string, width: number, theme: Theme, origin: number): string {
+  const [role, icon] = statusStyle[row.status];
+  const heading = `${theme.fg("muted", tree)}${theme.fg(role, icon)} `;
+  // Anchor the grid to the viewport. Tree indentation consumes name space, not preview space.
+  const timeWidth = 9;
+  const timeStart = width - timeWidth;
+  const nameStart = tree.length + 2;
+  if (timeStart - nameStart < 2) {
+    return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
+  }
+  const argsStart = Math.min(28, Math.max(15, Math.floor((width + origin) / 3) + 4)) - origin;
+  const argsWidth = timeStart - argsStart - 1;
+  const nameEnd = argsWidth > 0 ? argsStart : timeStart;
+  const name = truncateToWidth(row.name, nameEnd - nameStart - 1, "…", true);
+  const args = argsWidth > 0 ? ` ${truncateToWidth(row.args, argsWidth, "…", true)}` : "";
+  const duration = truncateToWidth(durationText(row.durationMs), timeWidth, "…").padStart(
+    timeWidth,
+  );
+  return `${heading}${theme.fg("toolTitle", name)}${args} ${theme.fg("dim", duration)}`;
+}
+
+export function summaryRow(
+  row: () => Row,
+  tree: string,
+  outputPad: number,
+  theme: Theme,
+  inset = 0,
+): Component {
+  return {
+    render(width) {
+      const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
+      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme, inset)];
+    },
+    invalidate() {},
+  };
+}

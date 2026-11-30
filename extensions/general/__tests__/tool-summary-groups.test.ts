@@ -2,7 +2,8 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
-import { ToolSummaryGroups } from "../tool-summary-groups";
+import { leftClickAt } from "../../__tests__/rendering";
+import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const call = (id: string) => fauxToolCall("read", { path: id }, { id });
 const batch = (...ids: string[]) => fauxAssistantMessage(ids.map(call), { stopReason: "toolUse" });
@@ -118,16 +119,30 @@ it("does not hide or substitute rows when a later batch reuses a call ID", () =>
 
 it("keeps the sibling below a live tail in place until the run can regroup", () => {
   let live = true;
-  const groups = new ToolSummaryGroups(
-    () => false,
-    (id) => live && id === "b",
-  );
+  const groups = new ToolSummaryGroups(() => false, { separateRow: (id) => live && id === "b" });
   groups.setExpansionSource(() => false);
   groups.observe(batch("a", "b", "c"));
   const rows = ["a", "b", "c"].map((id) => groups.row(id, line(id)));
   expect(rows.map((row) => row.render(80))).toEqual([["a"], ["b"], ["c"]]);
   live = false;
   expect(rows.map((row) => row.render(80))).toEqual([["a", "b", "c"], [], []]);
+});
+
+it("only forwards clicks after a row was painted independently by the projection", () => {
+  let projecting = false;
+  const groups = new ToolSummaryGroups(() => false, { projecting: () => projecting });
+  groups.setExpansionSource(() => false);
+  groups.observe(batch("a", "b"));
+  const a = groups.row("a", line("a"));
+  groups.row("b", line("b"));
+  const click = leftClickAt(0, 80, 1);
+
+  expect(a.render(80)).toEqual(["a", "b"]);
+  expect(a.handleMouse?.(click)).toMatchObject({ handled: true });
+  projecting = true;
+  expect(a.render(80)).toEqual(["a"]);
+  projecting = false;
+  expect(a.handleMouse?.(click)).toBeUndefined();
 });
 
 it("keeps an image-bearing row in place and shows the native row order in detail mode", () => {

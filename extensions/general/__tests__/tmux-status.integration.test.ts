@@ -17,8 +17,8 @@ import {
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import general from "../index";
-import type { StatusState } from "../status";
-import { TmuxStatus } from "../tmux-status";
+import type { StatusState } from "../status/state";
+import { TmuxStatus } from "../status/tmux";
 
 const execute = promisify(execFile);
 const palette: Record<StatusState, string> = {
@@ -227,9 +227,13 @@ async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tu
   // The adapter is the external UI seam, not a substitute ExtensionAPI or event runner.
   const liveTheme = theme();
   Object.defineProperty(liveTheme, "colors", { get: () => currentTheme.colors });
-  const ui = new Proxy({ theme: liveTheme } as ExtensionUIContext, {
-    get(_target, property) {
-      if (property === "theme") return liveTheme;
+  const uiBoundary: Pick<ExtensionUIContext, "theme" | "setWidget"> = {
+    theme: liveTheme,
+    setWidget() {}, // This status fixture has no transcript to mount.
+  };
+  const ui = new Proxy(uiBoundary as ExtensionUIContext, {
+    get(target, property) {
+      if (property === "theme" || property === "setWidget") return target[property];
       return () => {
         uiCalls.push(String(property));
         throw new Error(`Unexpected UI operation ${String(property)}`);
@@ -471,6 +475,44 @@ describe("tmux status integration (real isolated server)", () => {
     expect(await f.paneValue(), "shutdown drains pane metadata").toBe("");
     expect(await f.indicator(), "shutdown drains window metadata").toBe("");
   }, 30_000);
+
+  it("drains the replacement publisher when shutdown overlaps session rebind", async () => {
+    const f = await fixture();
+    const n = await nativeSession(f);
+    await expect.poll(() => f.paneValue()).toMatch(/^idle\|/u);
+    let enter!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>((resolve) => {
+      enter = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const nativeClose = TmuxStatus.prototype.close;
+    let closes = 0;
+    const close = vi
+      .spyOn(TmuxStatus.prototype, "close")
+      .mockImplementation(async function (this: TmuxStatus) {
+        if (++closes === 1) {
+          enter();
+          await released;
+        }
+        await nativeClose.call(this);
+      });
+    try {
+      const rebind = n.session.bindExtensions({});
+      await entered;
+      const shutdown = n.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+      release();
+      await Promise.all([rebind, shutdown]);
+      expect(closes).toBe(2);
+      expect(await f.paneValue()).toBe("");
+      expect(n.errors).toEqual([]);
+    } finally {
+      release();
+      close.mockRestore();
+    }
+  });
 
   it("keeps native automatic recovery running until the retry settles", async () => {
     const f = await fixture();

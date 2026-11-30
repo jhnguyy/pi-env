@@ -1,9 +1,10 @@
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
-import { LiveToolTail } from "../live-tool-tail";
+import { LiveToolTail } from "../transcript/live-tool-tail";
 
 const head = { render: () => ["summary"], invalidate() {} };
-const theme = { fg: (_color: string, text: string) => text };
+const plain = (_color: string, text: string) => text;
+const theme = { fg: plain, bg: plain };
 const active = { isPartial: true, executionStarted: true, outputPad: 0, invalidate() {} };
 const output = (toolCallId: string, text: string) => ({
   toolCallId,
@@ -11,24 +12,30 @@ const output = (toolCallId: string, text: string) => ({
   partialResult: { content: [{ type: "text", text }] },
 });
 
-it("shows a green running label and at most five wrapped, sanitized output lines", () => {
+it("tints only the live panel, with a green label and at most ten wrapped, sanitized lines", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
   live.start({ toolCallId: "call" });
   const colors: string[] = [];
+  const pendingTint = "\x1b[48;5;236m";
   const row = live.row({ ...active, toolCallId: "call" }, head, {
     fg(color, text) {
       colors.push(color);
       return text;
     },
+    bg(color, text) {
+      return color === "toolPendingBg" ? `${pendingTint}${text}\x1b[49m` : text;
+    },
   });
   live.update({ ...output("call", ""), partialResult: { details: { progress: 50 } } });
   expect(row.render(20)).toEqual(["summary"]);
-  live.update(output("call", `earlier\n${"A".repeat(70)}\x1b[2J\u0000last`));
+  live.update(output("call", `earlier\n${"A".repeat(145)}\x1b[2J\u0000last`));
   const lines = row.render(20);
-  expect(lines).toHaveLength(7);
-  expect(lines[1]?.trim()).toBe("Running");
+  expect(lines).toHaveLength(12);
+  expect(stripTerminalSequences(lines[1]).trim()).toBe("Running");
   expect(colors).toEqual(["success"]);
+  expect(lines[0]).toBe("summary");
+  expect(lines.slice(1).every((line) => line.includes(pendingTint))).toBe(true);
   expect(lines.join("\n")).not.toMatch(/earlier|\u0000|\u001b\[2J/u);
   expect(lines.join("\n")).toContain("last");
   expect(lines.every((line) => visibleWidth(line) <= 20)).toBe(true);
@@ -43,6 +50,24 @@ it("shows a green running label and at most five wrapped, sanitized output lines
   }
   live.end("call");
   expect(row.render(20)).toEqual(["summary"]);
+});
+
+it("shows the last ten lines even when output arrives in separate text blocks", () => {
+  const live = new LiveToolTail();
+  live.setView(() => false);
+  live.start({ toolCallId: "call" });
+  const row = live.row({ ...active, toolCallId: "call" }, head, theme);
+  const lines = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`);
+  live.update({
+    toolCallId: "call",
+    toolName: "fixture",
+    partialResult: { content: lines.map((text) => ({ type: "text", text })) },
+  });
+  expect(row.render(40).map((line) => line.trim())).toEqual([
+    "summary",
+    "Running",
+    ...lines.slice(-10),
+  ]);
 });
 
 it("pins the tail to its owning call until it ends, including nested calls", async () => {

@@ -1,0 +1,178 @@
+import {
+  AssistantMessageComponent,
+  SkillInvocationMessageComponent,
+  ToolExecutionComponent,
+  UserMessageComponent,
+  type MessageEndEvent,
+} from "@earendil-works/pi-coding-agent";
+import {
+  Container,
+  Markdown,
+  MouseRegion,
+  Spacer,
+  Text,
+  type Component,
+  type TUI,
+} from "@earendil-works/pi-tui";
+
+type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
+
+// Private Pi 1.7 shapes. Keep host discovery and projection fallback at this boundary.
+export type AssistantView = {
+  lastMessage?: Assistant;
+  isStreaming?: boolean;
+  contentContainer?: Container;
+  outputPad?: number;
+  hideThinkingBlock?: boolean;
+  hiddenThinkingLabel?: string;
+  thinkingVisibilityOverrides?: ReadonlyMap<number, boolean>;
+};
+export type ToolView = {
+  result?: { isError?: boolean; content: readonly { type: string }[] };
+  isPartial?: boolean;
+};
+
+type Block = { name: "thinking" | "update"; text: string; start: number; end: number };
+export type NativeBlock = Block & { child: Component; slot: number; folded?: boolean };
+
+// The built extension and bundled CLI can load distinct copies of the SDK classes.
+function isHost<T>(value: unknown, type: abstract new (...args: never[]) => T): value is T {
+  return (
+    value instanceof type ||
+    (typeof value === "object" && value !== null && value.constructor?.name === type.name)
+  );
+}
+
+function hostShape<T extends object>(component: Component): Component & T {
+  return component as Component & T;
+}
+
+export function assistant(row: Component): AssistantView | undefined {
+  return isHost(row, AssistantMessageComponent) ? hostShape<AssistantView>(row) : undefined;
+}
+
+export function tool(row: Component): ToolView | undefined {
+  return isHost(row, ToolExecutionComponent) ? hostShape<ToolView>(row) : undefined;
+}
+
+export function startsRequest(row: Component): boolean {
+  return isHost(row, UserMessageComponent) || isHost(row, SkillInvocationMessageComponent);
+}
+
+function messageRows(message?: Assistant): Block[] {
+  if (!message) return [];
+  const result: Block[] = [];
+  for (let i = 0; i < message.content.length; i++) {
+    const block = message.content[i];
+    if (block.type === "text" && block.text.trim()) {
+      result.push({ name: "update", text: block.text, start: i, end: i });
+    }
+    if (block.type !== "thinking") continue;
+    const start = i;
+    const parts: string[] = [];
+    for (; i < message.content.length; i++) {
+      const part = message.content[i];
+      if (part.type !== "thinking") break;
+      if (part.thinking.trim()) parts.push(part.thinking);
+    }
+    i--;
+    if (parts.length) result.push({ name: "thinking", text: parts.join(" "), start, end: i });
+  }
+  return result;
+}
+
+export function assistantLayout({
+  contentContainer: container,
+  lastMessage,
+  outputPad,
+  hideThinkingBlock,
+  hiddenThinkingLabel,
+  thinkingVisibilityOverrides,
+}: AssistantView) {
+  if (!isHost(container, Container) || typeof outputPad !== "number") return;
+  const source = messageRows(lastMessage);
+  // Pi creates no child for a collapsed thinking run with a blank label.
+  let thinkingRun = 0;
+  const visible =
+    typeof hiddenThinkingLabel === "string" && !hiddenThinkingLabel.trim()
+      ? source.filter((block) => {
+          if (block.name !== "thinking") return true;
+          const run = thinkingRun++;
+          return !(thinkingVisibilityOverrides?.get(run) ?? hideThinkingBlock);
+        })
+      : source;
+  const blocks: NativeBlock[] = [];
+  for (const [index, child] of container.children.entries()) {
+    if (isHost(child, Spacer)) continue;
+    const block = visible[blocks.length];
+    if (!block) return;
+    const slot = isHost(container.children[index - 1], Spacer) ? index - 1 : index;
+    if (block.name === "thinking") {
+      if (!isHost(child, MouseRegion)) return;
+      const body = hostShape<{ child?: Component }>(child).child;
+      if (!body) return;
+      blocks.push({ ...block, child, slot, folded: isHost(body, Text) });
+    } else {
+      if (!isHost(child, Markdown)) return;
+      blocks.push({ ...block, child, slot });
+    }
+  }
+  if (blocks.length === visible.length) return { container, outputPad, blocks };
+}
+
+/** Pi caches the painted child layout for mouse dispatch. Restore the underlying tree, not that cache. */
+export function renderWithChildren(
+  container: Container,
+  children: Component[],
+  paint: () => readonly string[],
+): readonly string[] {
+  const original = container.children;
+  container.children = children;
+  try {
+    return paint();
+  } finally {
+    container.children = original;
+  }
+}
+
+function chatContainer(tui: TUI): Container | undefined {
+  // Pi remounts the same document when switching between regular and fullscreen modes.
+  const [document] = tui.children;
+  if (!isHost(document, Container) || document.children.length !== 3) return;
+  const chat = document.children[2];
+  if (isHost(chat, Container)) return chat;
+}
+
+export function attachActivityHost(
+  tui: TUI,
+  projected: () => boolean,
+  project: (rows: readonly Component[]) => Component[],
+) {
+  const chat = chatContainer(tui);
+  if (!chat) return;
+  const nativeRender = chat.render;
+  let attached = true;
+  let painting = false;
+  const detach = () => {
+    attached = false;
+    if (chat.render === render) chat.render = nativeRender;
+  };
+  const render: Container["render"] = (width) => {
+    const paint = () => nativeRender.call(chat, width);
+    if (!attached || tui.mode !== "fullscreen" || !projected()) return paint();
+    try {
+      const rows = project(chat.children);
+      painting = true;
+      return renderWithChildren(chat, rows, paint);
+    } catch {
+      // The retry is a native frame, so stock tool grouping must be available again.
+      painting = false;
+      detach();
+      return paint();
+    } finally {
+      painting = false;
+    }
+  };
+  chat.render = render;
+  return { isPainting: () => painting, detach };
+}
