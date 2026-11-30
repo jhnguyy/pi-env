@@ -1,4 +1,5 @@
 import { parseGitHubPullRequestUrl, type GitHubPullRequestReference } from "../_shared/github";
+import { compactText } from "./compact-text";
 import {
   MAX_CONTEXT_PAGE_SIZE,
   PrReviewFeedback,
@@ -453,35 +454,17 @@ function* formatChunks(page: PullRequestContextPage) {
   }
 }
 
-function* outputLines(chunk: string) {
-  let start = 0;
-  for (let end = chunk.indexOf("\n"); end !== -1; end = chunk.indexOf("\n", start)) {
-    yield chunk.slice(start, end);
-    start = end + 1;
-  }
-  yield chunk.slice(start);
-}
-
 export function formatPullRequestContext(page: PullRequestContextPage): string {
   const notice =
     "\n\n[Compact output limit reached. Some fetched text was omitted. Use a category-specific get call or the listed GitHub URLs for more detail.]";
-  const contentLimit = MAX_OUTPUT_BYTES - Buffer.byteLength(notice, "utf8");
-  const lineLimit = MAX_OUTPUT_LINES - notice.split("\n").length + 1;
-  let bytes = 0;
-  const retained: string[] = [];
-  for (const chunk of formatChunks(page)) {
-    if (retained.length === lineLimit || bytes === contentLimit) {
-      return retained.join("\n") + notice;
-    }
-    for (const line of outputLines(typeof chunk === "string" ? chunk : chunk())) {
-      bytes += Buffer.byteLength(line, "utf8") + (retained.length > 0 ? 1 : 0);
-      if (retained.length === lineLimit || bytes > contentLimit) {
-        return retained.join("\n") + notice;
-      }
-      retained.push(line);
-    }
-  }
-  return retained.join("\n");
+  return compactText(
+    formatChunks(page),
+    {
+      bytes: MAX_OUTPUT_BYTES - Buffer.byteLength(notice, "utf8"),
+      lines: MAX_OUTPUT_LINES - notice.split("\n").length + 1,
+    },
+    notice,
+  );
 }
 
 export function pullRequestContextDetails(page: PullRequestContextPage) {
