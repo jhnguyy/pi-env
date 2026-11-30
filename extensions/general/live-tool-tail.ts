@@ -12,7 +12,7 @@ import {
   shortDescription,
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
-import { DETAIL_INSET } from "./tool-detail-panel";
+import { TranscriptPanel } from "./transcript-panel";
 
 const OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
@@ -126,40 +126,38 @@ export class LiveToolTail {
     }
     call.invalidate = invalidate;
     let cache: { width: number; preview: Preview; lines: readonly string[] } | undefined;
-    return {
+    const panel = new TranscriptPanel(theme, "toolPendingBg");
+    panel.addChild({
       render: (width) => {
-        const header = component.render(width);
         const preview = this.visiblePreview(toolCallId);
-        if (!preview || width < 1) return header;
+        if (!preview) return [];
         if (cache?.preview !== preview || cache.width !== width) {
-          const pad = Math.min(outputPad + 5, Math.max(0, Math.floor((width - 2) / 2)));
-          const inset = Math.min(DETAIL_INSET, pad);
-          const panelWidth = width - inset;
-          const padding = pad - inset;
-          const gutter = " ".repeat(inset);
-          const label = truncateToWidth(
-            theme.fg("success", preview.label),
-            panelWidth - padding * 2,
-          );
-          const { visualLines } = truncateToVisualLines(
-            preview.text,
-            OUTPUT_LINES,
-            panelWidth,
-            padding,
-          );
+          const padding = Math.min(outputPad, Math.max(0, Math.floor((width - 2) / 2)));
+          const label = truncateToWidth(theme.fg("success", preview.label), width - padding * 2);
+          const { visualLines } = truncateToVisualLines(preview.text, OUTPUT_LINES, width, padding);
           cache = {
             width,
             preview,
-            lines: [" ".repeat(padding) + label, ...visualLines].map(
-              (line) =>
-                gutter + theme.bg("toolPendingBg", truncateToWidth(line, panelWidth, "", true)),
-            ),
+            lines: [
+              " ".repeat(padding) + label,
+              ...visualLines.map((line) => truncateToWidth(line, width, "")),
+            ],
           };
         }
-        return [...header, ...cache.lines];
+        return cache.lines;
       },
       invalidate() {
         cache = undefined;
+      },
+    });
+    return {
+      render(width) {
+        const header = component.render(width);
+        const lines = width > 0 ? panel.render(width) : [];
+        return lines.length ? [...header, ...lines] : header;
+      },
+      invalidate() {
+        panel.invalidate();
         component.invalidate();
       },
     };

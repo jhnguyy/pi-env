@@ -1,4 +1,4 @@
-import { visibleWidth } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
 import { LiveToolTail } from "../live-tool-tail";
 
@@ -17,15 +17,14 @@ it("tints only the live panel, with a green label and at most ten wrapped, sanit
   live.setView(() => false);
   live.start({ toolCallId: "call" });
   const colors: string[] = [];
-  const backgrounds: string[] = [];
+  const pendingTint = "\x1b[48;5;236m";
   const row = live.row({ ...active, toolCallId: "call" }, head, {
     fg(color, text) {
       colors.push(color);
       return text;
     },
     bg(color, text) {
-      backgrounds.push(color);
-      return text;
+      return color === "toolPendingBg" ? `${pendingTint}${text}\x1b[49m` : text;
     },
   });
   live.update({ ...output("call", ""), partialResult: { details: { progress: 50 } } });
@@ -33,10 +32,10 @@ it("tints only the live panel, with a green label and at most ten wrapped, sanit
   live.update(output("call", `earlier\n${"A".repeat(145)}\x1b[2J\u0000last`));
   const lines = row.render(20);
   expect(lines).toHaveLength(12);
-  expect(lines[1]?.trim()).toBe("Running");
+  expect(stripTerminalSequences(lines[1]).trim()).toBe("Running");
   expect(colors).toEqual(["success"]);
-  expect(backgrounds).toEqual(Array<string>(11).fill("toolPendingBg"));
   expect(lines[0]).toBe("summary");
+  expect(lines.slice(1).every((line) => line.includes(pendingTint))).toBe(true);
   expect(lines.join("\n")).not.toMatch(/earlier|\u0000|\u001b\[2J/u);
   expect(lines.join("\n")).toContain("last");
   expect(lines.every((line) => visibleWidth(line) <= 20)).toBe(true);

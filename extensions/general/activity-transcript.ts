@@ -1,91 +1,33 @@
-import {
-  AssistantMessageComponent,
-  ToolExecutionComponent,
-  UserMessageComponent,
-  type ExtensionAPI,
-  type MessageEndEvent,
-  type Theme,
-} from "@earendil-works/pi-coding-agent";
+import type { ExtensionAPI, Theme } from "@earendil-works/pi-coding-agent";
 import {
   Container,
-  Markdown,
   MouseRegion,
-  ScrollView,
-  Spacer,
-  Text,
-  VStack,
   stripTerminalSequences,
   truncateToWidth,
   type Component,
-  type TUI,
 } from "@earendil-works/pi-tui";
-import { projectActivity, type ActivityKind } from "./activity-groups";
 import { shortDescription } from "../_shared/tool-render";
-import { summaryRow } from "./tool-rows";
-
-type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
-// Private Pi 1.7 shapes. Keep these reads here so the stock renderer can fail open.
-type AssistantView = {
-  lastMessage?: Assistant;
-  isStreaming?: boolean;
-  contentContainer?: Container;
-  outputPad?: number;
-};
-type ToolView = {
-  result?: { isError?: boolean; content: readonly { type: string }[] };
-  isPartial?: boolean;
-};
-
-type Block = { name: "thinking" | "update"; text: string; start: number; end: number };
-
-// The built extension and bundled CLI can load distinct copies of the SDK classes.
-function isHost<T>(value: unknown, type: abstract new (...args: never[]) => T): value is T {
-  return (
-    value instanceof type ||
-    (typeof value === "object" && value !== null && value.constructor?.name === type.name)
-  );
-}
-
-function hostShape<T extends object>(component: Component): Component & T {
-  return component as Component & T;
-}
-
-function assistant(row: Component): AssistantView | undefined {
-  return isHost(row, AssistantMessageComponent) ? hostShape<AssistantView>(row) : undefined;
-}
-
-function tool(row: Component): ToolView | undefined {
-  return isHost(row, ToolExecutionComponent) ? hostShape<ToolView>(row) : undefined;
-}
-
-function messageRows(message?: Assistant): Block[] {
-  if (!message) return [];
-  const result: Block[] = [];
-  for (let i = 0; i < message.content.length; i++) {
-    const block = message.content[i];
-    if (block.type === "text" && block.text.trim()) {
-      result.push({ name: "update", text: block.text, start: i, end: i });
-    }
-    if (block.type !== "thinking") continue;
-    const start = i;
-    const parts: string[] = [];
-    for (; i < message.content.length; i++) {
-      const part = message.content[i];
-      if (part.type !== "thinking") break;
-      if (part.thinking.trim()) parts.push(part.thinking);
-    }
-    i--;
-    if (parts.length) result.push({ name: "thinking", text: parts.join(" "), start, end: i });
-  }
-  return result;
-}
+import { projectActivity, type ActivityKind } from "./activity-groups";
+import {
+  assistant,
+  assistantLayout,
+  attachActivityHost,
+  messageRows,
+  renderWithChildren,
+  startsRequest,
+  tool,
+  type AssistantView,
+  type NativeBlock,
+  type ToolView,
+} from "./activity-host";
+import { ROOT_BRANCH, summaryRow } from "./transcript-row";
 
 function hasImages(view: ToolView): boolean {
   return view.result?.content.some((part) => part.type === "image") ?? false;
 }
 
 function kind(row: Component): ActivityKind {
-  if (isHost(row, UserMessageComponent)) return "user";
+  if (startsRequest(row)) return "user";
   const a = assistant(row);
   if (a) {
     const message = a.lastMessage;
@@ -138,29 +80,8 @@ function workLabel(rows: readonly ActivityRow[]): string {
 
 type View = { active: number; updates: WeakSet<Component>; refresh: () => void };
 
-function assistantLayout(a: AssistantView) {
-  const { contentContainer: container, lastMessage: message, outputPad } = a;
-  if (!isHost(container, Container) || typeof outputPad !== "number") return;
-  const children = container.children.filter((child) => !isHost(child, Spacer));
-  const blocks = messageRows(message);
-  if (
-    children.length !== blocks.length ||
-    !children.every((child, i) =>
-      blocks[i].name === "thinking" ? isHost(child, MouseRegion) : isHost(child, Markdown),
-    )
-  )
-    return;
-  return {
-    container,
-    outputPad,
-    blocks: blocks.map((block, i) => ({ ...block, child: children[i] })),
-  };
-}
-
-type NativeBlock = Block & { child: Component };
-
 function compactBlock(
-  { name, text, start, end, child }: NativeBlock,
+  { name, text, start, end, child, folded }: NativeBlock,
   streaming: boolean | undefined,
   outputPad: number,
   theme: Theme,
@@ -168,11 +89,8 @@ function compactBlock(
 ): Component {
   const args = theme.fg("muted", shortDescription(text, { oneLine: true, limit: 300 }));
   const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
-  const header = summaryRow(() => ({ status, name, args }), "  └─ ", outputPad, theme);
-  const nativeThinking = isHost(child, MouseRegion);
-  const nativeBody = nativeThinking ? hostShape<{ child?: Component }>(child).child : undefined;
-  if (nativeThinking && !nativeBody) return child;
-  const open = nativeThinking ? !isHost(nativeBody, Text) : view.updates.has(child);
+  const header = summaryRow(() => ({ status, name, args }), ROOT_BRANCH, outputPad, theme);
+  const open = name === "thinking" ? !folded : view.updates.has(child);
   return new MouseRegion(
     {
       render: (width) =>
@@ -181,8 +99,8 @@ function compactBlock(
     },
     (event) => {
       if (event.type !== "click" || event.button !== "left") return;
-      if (nativeThinking) {
-        return child.handleMouse({
+      if (name === "thinking") {
+        return child.handleMouse?.({
           ...event,
           y: Math.max(0, event.y - 1),
           height: Math.max(1, event.height - 1),
@@ -194,21 +112,6 @@ function compactBlock(
       return { handled: true };
     },
   );
-}
-
-function renderProjection(
-  row: Component,
-  container: Container,
-  children: Component[],
-  width: number,
-) {
-  const original = container.children;
-  container.children = children;
-  try {
-    return row.render(width);
-  } finally {
-    container.children = original;
-  }
 }
 
 function renderAssistant(
@@ -227,7 +130,7 @@ function renderAssistant(
       ? block.child
       : compactBlock(block, a.isStreaming, layout.outputPad, theme, view),
   );
-  return renderProjection(row, layout.container, children, width);
+  return renderWithChildren(layout.container, children, () => row.render(width));
 }
 
 function splitAnswer(row: Component, theme: Theme, view: View): ActivityRow[] | undefined {
@@ -242,16 +145,14 @@ function splitAnswer(row: Component, theme: Theme, view: View): ActivityRow[] | 
   for (const block of blocks.slice(0, firstProse)) {
     thoughts.addChild(compactBlock(block, false, outputPad, theme, view));
   }
-  const start = container.children.indexOf(blocks[firstProse].child);
-  const withSpacer = isHost(container.children[start - 1], Spacer) ? start - 1 : start;
-  const prose = container.children.slice(withSpacer);
+  const prose = container.children.slice(blocks[firstProse].slot);
   return [
     { kind: "work", key: row, display: thoughts, thoughts: firstProse },
     {
       kind: "answer",
       key: row,
       display: {
-        render: (width) => renderProjection(row, container, prose, width),
+        render: (width) => renderWithChildren(container, prose, () => row.render(width)),
         invalidate: () => row.invalidate(),
         handleMouse: (event) => row.handleMouse?.(event),
       },
@@ -279,25 +180,10 @@ function denseRow(row: Component, theme: Theme, view: View): Component {
   };
 }
 
-function chatContainer(tui: TUI): Container | undefined {
-  if (tui.mode !== "fullscreen") return;
-  // At session_start Pi has mounted the fullscreen layout, but it may not have painted it yet.
-  const host = hostShape<{ getMountedRoots?: () => readonly Component[] }>(tui);
-  const root = host.getMountedRoots?.()[0];
-  if (!isHost(root, VStack)) return;
-  const transcript = root.children[0];
-  if (!isHost(transcript, ScrollView)) return;
-  const document = transcript.children[0];
-  if (!isHost(document, Container) || document.children.length !== 3) return;
-  const chat = document.children[2];
-  if (isHost(chat, Container)) return chat;
-}
-
-/** The experiment owns grouping only after it finds fullscreen Pi's transcript container. */
+/** Report ownership only while the host paints an activity projection. */
 export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => boolean {
   const widget = "pi-env-activity-transcript";
-  let detach: (() => void) | undefined;
-  let available = () => false;
+  let host: ReturnType<typeof attachActivityHost>;
   const view: View = { active: -1, updates: new WeakSet(), refresh() {} };
   const reset = () => {
     view.active = -1;
@@ -321,9 +207,7 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
   pi.on("session_start", (_event, ctx) => {
     if (ctx.mode !== "tui") return;
     ctx.ui.setWidget(widget, (tui, theme) => {
-      const chat = chatContainer(tui);
-      if (!chat || detach) return new Container();
-      const nativeRender = chat.render;
+      if (host) return new Container();
       const opened = new WeakSet<Component>();
       const denseRows = new WeakMap<Component, Component>();
       view.refresh = () => tui.requestRender();
@@ -341,12 +225,10 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
         denseRows.set(row, dense);
         return dense;
       };
-      let enabled = true;
-      const render: Container["render"] = (width) => {
-        if (!enabled || tui.mode !== "fullscreen" || ctx.ui.getToolsExpanded())
-          return nativeRender.call(chat, width);
-        const native = chat.children;
-        try {
+      host = attachActivityHost(
+        tui,
+        () => !ctx.ui.getToolsExpanded(),
+        (native) => {
           const activity = native.flatMap((row): ActivityRow[] => {
             const type = kind(row);
             return (
@@ -356,7 +238,7 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
             );
           });
           const display = (row: ActivityRow) => row.display;
-          chat.children = projectActivity(
+          return projectActivity(
             activity,
             (row) => row.kind,
             (rows) => {
@@ -386,28 +268,15 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
             },
             display,
           );
-          return nativeRender.call(chat, width);
-        } catch {
-          chat.children = native;
-          return nativeRender.call(chat, width);
-        } finally {
-          chat.children = native;
-        }
-      };
-      chat.render = render;
-      available = () => enabled && tui.mode === "fullscreen";
-      detach = () => {
-        enabled = false;
-        if (chat.render === render) chat.render = nativeRender;
-        available = () => false;
-      };
+        },
+      );
       return new Container();
     });
   });
   pi.on("session_shutdown", () => {
-    detach?.();
-    detach = undefined;
+    host?.detach();
+    host = undefined;
     reset();
   });
-  return () => available();
+  return () => host?.isPainting() === true;
 }

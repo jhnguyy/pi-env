@@ -1,5 +1,5 @@
 import "../../__tests__/tui-setup";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -14,11 +14,18 @@ import {
   type AgentSession,
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
-import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import {
+  fauxAssistantMessage,
+  fauxProvider,
+  fauxText,
+  fauxThinking,
+  fauxToolCall,
+} from "@earendil-works/pi-ai";
 import { stripTerminalSequences, type TUI } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { componentText } from "../../__tests__/rendering";
+import { isolatedTmux } from "../../__tests__/tmux";
 
 const width = 80;
 const fixtureName = "fixture_stream";
@@ -67,6 +74,7 @@ it("routes native direct and nested tool progress into inline rows and regroups 
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   vi.stubEnv("PI_CODING_AGENT_DIR", root);
   vi.stubEnv("PI_TELEMETRY", "0");
+  vi.stubEnv("PI_ENV_ACTIVITY_TRANSCRIPT", undefined);
   vi.stubEnv("TMUX", undefined);
   vi.stubEnv("TMUX_PANE", undefined);
   onTestFinished(() => {
@@ -156,4 +164,74 @@ it("routes native direct and nested tool progress into inline rows and regroups 
   } finally {
     session.dispose();
   }
+});
+
+it("opens restored thinking independently of the native answer in the bundled fullscreen CLI", async () => {
+  const { root, command, waitFor } = isolatedTmux("pi-activity-e2e-");
+  const target = "activity";
+  const agent = join(root, "agent");
+  mkdirSync(agent);
+  writeFileSync(
+    join(agent, "settings.json"),
+    JSON.stringify({ quietStartup: true, hideThinkingBlock: true }),
+  );
+  const session = SessionManager.create(root, join(root, "sessions"));
+  session.appendMessage({ role: "user", content: "Synthetic request", timestamp: Date.now() });
+  session.appendMessage(
+    fauxAssistantMessage([
+      fauxThinking(`${"A synthetic thought. ".repeat(10)}\n\nRestored thinking detail.`),
+      fauxText("**The fixture answer** stays visible."),
+    ]),
+  );
+  const sessionFile = session.getSessionFile();
+  if (!sessionFile) throw new Error("Expected a persisted fixture session");
+  const cli = join(
+    process.cwd(),
+    "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+  );
+  const extension = fileURLToPath(new URL("../dist/index.js", import.meta.url));
+  command(
+    "new-session",
+    "-d",
+    "-s",
+    target,
+    "-x",
+    "110",
+    "-y",
+    "36",
+    "-c",
+    root,
+    "env",
+    "-i",
+    `HOME=${root}`,
+    `PATH=${process.env.PATH ?? "/usr/bin:/bin"}`,
+    "TERM=screen-256color",
+    `PI_CODING_AGENT_DIR=${agent}`,
+    "PI_TELEMETRY=0",
+    "PI_ENV_ACTIVITY_TRANSCRIPT=1",
+    process.execPath,
+    cli,
+    "--offline",
+    "-na",
+    "--no-mcp",
+    "--tui-mode",
+    "fullscreen",
+    "-e",
+    extension,
+    "--session",
+    sessionFile,
+  );
+  const click = (screen: string, label: string) => {
+    const row = screen.split("\n").findIndex((line) => line.includes(label)) + 1;
+    expect(row).toBeGreaterThan(0);
+    command("send-keys", "-t", target, "-l", `\x1b[<0;8;${row}M\x1b[<0;8;${row}m`);
+  };
+  const folded = await waitFor(target, (screen) => screen.includes("▸ Work · 1 thought"));
+  expect(folded).toContain("The fixture answer stays visible.");
+  expect(folded).not.toContain("Restored thinking detail.");
+  click(folded, "Work · 1 thought");
+  const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
+  click(open, "✓ thinking");
+  const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
+  expect(detail).toMatch(/Restored thinking detail\.[\s\S]+The fixture answer stays visible\./);
 });

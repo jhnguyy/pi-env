@@ -6,7 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
-import { componentText } from "../../__tests__/rendering";
+import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { compactToolCallRenderer } from "../../_shared/tool-render";
 import general from "../index";
 
@@ -42,19 +42,7 @@ function tool(
 
 function clickRow(row: ToolExecutionComponent) {
   const height = row.render(defaultWidth).length;
-  return row.handleMouse({
-    type: "click",
-    button: "left",
-    x: 6,
-    y: 1,
-    screenX: 6,
-    screenY: 1,
-    width: defaultWidth,
-    height,
-    shift: false,
-    alt: false,
-    ctrl: false,
-  });
+  return row.handleMouse(leftClickAt(1, defaultWidth, height));
 }
 
 const text = (row: ToolExecutionComponent, width = defaultWidth) =>

@@ -11,7 +11,6 @@ import {
   Text,
   getCapabilities,
   imageFallback,
-  truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
 import { Schema } from "effect";
@@ -23,19 +22,11 @@ import {
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
 import type { LiveToolTail } from "./live-tool-tail";
-import { DETAIL_INSET, ToolDetailPanel } from "./tool-detail-panel";
+import { PANEL_INSET, toolDetailPanel, type TranscriptPanel } from "./transcript-panel";
+import { ROOT_BRANCH, summaryRow } from "./transcript-row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
-type RowStatus = ChildCall["status"];
-
-const statusStyle = {
-  running: ["warning", "…"],
-  ok: ["success", "✓"],
-  error: ["error", "✗"],
-  cancelled: ["muted", "⊘"],
-} as const satisfies Record<RowStatus, readonly [string, string]>;
-
 const oneLine = { oneLine: true } as const;
 const empty: Component = { render: () => [], invalidate() {} };
 
@@ -66,58 +57,6 @@ function childPreview(call: ChildCall): string {
   } catch {
     return "arguments truncated";
   }
-}
-
-function durationText(ms: number | undefined): string {
-  if (ms === undefined || !Number.isFinite(ms) || ms < 0) return "";
-  if (ms < 1000) return `${Math.round(ms)} ms`;
-  if (ms < 60_000) return `${(ms / 1000).toFixed(1)} s`;
-  if (ms < 3_600_000) return `${(ms / 60_000).toFixed(1)} m`;
-  return `${(ms / 3_600_000).toFixed(1)} h`;
-}
-
-interface Row {
-  status: RowStatus;
-  name: string;
-  args: string;
-  durationMs?: number;
-}
-
-function rowLine(row: Row, tree: string, width: number, theme: Theme, origin = 0): string {
-  const [role, icon] = statusStyle[row.status];
-  const heading = `${theme.fg("muted", tree)}${theme.fg(role, icon)} `;
-  // Anchor the grid to the viewport. Tree indentation consumes tool-name space, not argument space.
-  const timeWidth = 9;
-  const timeStart = width - timeWidth;
-  const toolStart = tree.length + 2;
-  if (timeStart - toolStart < 2) {
-    return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
-  }
-  const argsStart = Math.min(28, Math.max(15, Math.floor((width + origin) / 3) + 4)) - origin;
-  const argsWidth = timeStart - argsStart - 1;
-  const toolEnd = argsWidth > 0 ? argsStart : timeStart;
-  const tool = truncateToWidth(row.name, toolEnd - toolStart - 1, "…", true);
-  const args = argsWidth > 0 ? ` ${truncateToWidth(row.args, argsWidth, "…", true)}` : "";
-  const duration = truncateToWidth(durationText(row.durationMs), timeWidth, "…").padStart(
-    timeWidth,
-  );
-  return `${heading}${theme.fg("toolTitle", tool)}${args} ${theme.fg("dim", duration)}`;
-}
-
-export function summaryRow(
-  row: () => Row,
-  tree: string,
-  outputPad: number,
-  theme: Theme,
-  inset = 0,
-): Component {
-  return {
-    render(width) {
-      const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
-      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme, inset)];
-    },
-    invalidate() {},
-  };
 }
 
 interface RowState {
@@ -187,7 +126,7 @@ function fallbackResult(
 }
 
 function appendChildren(
-  container: ToolDetailPanel,
+  container: TranscriptPanel,
   calls: readonly ChildCall[],
   theme: Theme,
   outputPad: number,
@@ -202,7 +141,7 @@ function appendChildren(
       name: shortDescription(call.name, oneLine),
       args: theme.fg("muted", childPreview(call)),
     };
-    container.addChild(summaryRow(() => row, `${branch} `, outputPad, theme, DETAIL_INSET));
+    container.addChild(summaryRow(() => row, `${branch} `, outputPad, theme, PANEL_INSET));
     const childPad = outputPad + 5;
     if (call.error) {
       const message = displayToolTextLines(call.error).map((line) => theme.fg("error", line));
@@ -227,8 +166,8 @@ function renderCodemodeDetails(
   result: AgentToolResult<unknown>,
   theme: Theme,
   context: NativeToolRenderContext,
-): ToolDetailPanel {
-  const panel = new ToolDetailPanel(theme, context);
+): TranscriptPanel {
+  const panel = toolDetailPanel(theme, context);
   appendChildren(panel, calls, theme, context.outputPad);
   const args: unknown = context.args;
   const script =
@@ -252,7 +191,7 @@ function renderCodemodeDetails(
 }
 
 function detailPanel(theme: Theme, context: NativeToolRenderContext, body: Component): Component {
-  const panel = new ToolDetailPanel(theme, context);
+  const panel = toolDetailPanel(theme, context);
   panel.addChild(body);
   return panel;
 }
@@ -294,7 +233,7 @@ export function compactToolRows(
           status: context.isPartial ? "running" : context.isError ? "error" : "ok",
           durationMs: context.durationMs,
         }),
-        "  └─ ",
+        ROOT_BRANCH,
         context.outputPad,
         theme,
       );

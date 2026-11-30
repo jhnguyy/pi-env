@@ -30,26 +30,27 @@ it("folds uninterrupted work but leaves a visible notice between the two runs", 
   ]);
 });
 
-it("does not fold work without an answer, even if a later turn succeeds", () => {
-  expect(
-    transcript(
-      ["user", "first request"],
-      ["work", "first update"],
-      ["interrupted", "interruption"],
-      ["user", "second request"],
-      ["work", "second update"],
-      ["answer", "answer"],
-      ["user", "third request"],
-      ["work", "live update"],
-    ),
-  ).toEqual([
-    "first request",
-    "first update",
-    "interruption",
-    "second request",
-    "Work: second update",
-    "answer",
-    "third request",
-    "live update",
-  ]);
-});
+it.each(["user", "interrupted"] as const)(
+  "keeps unanswered work across a %s boundary",
+  (boundary) => {
+    expect(
+      transcript(
+        ["user", "first request"],
+        ["work", "first update"],
+        [boundary, "turn boundary"],
+        ["work", "second update"],
+        ["answer", "answer"],
+        ["user", "third request"],
+        ["work", "live update"],
+      ),
+    ).toEqual([
+      "first request",
+      "first update",
+      "turn boundary",
+      "Work: second update",
+      "answer",
+      "third request",
+      "live update",
+    ]);
+  },
+);
