@@ -1,4 +1,4 @@
 ## Working standard
 
-- Explain material decisions through the alternatives considered and the assumptions behind your recommendation.
-- Rely on the source of truth and existing capabilities rather than duplicating them.
+- Check whether an existing capability meets the need before proposing another.
+- For a decision that changes what we build or do, explain the strongest alternative and the assumptions that could change your recommendation.
