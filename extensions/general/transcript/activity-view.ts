@@ -25,6 +25,7 @@ import {
   type ToolView,
 } from "./pi-host";
 import { ROOT_BRANCH, summaryRow } from "./row";
+import type { SessionView } from "./session-view";
 
 function hasImages(view: ToolView): boolean {
   return view.result?.content.some((part) => part.type === "image") ?? false;
@@ -180,7 +181,8 @@ function denseRow(row: Component, paint = (width: number) => row.render(width)):
 
 /** Report ownership only while the host paints an activity projection. */
 export function bindActivityTranscript(
-  pi: Pick<ExtensionAPI, "on" | "getSettings">,
+  pi: Pick<ExtensionAPI, "on">,
+  sessionView: SessionView,
 ): () => boolean {
   const widget = "pi-env-activity-transcript";
   type Binding = { host: NonNullable<ReturnType<typeof attachActivityHost>>; view: View };
@@ -230,9 +232,9 @@ export function bindActivityTranscript(
       };
       const host = attachActivityHost(
         tui,
-        () => !ctx.ui.getToolsExpanded(),
+        () => !sessionView.toolsExpanded(),
         (native) => {
-          const gutter = pi.getSettings().outputPad === 0 ? "" : " ";
+          const gutter = sessionView.settings().outputPad === 0 ? "" : " ";
           const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
             const entry = { key: row, display: () => row };
             if (startsRequest(row)) return [{ kind: "user", row: entry }];

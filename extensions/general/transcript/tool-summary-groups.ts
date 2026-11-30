@@ -5,14 +5,18 @@ import type {
   SessionEntry,
 } from "@earendil-works/pi-coding-agent";
 import { MouseRegion, type Component } from "@earendil-works/pi-tui";
+import type { SessionView } from "./session-view";
 
 type Message = MessageEndEvent["message"];
 type Membership = { run: string[]; index: number; batch: { start: number; end: number } };
 type Summary = { component: Component; hasImage: boolean };
-type VisibleNotices = () => boolean;
 type RowPlacement = {
   separateRow?: (id: string) => boolean;
   projecting?: () => boolean;
+};
+type Display = RowPlacement & {
+  expanded: () => boolean;
+  noticesVisible: () => boolean;
 };
 const EMPTY_ROWS: readonly string[] = [];
 type SessionHistory = Pick<
@@ -42,17 +46,9 @@ export class ToolSummaryGroups {
   private summaries = new Map<string, Summary>();
   private tail: string[] | undefined;
   private observedLeafId: string | null = null;
-  private expanded: () => boolean = () => true;
   private noticesThisFrame: boolean | undefined;
 
-  constructor(
-    private readonly visibleNotices: VisibleNotices,
-    private readonly placement: RowPlacement = {},
-  ) {}
-
-  setExpansionSource(expanded: () => boolean): void {
-    this.expanded = expanded;
-  }
+  constructor(private readonly display: Display) {}
 
   breakRun(): void {
     this.tail = undefined;
@@ -125,7 +121,7 @@ export class ToolSummaryGroups {
   }
 
   isProjecting(): boolean {
-    return this.placement.projecting?.() === true;
+    return this.display.projecting?.() === true;
   }
 
   row(id: string, component: Component): Component {
@@ -141,7 +137,7 @@ export class ToolSummaryGroups {
       },
       // A projected row represents one call. Let Pi handle clicks after that frame has painted.
       (event) =>
-        !projected && !this.expanded() && event.type === "click" && event.button === "left"
+        !projected && !this.display.expanded() && event.type === "click" && event.button === "left"
           ? { handled: true }
           : undefined,
     );
@@ -149,7 +145,7 @@ export class ToolSummaryGroups {
 
   private render(id: string, component: Component, width: number): readonly string[] {
     const member = this.members.get(id);
-    if (!member || member.run.length === 1 || this.expanded() || !this.groupable(id)) {
+    if (!member || member.run.length === 1 || this.display.expanded() || !this.groupable(id)) {
       return component.render(width);
     }
     const { run, index, batch } = member;
@@ -169,7 +165,7 @@ export class ToolSummaryGroups {
     // Host-generated notices are not transcript entries. When they can be shown, group
     // only siblings. Sample settings once per synchronous render pass, not once per row.
     if (this.noticesThisFrame === undefined) {
-      this.noticesThisFrame = this.visibleNotices();
+      this.noticesThisFrame = this.display.noticesVisible();
       queueMicrotask(() => {
         this.noticesThisFrame = undefined;
       });
@@ -178,35 +174,37 @@ export class ToolSummaryGroups {
   }
 
   private groupable(id: string): Summary | undefined {
-    if (this.ambiguousIds.has(id) || this.placement.separateRow?.(id)) return undefined;
+    if (this.ambiguousIds.has(id) || this.display.separateRow?.(id)) return undefined;
     const summary = this.summaries.get(id);
     return summary?.hasImage ? undefined : summary;
   }
 }
 
 export function bindToolSummaryGroups(
-  pi: Pick<ExtensionAPI, "on" | "getSettings">,
+  pi: Pick<ExtensionAPI, "on">,
+  view: SessionView,
   placement: RowPlacement,
 ): ToolSummaryGroups {
-  const groups = new ToolSummaryGroups(() => {
-    const notices = pi.getSettings().notices;
-    return (
-      notices?.cacheMisses === true ||
-      notices?.cacheWarming === true ||
-      notices?.reasoningDrops === true
-    );
-  }, placement);
-  let interactive = false;
+  const groups = new ToolSummaryGroups({
+    ...placement,
+    expanded: () => !view.interactive || view.toolsExpanded(),
+    noticesVisible: () => {
+      const notices = view.settings().notices;
+      return (
+        notices?.cacheMisses === true ||
+        notices?.cacheWarming === true ||
+        notices?.reasoningDrops === true
+      );
+    },
+  });
   pi.on("session_start", (_event, ctx) => {
-    interactive = ctx.mode === "tui";
-    groups.setExpansionSource(() => !interactive || ctx.ui.getToolsExpanded());
-    if (interactive) groups.replay(ctx.sessionManager);
+    if (view.interactive) groups.replay(ctx.sessionManager);
   });
   pi.on("session_tree", (_event, ctx) => {
-    if (interactive) groups.replay(ctx.sessionManager);
+    if (view.interactive) groups.replay(ctx.sessionManager);
   });
   pi.on("session_compact", (_event, ctx) => {
-    if (!interactive) return;
+    if (!view.interactive) return;
     groups.replay(ctx.sessionManager);
     // Live Pi appends the compaction summary below the retained rows.
     groups.breakRun();
@@ -217,7 +215,7 @@ export function bindToolSummaryGroups(
     if (message.role === "custom" || message.role === "user") groups.breakRun();
   });
   pi.on("message_end", ({ message }, ctx) => {
-    if (!interactive) return;
+    if (!view.interactive) return;
     if (message.role === "assistant") groups.observeCommittedEntries(ctx.sessionManager);
     groups.observe(message);
   });
