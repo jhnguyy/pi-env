@@ -131,12 +131,11 @@ function immediatePackageRoots(nodeModulesPath) {
   return roots;
 }
 
-export function discoverNubPackages(nodeModulesPath) {
+function requireNubStore(nodeModulesPath) {
   const virtualStorePaths = [join(nodeModulesPath, ".store"), join(nodeModulesPath, ".nub")];
   if (!virtualStorePaths.some(existsSync)) {
     throw new Error(`Nub virtual store is missing: expected ${virtualStorePaths.join(" or ")}`);
   }
-  return discoverStandardPackages(nodeModulesPath);
 }
 
 function containingNodeModules(packageRoot) {
@@ -145,9 +144,10 @@ function containingNodeModules(packageRoot) {
   return basename(parent) === "node_modules" ? parent : undefined;
 }
 
-export function discoverStandardPackages(nodeModulesPath) {
+function discoverPackageRoots(nodeModulesPaths) {
   const packageRoots = new Set();
-  const pending = [nodeModulesPath];
+  // Finish each tree before the next so equal-notice copies keep their original precedence.
+  const pending = nodeModulesPaths.toReversed();
   const visitedNodeModules = new Set();
 
   while (pending.length > 0) {
@@ -519,11 +519,12 @@ export function generateLicenseBundle({
   systemLicenses = [],
 } = {}) {
   const policy = loadPolicy(policyPath);
-  const discoveredRoots = [
-    ...discoverNubPackages(nodeModulesPath),
-    ...workspaceNodeModulesPaths(repoRoot).flatMap((path) => discoverStandardPackages(path)),
-    ...packageRoots.flatMap((path) => discoverStandardPackages(path)),
-  ];
+  requireNubStore(nodeModulesPath);
+  const discoveredRoots = discoverPackageRoots([
+    nodeModulesPath,
+    ...workspaceNodeModulesPaths(repoRoot),
+    ...packageRoots,
+  ]);
   const packages = loadPackages(discoveredRoots);
   const errors = validateRepositoryLicense(repoRoot);
   validatePackages(packages, policy, errors);
