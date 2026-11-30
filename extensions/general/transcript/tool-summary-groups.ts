@@ -124,13 +124,17 @@ export class ToolSummaryGroups {
     if (summary) summary.hasImage = hasImage;
   }
 
+  isProjecting(): boolean {
+    return this.placement.projecting?.() === true;
+  }
+
   row(id: string, component: Component): Component {
     this.summaries.set(id, { component, hasImage: this.summaries.get(id)?.hasImage ?? false });
     let projected = false;
     return new MouseRegion(
       {
         render: (width) => {
-          projected = this.placement.projecting?.() === true;
+          projected = this.isProjecting();
           return projected ? component.render(width) : this.render(id, component, width);
         },
         invalidate: () => component.invalidate(),

@@ -7,6 +7,7 @@ import {
   type ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
 import {
+  Container,
   Spacer,
   Text,
   getCapabilities,
@@ -29,16 +30,16 @@ import type { ToolSummaryGroups } from "./tool-summary-groups";
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
 const oneLine = { oneLine: true } as const;
 const empty: Component = { render: () => [], invalidate() {} };
+const isShell = (name: string) => name === "bash" || name === "powershell";
 
 function argumentPreview(name: string, fields: unknown): string {
   if (!isObject(fields)) return "";
   // Avoid dumping arbitrary values (including bodies, prompts and credentials) into the transcript.
-  const primary =
-    name === "bash"
-      ? fields.command
-      : name === "grep" || name === "find"
-        ? fields.pattern
-        : fields.action;
+  const primary = isShell(name)
+    ? fields.command
+    : name === "grep" || name === "find"
+      ? fields.pattern
+      : fields.action;
   const visible = [primary, fields.path, fields.job_id].filter(
     (value): value is string => typeof value === "string" && value.length > 0,
   );
@@ -90,9 +91,17 @@ function codemodeCalls(details: unknown): ChildCall[] {
 
 function callSummary(calls: readonly ChildCall[], theme: Theme): string {
   if (!calls.length) return theme.fg("muted", "script");
-  const failed = calls.filter((call) => call.status === "error").length;
-  const cancelled = calls.filter((call) => call.status === "cancelled").length;
-  const parts = [theme.fg("muted", `${calls.length} ${calls.length === 1 ? "call" : "calls"}`)];
+  const counts = new Map<string, number>();
+  let failed = 0;
+  let cancelled = 0;
+  for (const { name, status } of calls) {
+    counts.set(name, (counts.get(name) ?? 0) + 1);
+    if (status === "error") failed++;
+    if (status === "cancelled") cancelled++;
+  }
+  const parts = Array.from(counts, ([name, count]) =>
+    theme.fg("muted", `${shortDescription(name, oneLine)}: ${count}`),
+  );
   if (failed) parts.push(theme.fg("error", `${failed} failed`));
   if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
   return parts.join(theme.fg("muted", " · "));
@@ -196,6 +205,24 @@ function detailPanel(theme: Theme, context: NativeToolRenderContext, body: Compo
   return panel;
 }
 
+/** Keep the shell's compact click target inside activity, with Pi's full call beneath it. */
+function anchoredCall(header: Component, detail: Component, groups: ToolSummaryGroups): Component {
+  const layout = new Container();
+  const compact = [header, detail];
+  const native = [detail];
+  return {
+    render(width) {
+      layout.children = groups.isProjecting() ? compact : native;
+      return layout.render(width);
+    },
+    invalidate() {
+      header.invalidate();
+      detail.invalidate();
+    },
+    handleMouse: (event) => layout.handleMouse(event),
+  };
+}
+
 export function compactToolRows(
   name: string,
   next: Parameters<ToolRendererResolver>[1],
@@ -214,10 +241,12 @@ export function compactToolRows(
       state.interactive ??= !context.executionStarted;
       if (!state.interactive) return nativeCall?.(args, theme, context) ?? empty;
 
-      // The native expanded view owns both its heading and any call/result coordination.
+      // Preserve native call/result coordination even when an expanded shell keeps its compact anchor.
+      let detail: Component | undefined;
       if (!codemode && context.expanded && nativeCall) {
         state.nativeCall = nativeCall(args, theme, { ...context, lastComponent: state.nativeCall });
-        return detailPanel(theme, context, state.nativeCall);
+        detail = detailPanel(theme, context, state.nativeCall);
+        if (!isShell(name)) return detail;
       }
 
       const summary = codemode ? undefined : readToolCallSummary(nativeCall, args);
@@ -237,7 +266,9 @@ export function compactToolRows(
         context.outputPad,
         theme,
       );
-      return groups.row(context.toolCallId, live.row(context, component, theme));
+      return detail
+        ? anchoredCall(component, detail, groups)
+        : groups.row(context.toolCallId, live.row(context, component, theme));
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);

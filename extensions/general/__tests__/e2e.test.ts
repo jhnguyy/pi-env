@@ -262,7 +262,8 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
   expect(tool).not.toContain("Saved output: second.");
   expect(tool).toContain("▾ agent · 3 tools · 1 failed");
-  click(tool, "Saved output: first.");
+  expect(tool).toMatch(/└─ ✓ bash +printf 'first fixture'[^\n]*\n[^\n]*\$ printf 'first fixture'/);
+  click(tool, "└─ ✓ bash");
   const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
   expect(closed).toContain("Restored thinking detail.");
   click(closed, "failed fixture");
@@ -276,6 +277,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   );
   expect(native).toContain("The fixture answer stays visible.");
   expect(native).toContain("Restored thinking detail.");
+  expect(native).not.toMatch(/└─ [✓✗] bash/);
   command("send-keys", "-t", target, "C-o");
   const compact = await waitFor(
     target,

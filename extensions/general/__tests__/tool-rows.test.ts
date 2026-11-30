@@ -106,7 +106,7 @@ describe("compact tool transcript", () => {
     expect(text(row)).toContain("75 ms");
   });
 
-  it("updates a collapsed Codemode count and shows one aligned tree on expansion", () => {
+  it("counts Codemode calls by tool and shows one aligned tree on expansion", () => {
     const row = tool("codemode", { code: 'text("from script")' });
     const read = { name: "read", args: '{"path":"app.ts"}', status: "running" };
     const bash = {
@@ -118,7 +118,7 @@ describe("compact tool transcript", () => {
     };
     const invalid = { name: "invalid", args: "{}", status: "unrecognized" };
     row.updateResult({ content: [], isError: false, details: { calls: [read, invalid] } }, true);
-    expect(text(row)).toMatch(/… codemode +1 call$/);
+    expect(text(row)).toMatch(/… codemode +read: 1$/);
     row.updateResult({
       content: [
         { type: "text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
@@ -126,9 +126,13 @@ describe("compact tool transcript", () => {
       ],
       isError: false,
       durationMs: 158,
-      details: { calls: [{ ...read, status: "cancelled" }, invalid, bash] },
+      details: {
+        calls: [{ ...read, status: "cancelled" }, invalid, { ...read, status: "ok" }, bash],
+      },
     });
-    expect(text(row)).toMatch(/✓ codemode +2 calls · 1 failed · 1 cancelled +158 ms$/);
+    expect(text(row, 110)).toMatch(
+      /✓ codemode +read: 2 · bash: 1 · 1 failed · 1 cancelled +158 ms$/,
+    );
     expect(clickRow(row)?.handled).toBe(true);
     const expanded = text(row);
     expect(expanded).toMatch(/\n {5}├─ ⊘ read +app\.ts/);
@@ -144,8 +148,8 @@ describe("compact tool transcript", () => {
       const lines = text(row, width).split("\n");
       const parent = lines.find((line) => line.includes("158 ms"))!;
       const child = lines.find((line) => line.includes("132 ms"))!;
-      expect(parent.indexOf("2 calls")).toBeGreaterThan(0);
-      expect(child.indexOf("npm test")).toBe(parent.indexOf("2 calls"));
+      expect(parent.indexOf("read: 2")).toBeGreaterThan(0);
+      expect(child.indexOf("npm test")).toBe(parent.indexOf("read: 2"));
       expect(visibleWidth(parent)).toBe(width);
       expect(visibleWidth(child)).toBe(width);
     }
@@ -192,7 +196,7 @@ describe("compact tool transcript", () => {
     const child = lines.find((line) => line.includes("8 ms"))!;
     expect(parent).toMatch(/^ {5}└─/);
     expect(child).toMatch(/^ {8}├─/);
-    expect(child.indexOf("provider/decision")).toBe(parent.indexOf("2 calls"));
+    expect(child.indexOf("provider/decision")).toBe(parent.indexOf("models.classify: 1"));
     expect(visibleWidth(parent)).toBe(defaultWidth - 3);
     expect(visibleWidth(child.trimEnd())).toBe(defaultWidth - 3);
     expect(lines.join("\n")).toMatch(/provider\/decision.*\n.*\$0\.01/);
