@@ -16,6 +16,12 @@
     "esbuild",
     "playwright"
   ],
+  "libraries": {
+    "pi-durable-contract": {
+      "entry": "extensions/_shared/pi-durable-contract.ts",
+      "outfile": "extensions/_shared/dist/pi-durable-contract.js"
+    }
+  },
   "sidecars": {
     "analyze": [
       {
@@ -29,8 +35,8 @@
     ],
     "notes": [
       {
-        "entry": "durable.ts",
-        "outfile": "dist/durable.js"
+        "entry": "contract.ts",
+        "outfile": "dist/contract.js"
       }
     ],
     "dev-tools": [

@@ -10,7 +10,7 @@ import * as TempDir from "../../../src/testing/temp-dir";
 const run = promisify(execFile);
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 
-it("builds and executes the public durable export in a host without CLI or TUI packages", async () => {
+it("assembles the built Notes contract in a Durable host without CLI or TUI packages", async () => {
   const directory = await TempDir.forTest("notes-package-");
   const checkout = join(directory, "build");
   const host = join(directory, "host");
@@ -28,7 +28,7 @@ it("builds and executes the public durable export in a host without CLI or TUI p
   await symlink(join(repo, "node_modules"), join(checkout, "node_modules"), "dir");
   // A fresh build directory prevents an old sidecar from hiding missing build configuration.
   const builder = join(checkout, "scripts/build-extensions.mjs");
-  await run(process.execPath, [builder, "notes"], {
+  await run(process.execPath, [builder, "notes", "pi-durable-contract"], {
     cwd: checkout,
     timeout: 15_000,
   });
@@ -37,17 +37,38 @@ it("builds and executes the public durable export in a host without CLI or TUI p
   await mkdir(packagePath, { recursive: true });
   await cp(join(checkout, "extensions/notes/package.json"), join(packagePath, "package.json"));
   await cp(join(checkout, "extensions/notes/dist"), join(packagePath, "dist"), { recursive: true });
-  for (const name of [
-    "@earendil-works/pi-durable",
-    "@earendil-works/pi-ai",
-    "@earendil-works/chord",
-    "effect",
-    "typebox",
-  ]) {
+  const hostPiEnv = join(host, "node_modules/pi-env");
+  await mkdir(join(hostPiEnv, "extensions/_shared/dist"), { recursive: true });
+  await cp(join(checkout, "package.json"), join(hostPiEnv, "package.json"));
+  const adapter = "extensions/_shared/dist/pi-durable-contract.js";
+  await cp(join(checkout, adapter), join(hostPiEnv, adapter));
+  const linkDependency = async (name: string) => {
     const target = join(host, "node_modules", name);
     await mkdir(dirname(target), { recursive: true });
     await symlink(await realpath(join(repo, "node_modules", name)), target, "dir");
-  }
+  };
+  const options = {
+    cwd: host,
+    timeout: 15_000,
+    env: {
+      ...process.env,
+      HOME: join(host, "home"),
+      PI_CODING_AGENT_DIR: join(host, "agent"),
+      NODE_PATH: "",
+      NODE_OPTIONS: "",
+    },
+  };
+  await Promise.all(["effect", "typebox"].map(linkDependency));
+  await run(
+    process.execPath,
+    ["--input-type=module", "--eval", 'import "@pi-env/notes/contract";'],
+    options,
+  );
+  await Promise.all(
+    ["@earendil-works/pi-durable", "@earendil-works/pi-ai", "@earendil-works/chord"].map(
+      linkDependency,
+    ),
+  );
   const hostFixture = fileURLToPath(new URL("./fixtures/durable-host.ts", import.meta.url));
   const hostProgram = join(host, "probe.mjs");
   await build({
@@ -58,16 +79,6 @@ it("builds and executes the public durable export in a host without CLI or TUI p
     format: "esm",
     packages: "external",
   });
-  const { stdout } = await run(process.execPath, [hostProgram], {
-    cwd: host,
-    timeout: 15_000,
-    env: {
-      ...process.env,
-      HOME: join(host, "home"),
-      PI_CODING_AGENT_DIR: join(host, "agent"),
-      NODE_PATH: "",
-      NODE_OPTIONS: "",
-    },
-  });
-  expect(stdout.trim()).toBe("durable public export: read passed");
+  const { stdout } = await run(process.execPath, [hostProgram], options);
+  expect(stdout.trim()).toBe("headless contract and adapter: read passed");
 });

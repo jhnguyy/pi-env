@@ -113,6 +113,11 @@ export function validateExtensionInstall(manifest = loadExtensionManifest()) {
   requireRegisteredPackageFiles(manifest, errors);
   requireWorkspaceParity(manifest, errors);
   requireActiveSidecarTargets(manifest, errors);
+  for (const library of manifest.libraries) {
+    if (!existsSync(library.absOutfile)) {
+      errors.push(`${library.name}: missing built library ${library.outfile}`);
+    }
+  }
   rejectStaleIgnoredArtifacts(manifest, errors);
   return errors;
 }

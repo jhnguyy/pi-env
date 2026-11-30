@@ -1,6 +1,6 @@
 import { Type, type TSchema } from "typebox";
 import { Errors } from "typebox/value";
-import type * as ToolTypes from "../_shared/tool-types";
+import { defineToolContract, type DomainToolContext } from "../_shared/tool-contract";
 import {
   DEFAULT_COLLECTION_LIMIT,
   MAX_COLLECTION_LIMIT,
@@ -536,6 +536,8 @@ export interface NotesToolDetails {
 
 type DocumentCollection = "projects" | "wiki";
 
+export type { NotesProvider } from "./domain";
+
 export interface NotesContractOptions {
   readonly now?: () => Date;
 }
@@ -558,22 +560,22 @@ export const NOTES_DESCRIPTION = [
 export function createNotesContract(
   source: NotesProvider | (() => NotesProvider),
   options: NotesContractOptions = {},
-): ToolTypes.ToolContract<NotesParams, NotesToolDetails, typeof NOTES_PARAMETERS> {
+) {
   const now = options.now ?? (() => new Date());
-  return {
+  return defineToolContract({
     name: "notes",
     label: "Notes",
     description: NOTES_DESCRIPTION,
     parameters: NOTES_PARAMETERS,
-    execute: (params, context) =>
+    execute: (params: NotesParams, context) =>
       executeNotesAction(typeof source === "function" ? source() : source, params, context, now),
-  };
+  });
 }
 
 async function executeNotesAction(
   provider: NotesProvider,
   input: NotesParams,
-  context: ToolTypes.DomainToolContext,
+  context: DomainToolContext,
   now: () => Date,
 ) {
   const params = parseNotesParams(input);

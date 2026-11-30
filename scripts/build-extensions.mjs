@@ -6,17 +6,16 @@ import { build } from "esbuild";
 import { loadExtensionManifest } from "./extension-manifest.mjs";
 import { esbuildNodeTarget } from "./node-policy.mjs";
 
-const { config, extensions } = loadExtensionManifest();
+const { config, extensions, libraries } = loadExtensionManifest();
 const requestedNames = new Set(process.argv.slice(2));
 const unknownNames = [...requestedNames].filter(
-  (name) => !extensions.some((ext) => ext.name === name),
+  (name) => ![...extensions, ...libraries].some((artifact) => artifact.name === name),
 );
 if (unknownNames.length > 0) {
   console.error(`Unknown extension name(s): ${unknownNames.join(", ")}`);
   process.exit(2);
 }
-const selectedExtensions =
-  requestedNames.size === 0 ? extensions : extensions.filter((ext) => requestedNames.has(ext.name));
+const selected = ({ name }) => requestedNames.size === 0 || requestedNames.has(name);
 const common = {
   bundle: true,
   format: "esm",
@@ -43,7 +42,7 @@ async function buildFile(entry, outfile, options = {}) {
 }
 
 /* oxlint-disable no-await-in-loop -- Serial builds bound peak memory. */
-for (const ext of selectedExtensions) {
+for (const ext of extensions.filter(selected)) {
   const outdir = join(ext.absPath, "dist");
   if (!existsSync(ext.sourceEntry)) {
     console.log(`  skip  ${ext.name} (no index.ts)`);
@@ -69,10 +68,22 @@ for (const ext of selectedExtensions) {
     fail += 1;
   }
 }
+for (const library of libraries.filter(selected)) {
+  try {
+    await buildFile(library.absEntry, library.absOutfile);
+    console.log(`  built ${library.name}`);
+    ok += 1;
+  } catch (error) {
+    console.error(
+      `  FAIL  ${library.name}: ${error instanceof Error ? error.message : String(error)}`,
+    );
+    fail += 1;
+  }
+}
 /* oxlint-enable no-await-in-loop */
 console.log("");
 if (fail === 0) {
-  console.log(`All ${ok} extensions built successfully.`);
+  console.log(`All ${ok} targets built successfully.`);
 } else {
   console.error(`${ok} built, ${fail} failed.`);
   process.exit(1);

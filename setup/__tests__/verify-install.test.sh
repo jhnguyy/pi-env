@@ -9,6 +9,7 @@ trap 'rm -rf "$TMP_DIR"' EXIT
 mkdir -p "$TMP_DIR/scripts" "$TMP_DIR/extensions/active/dist"
 cp "$ROOT_DIR/scripts/extension-manifest.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/extension-contract.mjs" "$TMP_DIR/scripts/"
+cp "$ROOT_DIR/scripts/clean-extension-artifacts.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/package-contract.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/install-contract.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/verify-install.mjs" "$TMP_DIR/scripts/"
@@ -17,8 +18,9 @@ touch "$TMP_DIR/extensions/active/index.ts" "$TMP_DIR/extensions/active/dist/ind
 
 write_repo() {
   local active_manifest="$1"
-  local sidecars="${2:-}"
+  local sidecars="${2:-}" libraries="${3:-}"
   if [ -z "$sidecars" ]; then sidecars="{}"; fi
+  if [ -z "$libraries" ]; then libraries="{}"; fi
   cat > "$TMP_DIR/package.json" <<JSON
 {
   "workspaces": ["extensions/active"],
@@ -28,6 +30,7 @@ JSON
   cat > "$TMP_DIR/pi-build.config.json" <<JSON
 {
   "extensionsDir": "extensions",
+  "libraries": $libraries,
   "sidecars": $sidecars
 }
 JSON
@@ -85,6 +88,15 @@ else
   echo 'missing inactive sidecar failure' >&2
   exit 1
 fi
+
+write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }' '{}' '{ "tool-adapter": { "entry": "extensions/_shared/adapter.ts", "outfile": "extensions/_shared/dist/adapter.js" } }'
+output="$(expect_verify_failure)"
+grep -Fq 'tool-adapter: missing built library extensions/_shared/dist/adapter.js' <<<"$output"
+mkdir -p "$TMP_DIR/extensions/_shared/dist"
+touch "$TMP_DIR/extensions/_shared/dist/adapter.js"
+(cd "$TMP_DIR" && "$NODE_RUN" scripts/clean-extension-artifacts.mjs --stale-only)
+run_verify >/dev/null
+echo 'ok: declared libraries are required and survive stale-only cleanup'
 
 write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }'
 mkdir -p "$TMP_DIR/extensions/playwright-client/dist"

@@ -9,6 +9,7 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   createRegistry,
+  defineExtension,
   Harness,
   MemoryStorage,
   ToolResultEntry,
@@ -16,8 +17,9 @@ import {
 } from "@earendil-works/pi-durable";
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
-import * as Notes from "../durable";
-import type * as Domain from "../domain";
+import { toDurableTool } from "../../_shared/pi-durable-contract";
+import { createNotesContract } from "../contract";
+import { NotesProviderError, type NotesProvider } from "../domain";
 import * as TempDir from "../../../src/testing/temp-dir";
 
 function deferred<T>() {
@@ -33,7 +35,7 @@ const done = fauxAssistantMessage("done");
 const call = (args: Parameters<typeof fauxToolCall>[1]) =>
   fauxAssistantMessage(fauxToolCall("notes", args), { stopReason: "toolUse" });
 
-function provider(): Domain.NotesProvider {
+function provider(): NotesProvider {
   const unexpected = async (): Promise<never> => {
     throw new Error("Unexpected provider operation");
   };
@@ -49,7 +51,7 @@ function provider(): Domain.NotesProvider {
 }
 
 async function open(
-  source: Domain.NotesProvider,
+  source: NotesProvider,
   responses: FauxResponseStep[],
   storage: Storage = new MemoryStorage(),
 ) {
@@ -58,7 +60,12 @@ async function open(
   const models = createModels();
   models.setProvider(faux.provider);
   const registry = createRegistry();
-  registry.install(Notes.createDurableNotesExtension(source));
+  registry.install(
+    defineExtension({
+      name: "fixture.notes",
+      tools: [toDurableTool(createNotesContract(source), { replay: "unsafe" })],
+    }),
+  );
   const harness = await Harness.open(storage, { models, registry }, context);
   onTestFinished(() => harness.close(context));
   const root = await harness.root(context, {
@@ -68,6 +75,29 @@ async function open(
 }
 
 describe("durable notes lifecycle", () => {
+  it("preserves a provider denial as a Durable tool error", async () => {
+    const { root } = await open(
+      {
+        ...provider(),
+        async read() {
+          throw new NotesProviderError({ code: "io", message: "Vault access denied" });
+        },
+      },
+      [call({ action: "read", path: "wiki/topic.md" }), done],
+    );
+    const submission = await root.submit({ type: "input", content: "read the note" }, context);
+    expect(await submission.wait(context)).toMatchObject({ status: "done" });
+    const { items } = await root.entries({}, 100, undefined, context);
+    expect(items.find(ToolResultEntry.is)).toMatchObject({
+      model: [{ isError: true }],
+      data: {
+        diagnostics: expect.arrayContaining([
+          { code: "tool_error", severity: "error", message: "Vault access denied" },
+        ]),
+      },
+    });
+  });
+
   it("does not repeat an interrupted mutation after reopening durable storage", async () => {
     const directory = await TempDir.forTest("pi-env-notes-durable-");
     const source = provider();
@@ -105,27 +135,37 @@ describe("durable notes lifecycle", () => {
   });
 
   it("passes cancellation to the provider and waits for it to stop", async () => {
-    const source = provider();
     const reached = deferred<AbortSignal>();
-    const stopped = vi.fn();
-    vi.mocked(source.read).mockImplementation(async (_path, signal) => {
-      if (!signal) throw new Error("Missing cancellation");
-      reached.resolve(signal);
-      try {
-        await new Promise<void>((_resolve, reject) => {
-          signal.addEventListener("abort", () => reject(signal.reason), { once: true });
-        });
-      } finally {
-        stopped();
-      }
-      throw new Error("Read should have been aborted");
-    });
-    const { root } = await open(source, [call({ action: "read", path: "wiki/topic.md" }), done]);
+    const cleaning = deferred<void>();
+    const release = deferred<void>();
+    let stopped = false;
+    const { root } = await open(
+      {
+        ...provider(),
+        async read(_path, signal) {
+          if (!signal) throw new Error("Missing cancellation");
+          reached.resolve(signal);
+          try {
+            await new Promise<void>((_resolve, reject) => {
+              signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+            });
+          } finally {
+            cleaning.resolve();
+            await release.promise;
+            stopped = true;
+          }
+          throw new Error("Read should have been aborted");
+        },
+      },
+      [call({ action: "read", path: "wiki/topic.md" }), done],
+    );
     const submission = await root.submit({ type: "input", content: "read" }, context);
     const signal = await reached.promise;
-    await root.abort(context);
+    const stoppedAtAbort = root.abort(context).then(() => stopped);
+    await cleaning.promise;
+    release.resolve();
+    expect(await stoppedAtAbort).toBe(true);
     expect(signal.aborted).toBe(true);
-    expect(stopped).toHaveBeenCalledOnce();
     expect(await submission.wait(context)).toMatchObject({
       status: "unanswered",
       reason: "aborted",
