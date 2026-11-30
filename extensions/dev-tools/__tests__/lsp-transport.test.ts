@@ -47,13 +47,21 @@ describe("LspTransport", () => {
       expect(msgs[1]).toEqual(m2);
     });
 
-    it("handles a message split across two chunks", () => {
-      const msg: LspMessage = { jsonrpc: "2.0", id: 5, method: "hover", params: { x: 1 } };
-      const buf = serializeMessage(msg);
-      const half = Math.floor(buf.length / 2);
-      const msgs = collectMessages([buf.subarray(0, half), buf.subarray(half)]);
-      expect(msgs.length).toBe(1);
-      expect(msgs[0]).toEqual(msg);
+    it("assembles a fragmented response and continues into the next frame", () => {
+      const response: LspMessage = { jsonrpc: "2.0", id: 5, result: "語".repeat(50_000) };
+      const next: LspMessage = { jsonrpc: "2.0", id: 6, result: null };
+      const frame = serializeMessage(response);
+      const following = serializeMessage(next);
+      const split = frame.indexOf("語") + 1; // Split inside a multibyte character.
+      const msgs: LspMessage[] = [];
+      const parser = new LspParser((message) => msgs.push(message));
+      parser.push(frame.subarray(0, split));
+      parser.push(frame.subarray(split, split + 65_536));
+      expect(msgs).toEqual([]);
+      parser.push(Buffer.concat([frame.subarray(split + 65_536), following.subarray(0, 13)]));
+      expect(msgs).toEqual([response]);
+      parser.push(following.subarray(13));
+      expect(msgs).toEqual([response, next]);
     });
 
     it("handles a message split byte-by-byte", () => {

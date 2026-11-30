@@ -18,7 +18,9 @@ export function serializeMessage(msg: LspMessage): Buffer {
 }
 
 export class LspParser {
-  private buffer: Buffer = Buffer.alloc(0);
+  private partialHeader: Buffer | undefined;
+  private remainingBody: number | null = null;
+  private bodyChunks: Buffer[] = [];
   readonly onMessage: (msg: LspMessage) => void;
 
   constructor(onMessage: (msg: LspMessage) => void) {
@@ -26,35 +28,44 @@ export class LspParser {
   }
 
   push(chunk: Buffer | string): void {
-    const data = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
-    this.buffer = Buffer.concat([this.buffer, data]);
-    this.drain();
-  }
-
-  private drain(): void {
-    while (true) {
-      const headerEnd = this.buffer.indexOf(HEADER_SEPARATOR);
-      if (headerEnd === -1) break;
-
-      const header = this.buffer.subarray(0, headerEnd).toString("ascii");
-      const contentLength = parseContentLength(header);
-      if (contentLength === null) {
-        this.buffer = this.buffer.subarray(headerEnd + HEADER_SEPARATOR.length);
-        continue;
+    let data = typeof chunk === "string" ? Buffer.from(chunk, "utf8") : chunk;
+    while (data.length > 0) {
+      if (this.remainingBody === null) {
+        const remainder = this.readHeader(data);
+        if (remainder === undefined) return;
+        data = remainder;
+        if (this.remainingBody === null) continue;
       }
 
-      const bodyStart = headerEnd + HEADER_SEPARATOR.length;
-      if (this.buffer.length < bodyStart + contentLength) break;
+      const take = Math.min(data.length, this.remainingBody);
+      if (take > 0) this.bodyChunks.push(data.subarray(0, take));
+      this.remainingBody -= take;
+      if (this.remainingBody > 0) return;
 
-      const body = this.buffer.subarray(bodyStart, bodyStart + contentLength).toString("utf8");
-      this.buffer = this.buffer.subarray(bodyStart + contentLength);
-
+      data = data.subarray(take);
+      // Assemble once after all bytes arrive, so split UTF-8 sequences decode together.
+      const body =
+        this.bodyChunks.length === 1 ? this.bodyChunks[0] : Buffer.concat(this.bodyChunks);
+      this.bodyChunks = [];
+      this.remainingBody = null;
       try {
-        this.onMessage(JSON.parse(body) as LspMessage);
+        this.onMessage(JSON.parse(body.toString("utf8")) as LspMessage);
       } catch {
-        // A malformed frame must not block later frames already in the buffer.
+        // A malformed frame must not block later frames already in the chunk.
       }
     }
+  }
+
+  private readHeader(data: Buffer): Buffer | undefined {
+    const buffered = this.partialHeader ? Buffer.concat([this.partialHeader, data]) : data;
+    const end = buffered.indexOf(HEADER_SEPARATOR);
+    if (end === -1) {
+      this.partialHeader = buffered;
+      return undefined;
+    }
+    this.partialHeader = undefined;
+    this.remainingBody = parseContentLength(buffered.toString("ascii", 0, end));
+    return buffered.subarray(end + HEADER_SEPARATOR.length);
   }
 }
 
