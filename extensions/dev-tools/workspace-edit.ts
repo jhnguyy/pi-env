@@ -235,22 +235,18 @@ function applyTextEdits(content: string, file: WorkspaceFileEdits): string {
     const end = positionOffset(lines, edit.range.end, `${file.absolutePath} edit ${index} end`);
     if (end < start)
       throw workspaceEditError(`${file.absolutePath} edit ${index} has a reversed range.`);
-    return { start, end, newText: edit.newText, index };
+    return { start, end, newText: edit.newText };
   });
 
-  const ascending = [...edits].sort(
-    (left, right) => left.start - right.start || right.end - left.end || left.index - right.index,
-  );
-  for (let index = 1; index < ascending.length; index++) {
-    if (ascending[index].start < ascending[index - 1].end) {
+  // Stable order allows inserts before a replacement at the same start, not after it.
+  edits.sort((left, right) => left.start - right.start);
+  for (let index = 1; index < edits.length; index++) {
+    if (edits[index].start < edits[index - 1].end) {
       throw workspaceEditError(`${file.absolutePath} contains overlapping text edits.`);
     }
   }
 
-  const descending = [...edits].sort(
-    (left, right) => right.start - left.start || right.index - left.index,
-  );
-  return descending.reduce(
+  return edits.reduceRight(
     (updated, edit) => updated.slice(0, edit.start) + edit.newText + updated.slice(edit.end),
     content,
   );
@@ -317,20 +313,24 @@ async function authorizeWorkspaceTargets(
   const lexicalRoots = options.allowedRoots.map((root) => resolve(root));
   const realRoots = await Promise.all(lexicalRoots.map((root) => realpath(root)));
 
-  return Promise.all(files.map(async (file) => {
-    const lexicalTarget = resolve(file.absolutePath);
-    if (!lexicalRoots.some((root) => pathContains(root, lexicalTarget))) {
-      throw workspaceEditError(`${file.absolutePath} is outside the allowed workspace roots.`);
-    }
+  return Promise.all(
+    files.map(async (file) => {
+      const lexicalTarget = resolve(file.absolutePath);
+      if (!lexicalRoots.some((root) => pathContains(root, lexicalTarget))) {
+        throw workspaceEditError(`${file.absolutePath} is outside the allowed workspace roots.`);
+      }
 
-    const writePath = await realpath(file.absolutePath);
-    if (!realRoots.some((root) => pathContains(root, writePath))) {
-      throw workspaceEditError(`${file.absolutePath} resolves outside the allowed workspace roots.`);
-    }
+      const writePath = await realpath(file.absolutePath);
+      if (!realRoots.some((root) => pathContains(root, writePath))) {
+        throw workspaceEditError(
+          `${file.absolutePath} resolves outside the allowed workspace roots.`,
+        );
+      }
 
-    const authorization = options.authorizeTarget?.(file.absolutePath, writePath);
-    return { ...file, writePath, authorization };
-  }));
+      const authorization = options.authorizeTarget?.(file.absolutePath, writePath);
+      return { ...file, writePath, authorization };
+    }),
+  );
 }
 
 async function replaceWorkspaceFiles(updates: PreparedWorkspaceFileEdit[]): Promise<void> {
