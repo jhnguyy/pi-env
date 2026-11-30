@@ -2,14 +2,16 @@ import "../../__tests__/tui-setup";
 import { componentText, expansionHints } from "../../__tests__/rendering";
 import { Effect, Fiber } from "effect";
 import { describe, expect, it, vi } from "vitest";
-import webContextExtension, {
+import webContextExtension from "../index";
+import {
+  createWebFetchContract,
   WebFetchFailureKind,
   WebFetchMode,
   fetchWebText,
   fetchWebTextEffect,
   parseWebUrl,
   type WebFetch,
-} from "../index";
+} from "../contract";
 const mockTheme = {
   fg: (_color: string, text: string) => text,
   bold: (text: string) => text,
@@ -92,6 +94,61 @@ describe("web fetch", () => {
     expect(expanded).toContain("URL: https://example.com/");
   });
 
+  it("keeps request failures visible in the Coding Agent result", async () => {
+    const fetch = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("fixture unavailable"));
+    try {
+      const tool = registeredWebFetchTool();
+      const url = "https://example.test/docs";
+      const result = await tool.execute("call", { url }, undefined, undefined, { cwd: "." });
+      expect(fetch.mock.calls[0]?.[0]).toEqual(new URL(url));
+      expect(result).toMatchObject({
+        content: [
+          {
+            type: "text",
+            text: "Could not fetch URL: Web fetch request failed: fixture unavailable",
+          },
+        ],
+        details: { url, error: "Web fetch request failed: fixture unavailable" },
+        isError: true,
+      });
+      const collapsed = componentText(
+        tool.renderResult(result, { expanded: false }, mockTheme, expansionHints),
+      );
+      expect(collapsed).toContain("fixture unavailable");
+    } finally {
+      fetch.mockRestore();
+    }
+  });
+
+  it.each([
+    { mode: "raw", text: "<title>Fixture</title><p>body</p>" },
+    { mode: "metadata", text: "# Fixture" },
+    { mode: "unknown", text: "Fixture body" },
+  ])("returns $mode output", async ({ mode, text }) => {
+    const tool = createWebFetchContract(
+      async () =>
+        new Response("<title>Fixture</title><p>body</p>", {
+          headers: { "content-type": "text/html" },
+        }),
+    );
+
+    const result = await tool.execute({ url: "https://example.test/", mode }, { cwd: "." });
+    expect(result.details.text).toBe(text);
+  });
+
+  it("limits extracted text by UTF-8 bytes without splitting a code point", async () => {
+    const tool = createWebFetchContract(
+      async () => new Response("<p>ééZ</p>", { headers: { "content-type": "text/html" } }),
+    );
+
+    const result = await tool.execute({ url: "https://example.test/", maxBytes: 3 }, { cwd: "." });
+    expect(result.details).toMatchObject({ text: "é", truncated: true });
+    expect(result.content[0]).toMatchObject({
+      type: "text",
+      text: expect.stringContaining("Truncated: true"),
+    });
+  });
+
   it("rejects non-web protocols", () => {
     expect(() => parseWebUrl("file:///tmp/example.html")).toThrow("Unsupported URL protocol");
   });
@@ -106,11 +163,7 @@ describe("web fetch", () => {
       );
 
     const result = await Effect.runPromise(
-      fetchWebTextEffect(
-        "https://example.com",
-        { mode: WebFetchMode.Text },
-        { fetch: injectedFetch },
-      ),
+      fetchWebTextEffect("https://example.com", {}, { fetch: injectedFetch }),
     );
     expect(result.text).toContain("Hello");
     expect(result.text).toContain("Useful text.");
@@ -131,7 +184,7 @@ describe("web fetch", () => {
 
   it("returns typed URL failures through the Effect seam", async () => {
     const result = await Effect.runPromise(
-      Effect.result(fetchWebTextEffect("file:///tmp/example.html")),
+      Effect.result(fetchWebTextEffect("file:///tmp/example.html", {}, { fetch: vi.fn() })),
     );
 
     expect(result._tag).toBe("Failure");
@@ -165,7 +218,7 @@ describe("web fetch", () => {
     const injectedFetch: WebFetch = async () => response;
 
     await expect(
-      fetchWebText("https://example.com", {}, undefined, { fetch: injectedFetch }),
+      fetchWebText("https://example.com", {}, { fetch: injectedFetch }),
     ).rejects.toMatchObject({
       _tag: "WebFetchFailure",
       kind: WebFetchFailureKind.Body,
@@ -182,14 +235,18 @@ describe("web fetch", () => {
       },
     });
     await expect(
-      fetchWebText("https://example.com", {}, undefined, {
-        fetch: async () => new Response(body),
-      }),
+      fetchWebText(
+        "https://example.com",
+        {},
+        {
+          fetch: async () => new Response(body),
+        },
+      ),
     ).rejects.toMatchObject({ kind: WebFetchFailureKind.Body, cause });
     expect(body.locked).toBe(false);
   });
 
-  it("passes caller cancellation to the Promise adapter as a typed failure", async () => {
+  it("passes contract cancellation to the transport and rejects with a typed failure", async () => {
     const controller = new AbortController();
     let listenerReady!: () => void;
     const ready = new Promise<void>((resolve) => {
@@ -201,9 +258,10 @@ describe("web fetch", () => {
         listenerReady();
       });
     };
-    const promise = fetchWebText("https://example.com", {}, controller.signal, {
-      fetch: injectedFetch,
-    });
+    const promise = createWebFetchContract(injectedFetch).execute(
+      { url: "https://example.com" },
+      { cwd: ".", signal: controller.signal },
+    );
 
     await ready;
     controller.abort(new Error("caller aborted"));
@@ -241,9 +299,14 @@ describe("web fetch", () => {
     );
     const response = new Response(body);
     const injectedFetch: WebFetch = async () => response;
-    const promise = fetchWebText("https://example.com", {}, controller.signal, {
-      fetch: injectedFetch,
-    });
+    const promise = fetchWebText(
+      "https://example.com",
+      {},
+      {
+        fetch: injectedFetch,
+        signal: controller.signal,
+      },
+    );
     promise.catch(() => undefined);
 
     await started;

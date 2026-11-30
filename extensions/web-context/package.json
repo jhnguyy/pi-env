@@ -3,8 +3,18 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./contract": "./dist/contract.js"
+  },
   "scripts": {
     "test": "vitest run"
+  },
+  "dependencies": {
+    "effect": "4.1.2"
+  },
+  "peerDependencies": {
+    "typebox": "*"
   },
   "pi": {
     "extensions": [
