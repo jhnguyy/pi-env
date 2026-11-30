@@ -1,4 +1,4 @@
-import { Data } from "effect";
+import * as Data from "effect/Data";
 
 export const MAX_NOTE_BYTES = 1_048_576;
 export const MAX_NOTE_COUNT = 10_000;

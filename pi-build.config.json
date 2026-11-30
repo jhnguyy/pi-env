@@ -19,7 +19,8 @@
   "libraries": {
     "pi-durable-contract": {
       "entry": "extensions/_shared/pi-durable-contract.ts",
-      "outfile": "extensions/_shared/dist/pi-durable-contract.js"
+      "outfile": "extensions/_shared/dist/pi-durable-contract.js",
+      "banner": false
     }
   },
   "sidecars": {
@@ -36,7 +37,8 @@
     "notes": [
       {
         "entry": "contract.ts",
-        "outfile": "dist/contract.js"
+        "outfile": "dist/contract.js",
+        "banner": false
       }
     ],
     "dev-tools": [

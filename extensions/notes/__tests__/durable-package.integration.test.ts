@@ -10,7 +10,7 @@ import * as TempDir from "../../../src/testing/temp-dir";
 const run = promisify(execFile);
 const repo = fileURLToPath(new URL("../../../", import.meta.url));
 
-it("assembles the built Notes contract in a Durable host without CLI or TUI packages", async () => {
+it("loads the built Notes contract in a plugin bundle and in a headless Durable host", async () => {
   const directory = await TempDir.forTest("notes-package-");
   const checkout = join(directory, "build");
   const host = join(directory, "host");
@@ -59,11 +59,25 @@ it("assembles the built Notes contract in a Durable host without CLI or TUI pack
     },
   };
   await Promise.all(["effect", "typebox"].map(linkDependency));
-  await run(
-    process.execPath,
-    ["--input-type=module", "--eval", 'import "@pi-env/notes/contract";'],
-    options,
-  );
+  const pluginScript = join(host, "plugin.cjs");
+  await build({
+    stdin: {
+      contents: `
+        import { createNotesContract } from "@pi-env/notes/contract";
+        import { toDurableTool } from "pi-env/pi-durable-contract";
+        if (typeof createNotesContract !== "function" || typeof toDurableTool !== "function") {
+          throw new Error("Missing portable entry point");
+        }
+      `,
+      resolveDir: host,
+    },
+    outfile: pluginScript,
+    bundle: true,
+    platform: "node",
+    format: "cjs",
+    logOverride: { "empty-import-meta": "error" },
+  });
+  await run(process.execPath, [pluginScript], options);
   await Promise.all(
     ["@earendil-works/pi-durable", "@earendil-works/pi-ai", "@earendil-works/chord"].map(
       linkDependency,
