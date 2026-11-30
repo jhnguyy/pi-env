@@ -1,7 +1,7 @@
 import { execFile, spawn, type ChildProcess } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { promisify } from "node:util";
-import { mkdtemp, mkdir, rm } from "node:fs/promises";
+import { mkdtemp, mkdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
@@ -287,6 +287,9 @@ describe("tmux status integration (real isolated server)", () => {
     "aggregates running > error > done > idle despite layout order (linked=%s)",
     async (linked) => {
       const f = await fixture();
+      // Exercise the transport without either of tmux's implicit UTF-8 hints.
+      vi.stubEnv("TMUX", undefined);
+      vi.stubEnv("LC_ALL", "C");
       if (linked) {
         await f.command("new-session", "-d", "-s", "linked", "sleep 300");
         await f.command("link-window", "-s", f.window, "-t", "linked:1");
@@ -400,6 +403,51 @@ describe("tmux status integration (real isolated server)", () => {
     expect(await f.indicator(), "new state rearms unseen").toBe(indicator("done"));
   });
 
+  it("preserves a peer's acknowledgement when the initial claim outlives its snapshot", async () => {
+    const f = await fixture();
+    await f.client("status-test");
+    const other = await f.command("new-window", "-d", "-P", "-F", "#{pane_id}", "sleep 300");
+    const owner = f.transport();
+    const peer = f.transport(other);
+    // Let tmux publish the claim, but fail the subsequent snapshot invocation.
+    await writeFile(
+      join(f.root, "tmux"),
+      `#!/bin/sh\nfor arg do [ "$arg" != list-panes ] || exit 1; done\nPATH="$TMUX_TEST_PATH" exec tmux "$@"\n`,
+      { mode: 0o755 },
+    );
+    vi.stubEnv("TMUX_TEST_PATH", process.env.PATH);
+    vi.stubEnv("PATH", `${f.root}:${process.env.PATH}`);
+    try {
+      await owner.update("done", palette.done, 2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await f.paneValue()).toBe("done|0|#345678|0");
+    await peer.update("idle", palette.idle);
+    expect(await f.paneValue()).toBe("done|1|#345678|0");
+    await f.command("select-window", "-t", other);
+    await owner.update("done", palette.done, 2);
+    expect(await f.paneValue()).toBe("done|1|#345678|0");
+  });
+
+  it("repairs a window changed between the snapshot and pane acknowledgement", async () => {
+    const f = await fixture();
+    await f.client("status-test");
+    const owner = f.transport();
+    await owner.update("done", palette.done, 0);
+    expect(await f.indicator()).toBe(indicator("done", true));
+    // Model another poll publishing the bold indicator after this poll read the window.
+    await f.command(
+      "set-hook",
+      "-g",
+      "after-list-clients",
+      `set-option -w -t ${f.window} @pi_agent_status '${indicator("done")}'`,
+    );
+    await owner.update("done", palette.done, 2);
+    expect(await f.paneValue()).toBe("done|1|#345678|0");
+    expect(await f.indicator()).toBe(indicator("done", true));
+  });
+
   it("rearms unseen completion after coalesced transitions return to the same state", async () => {
     const f = await fixture();
     await f.command("new-session", "-d", "-s", "elsewhere", "sleep 300");
@@ -409,8 +457,16 @@ describe("tmux status integration (real isolated server)", () => {
     expect(await f.indicator(), "previous completion is viewed").toBe(indicator("done", true));
     await f.command("switch-client", "-t", "elsewhere");
     // Session polling can coalesce done -> running -> done into one write.
+    // A failed publication must not consume the new revision either.
+    vi.stubEnv("PATH", f.root);
+    try {
+      await transport.update("done", palette.done, 2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await f.indicator()).toBe(indicator("done", true));
     await transport.update("done", palette.done, 2);
-    expect(await f.indicator(), "new completion is unseen").toBe(indicator("done"));
+    expect(await f.indicator(), "retried completion is unseen").toBe(indicator("done"));
   });
 
   it("uses native Pi for errors, recovery, cancellation, theme polling and shutdown", async () => {
