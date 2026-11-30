@@ -84,9 +84,11 @@ it("moves live final-message thinking into completed work without folding the an
   const complete = fauxAssistantMessage([thought, answer]);
   const row = new AssistantMessageComponent(undefined, false);
   const live = transcript(row);
-  row.updateContent(fauxAssistantMessage(thought), true);
+  row.updateContent(fauxAssistantMessage(fauxThinking("First partial thought.")), true);
   live.thinkingStarted();
-  expect(live.text()).toContain("└─ … thinking");
+  expect(live.text()).toMatch(/… thinking +First partial thought\./);
+  row.updateContent(fauxAssistantMessage(thought), true);
+  expect(live.text()).toMatch(/… thinking +Preliminary reasoning\./);
   expect(live.text()).not.toContain("Final thought detail.");
   row.updateContent(complete, false);
 
@@ -99,6 +101,21 @@ it("moves live final-message thinking into completed work without folding the an
   expect(live.text()).toContain("Final thought detail.");
   live.click("✓ thinking");
   expect(live.text()).not.toContain("Final thought detail.");
+});
+
+it("uses the rebuilt native layout when a setting omits settled thinking", () => {
+  const message = fauxAssistantMessage([fauxThinking("Settled thought."), fauxText("Answer.")]);
+  const row = new AssistantMessageComponent(message, false);
+  const view = transcript(row);
+  expect(view.text()).toContain("Work · 1 thought");
+
+  row.setHiddenThinkingLabel("");
+  row.setHideThinkingBlock(true);
+  expect(view.text()).not.toContain("Work ·");
+  expect(view.text()).toContain("Answer.");
+
+  row.setHideThinkingBlock(false);
+  expect(view.text()).toContain("Work · 1 thought");
 });
 
 it("does not fold unanswered work into the answer to a skill-only request", () => {
