@@ -102,9 +102,7 @@ import { toDurableTool } from "pi-env/pi-durable-contract";
 const notes = toDurableTool(createNotesContract(provider), { replay: "unsafe" });
 ```
 
-The host supplies `provider` and installs `notes` in its extension registry. The adapter maps invocation context, progress, and JSON-compatible details without importing Durable at runtime, so the host owns the Durable instance. The host enforces access on each call; adapting the contract does not grant access to its provider. Choose replay policy explicitly: a tool that can leave an uncertain external mutation must not automatically run again.
-
-Keep portable entry points independent of their module's filename or directory. Build them without the Node compatibility banner in [`pi-build.config.json`](../../pi-build.config.json), so a plugin host can rebundle and run them without those paths. Keep file discovery and provider setup in the host adapter.
+The host supplies `provider` and installs `notes` in its extension registry. The adapter maps invocation context, progress, and JSON-compatible details. Choose replay policy explicitly: a tool that can leave an uncertain external mutation must not automatically run again.
 
 ## Cross-extension singletons
 
