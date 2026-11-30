@@ -32,12 +32,12 @@ const common = {
 let ok = 0;
 let fail = 0;
 
-async function buildFile(entry, outfile, options = {}) {
+async function buildFile(entry, outfile, { banner = true } = {}) {
   await build({
     ...common,
     entryPoints: [entry],
     outfile,
-    ...options,
+    banner: banner ? common.banner : undefined,
   });
 }
 
@@ -52,9 +52,7 @@ for (const ext of extensions.filter(selected)) {
   try {
     await buildFile(ext.sourceEntry, ext.bundleEntry);
     for (const sidecar of ext.sidecars) {
-      await buildFile(sidecar.absEntry, sidecar.absOutfile, {
-        banner: sidecar.banner === false ? undefined : common.banner,
-      });
+      await buildFile(sidecar.absEntry, sidecar.absOutfile, sidecar);
     }
     console.log(`  built ${ext.name}`);
     ok += 1;
@@ -70,7 +68,7 @@ for (const ext of extensions.filter(selected)) {
 }
 for (const library of libraries.filter(selected)) {
   try {
-    await buildFile(library.absEntry, library.absOutfile);
+    await buildFile(library.absEntry, library.absOutfile, library);
     console.log(`  built ${library.name}`);
     ok += 1;
   } catch (error) {

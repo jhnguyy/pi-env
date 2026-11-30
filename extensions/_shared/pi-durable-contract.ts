@@ -1,8 +1,4 @@
-import {
-  defineTool,
-  type ToolExecutionResult,
-  type ToolRegistration,
-} from "@earendil-works/pi-durable";
+import type { ToolExecutionResult, ToolRegistration } from "@earendil-works/pi-durable";
 import type { TSchema } from "typebox";
 
 import type { ToolContract } from "./tool-contract";
@@ -11,7 +7,7 @@ export function toDurableTool<Params, Details, Schema extends TSchema>(
   contract: ToolContract<Params, Details, Schema>,
   options: { readonly replay: NonNullable<ToolRegistration["replay"]> },
 ): ToolRegistration<Schema> {
-  return defineTool({
+  return {
     name: contract.name,
     description: contract.description,
     parameters: contract.parameters,
@@ -33,5 +29,5 @@ export function toDurableTool<Params, Details, Schema extends TSchema>(
           : { details: JSON.parse(json) as ToolExecutionResult["details"] }),
       };
     },
-  });
+  };
 }
