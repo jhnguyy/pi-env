@@ -227,6 +227,25 @@ describe("rename action", () => {
     },
   );
 
+  it("keeps same-position inserts in array order before replacement text", async () => {
+    await applyWorkspaceEdit(
+      {
+        changes: {
+          [pathToUri(declarationPath)]: [
+            { range: range(0, 13, 0, 13), newText: "public_" },
+            { range: range(0, 13, 0, 13), newText: "user_" },
+            { range: range(0, 13, 0, 21), newText: "name" },
+          ],
+        },
+      },
+      { allowedRoots: [root] },
+    );
+
+    await expect(readFile(declarationPath, "utf8")).resolves.toBe(
+      'export const public_user_name = "Ada";\n',
+    );
+  });
+
   it("rejects prefix sibling paths at the direct applier seam", async () => {
     const siblingRoot = `${root}-sibling`;
     const siblingPath = join(siblingRoot, "declaration.ts");
@@ -526,6 +545,17 @@ describe("rename action", () => {
           [declarationUri]: [
             { range: range(0, 13, 0, 21), newText: "accountName" },
             { range: range(0, 15, 0, 20), newText: "otherName" },
+          ],
+        },
+      }),
+    },
+    {
+      name: "an insert after a replacement at the same start",
+      edit: (declarationUri: string) => ({
+        changes: {
+          [declarationUri]: [
+            { range: range(0, 13, 0, 21), newText: "name" },
+            { range: range(0, 13, 0, 13), newText: "prefix_" },
           ],
         },
       }),
