@@ -18,6 +18,9 @@
     "extensions/subagent"
   ],
   "type": "module",
+  "exports": {
+    "./pi-durable-contract": "./extensions/_shared/dist/pi-durable-contract.js"
+  },
   "scripts": {
     "check:node": "node scripts/check-node-version.mjs",
     "build": "node scripts/build-extensions.mjs",

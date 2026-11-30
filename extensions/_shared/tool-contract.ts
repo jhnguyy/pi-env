@@ -26,3 +26,16 @@ export interface ToolContract<Params, Details = unknown, Schema extends TSchema 
   parameters: Schema;
   execute: DomainToolExecutor<Params, Details>;
 }
+
+export function defineToolContract<Params, Details, Schema extends TSchema>(
+  contract: ToolContract<Params, Details, Schema>,
+): ToolContract<Params, Details, Schema> {
+  return {
+    ...contract,
+    execute(params, context) {
+      if (context.signal?.aborted) return Promise.reject(context.signal.reason);
+      // Once admitted, the executor owns settlement, including on abort.
+      return contract.execute(params, context);
+    },
+  };
+}

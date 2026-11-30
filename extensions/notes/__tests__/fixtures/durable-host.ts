@@ -9,11 +9,13 @@ import {
 } from "@earendil-works/pi-ai";
 import {
   createRegistry,
+  defineExtension,
   Harness,
   MemoryStorage,
   ToolResultEntry,
 } from "@earendil-works/pi-durable";
-import type * as DurableNotes from "../../durable";
+import type * as DurableAdapter from "../../../_shared/pi-durable-contract";
+import type * as NotesContract from "../../contract";
 import type * as Domain from "../../domain";
 
 const require = createRequire(import.meta.url);
@@ -21,8 +23,14 @@ for (const name of ["pi-coding-agent", "pi-agent-core", "pi-tui"]) {
   assert.throws(() => require.resolve(`@earendil-works/${name}`), { code: "MODULE_NOT_FOUND" });
 }
 
-const entry = "@pi-env/notes/durable";
-const Notes: typeof DurableNotes = await import(entry);
+assert.throws(() => require.resolve("@pi-env/notes/durable"), {
+  code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
+});
+
+const contractEntry = "@pi-env/notes/contract";
+const adapterEntry = "pi-env/pi-durable-contract";
+const Notes: typeof NotesContract = await import(contractEntry);
+const Durable: typeof DurableAdapter = await import(adapterEntry);
 let reads = 0;
 const unexpected = async (): Promise<never> => {
   throw new Error("Unexpected provider operation");
@@ -51,7 +59,12 @@ faux.setResponses([
   fauxAssistantMessage("done"),
 ]);
 const registry = createRegistry();
-registry.install(Notes.createDurableNotesExtension(provider));
+registry.install(
+  defineExtension({
+    name: "fixture.notes",
+    tools: [Durable.toDurableTool(Notes.createNotesContract(provider), { replay: "unsafe" })],
+  }),
+);
 const context = BACKGROUND_CONTEXT;
 const harness = await Harness.open(new MemoryStorage(), { models, registry }, context);
 try {
@@ -74,4 +87,4 @@ try {
 } finally {
   await harness.close(context);
 }
-console.log("durable public export: read passed");
+console.log("headless contract and adapter: read passed");

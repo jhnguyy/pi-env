@@ -7,13 +7,14 @@ import {
   relativeFromRepo,
 } from "./scripts/extension-manifest.mjs";
 
-const { extensions, extensionsDir, activeNames } = loadExtensionManifest();
+const { extensions, extensionsDir, activeNames, libraries } = loadExtensionManifest();
 
 export default {
   $schema: "https://unpkg.com/knip@6/schema.json",
   workspaces: {
     ".": {
       entry: [
+        ...libraries.map(({ entry }) => entry),
         "scripts/analyze.ts",
         "scripts/analyze-bundle-worker.ts",
         "scripts/build-extensions.mjs",

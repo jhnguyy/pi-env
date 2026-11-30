@@ -89,7 +89,18 @@ Use the [tool adapter tests](../../extensions/__tests__/tool-contract.test.ts) f
 
 ## Tools shared with Durable
 
-Keep the [tool contract](../../extensions/_shared/tool-contract.ts) independent of both hosts. A tool owns its parameter schema and execution; each entrypoint supplies its own providers and configuration. Use [toDurableTool](../../extensions/_shared/pi-durable-contract.ts) from a separate Durable entrypoint to map invocation context, progress, and JSON-compatible details. Choose replay policy per tool: a tool that can leave an uncertain external mutation must not automatically run again. [Notes](../../extensions/notes/durable.ts) is the reference; its Durable entrypoint does not load Coding Agent or TUI code.
+Define the parameter schema and execution with the host-neutral [defineToolContract](../../extensions/_shared/tool-contract.ts) factory. It rejects cancellation before execution starts. Once admitted, the executor receives the signal and owns settlement; the adapters do not race work against an abort. Keep provider acquisition and configuration at the host boundary.
+
+A Durable host can import the built `@pi-env/notes/contract` and `pi-env/pi-durable-contract` exports without loading Coding Agent or TUI:
+
+```ts
+import { createNotesContract } from "@pi-env/notes/contract";
+import { toDurableTool } from "pi-env/pi-durable-contract";
+
+const notes = toDurableTool(createNotesContract(provider), { replay: "unsafe" });
+```
+
+The host supplies `provider` and installs `notes` in its extension registry. The adapter maps invocation context, progress, and JSON-compatible details. Choose replay policy explicitly: a tool that can leave an uncertain external mutation must not automatically run again.
 
 ## Cross-extension singletons
 

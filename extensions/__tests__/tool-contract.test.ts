@@ -1,7 +1,28 @@
 import { expect, it } from "vitest";
 import { Type } from "typebox";
 import { toPiTool } from "../_shared/pi-coding-agent-contract";
-import type { ToolContract } from "../_shared/tool-contract";
+import { defineToolContract, type ToolContract } from "../_shared/tool-contract";
+
+it("does not start a contract invocation that is already aborted", async () => {
+  const controller = new AbortController();
+  controller.abort(new Error("cancelled before admission"));
+  let started = false;
+  const contract = defineToolContract({
+    name: "sample",
+    label: "Sample",
+    description: "Sample contract",
+    parameters: Type.Object({}),
+    async execute() {
+      started = true;
+      return { content: [], details: undefined };
+    },
+  });
+
+  await expect(contract.execute({}, { cwd: "/workspace", signal: controller.signal })).rejects.toBe(
+    controller.signal.reason,
+  );
+  expect(started).toBe(false);
+});
 
 // Isolated adapter check: the same domain contract receives each native invocation's
 // cwd, signal and progress callback. Native execution is covered by SDK integration.

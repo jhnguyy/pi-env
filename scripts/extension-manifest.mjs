@@ -83,6 +83,12 @@ export function loadExtensionManifest() {
   const extensionsDir = normalizePackagePath(config.extensionsDir ?? "extensions");
   const packageExtensions = pkg.pi?.extensions ?? [];
   const workspacePaths = normalizedPathSet(pkg.workspaces ?? []);
+  const libraries = Object.entries(config.libraries ?? {}).map(([name, artifact]) => ({
+    name,
+    ...artifact,
+    absEntry: join(root, artifact.entry),
+    absOutfile: join(root, artifact.outfile),
+  }));
   const extensions = packageExtensions
     .map((path) => normalizePackagePath(path))
     .filter((path) => path.startsWith(`${extensionsDir}/`))
@@ -94,6 +100,7 @@ export function loadExtensionManifest() {
     extensionsDir,
     packageExtensions,
     workspacePaths,
+    libraries,
     extensions,
     activeNames: new Set(extensions.map((ext) => ext.name)),
     activePackagePaths: new Set(extensions.map((ext) => ext.packagePath)),

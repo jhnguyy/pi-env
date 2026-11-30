@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // clean-extension-artifacts.mjs — remove generated extension bundles and empty stale extension dirs.
 import { existsSync, readdirSync, rmSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   ExtensionRuntime,
   listExtensionDirs,
@@ -9,17 +9,20 @@ import {
   relativeFromRepo,
 } from "./extension-manifest.mjs";
 
-const { extensionsDir, activeNames } = loadExtensionManifest();
+const { extensionsDir, activeNames, libraries } = loadExtensionManifest();
+const libraryDistDirs = new Set(libraries.map(({ absOutfile }) => dirname(absOutfile)));
 const staleOnly = process.argv.includes("--stale-only");
 let removed = 0;
 
 for (const dir of listExtensionDirs(extensionsDir)) {
+  const dist = join(dir.absPath, "dist");
   if (
     staleOnly &&
-    (activeNames.has(dir.name) || existsSync(join(dir.absPath, ExtensionRuntime.SourceEntry)))
+    (activeNames.has(dir.name) ||
+      libraryDistDirs.has(dist) ||
+      existsSync(join(dir.absPath, ExtensionRuntime.SourceEntry)))
   )
     continue;
-  const dist = join(dir.absPath, "dist");
   if (existsSync(dist)) {
     rmSync(dist, { recursive: true, force: true });
     console.log(`removed ${relativeFromRepo(dist)}`);
