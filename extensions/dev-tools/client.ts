@@ -172,14 +172,14 @@ export class LspClient {
     if (req.action === "shutdown" || getActionContract(req.action).capability !== "read") {
       // The daemon can still complete a write after this client's wait ends.
       return request.pipe(
-        Effect.mapError((cause) =>
-          cause instanceof RequestTimeoutError
-            ? new RequestOutcomeUnknownError({
-                action: req.action,
-                message: `No confirmed reply for ${req.action}. The outcome is unknown; check the current state before retrying.`,
-                cause,
-              })
-            : cause,
+        Effect.catchTag("RequestTimeoutError", (cause) =>
+          Effect.fail(
+            new RequestOutcomeUnknownError({
+              action: req.action,
+              message: `No confirmed reply for ${req.action}. The outcome is unknown; check the current state before retrying.`,
+              cause,
+            }),
+          ),
         ),
       );
     }
