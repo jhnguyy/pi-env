@@ -1,7 +1,6 @@
 import "../../__tests__/tui-setup";
 import {
   ToolExecutionComponent,
-  type ExtensionAPI,
   type ToolRendererResolver,
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
@@ -21,11 +20,13 @@ function tool(
 ): ToolExecutionComponent {
   let resolver: ToolRendererResolver | undefined;
   general({
-    on() {},
+    on() {
+      return () => {};
+    },
     registerToolRenderer(renderer: ToolRendererResolver) {
       resolver = renderer;
     },
-  } as unknown as ExtensionAPI);
+  });
   const tui = { requestRender() {} } as TUI;
   return new ToolExecutionComponent(
     name,
@@ -82,7 +83,7 @@ describe("compact tool transcript", () => {
     for (const width of [4, 12, 23, 42, defaultWidth]) {
       const lines = row.render(width).filter(Boolean);
       expect(lines).toHaveLength(1);
-      expect(visibleWidth(lines[0]!)).toBeLessThanOrEqual(width);
+      for (const line of lines) expect(visibleWidth(line)).toBeLessThanOrEqual(width);
     }
   });
 

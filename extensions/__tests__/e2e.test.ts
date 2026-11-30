@@ -221,7 +221,7 @@ describe("native tool workflows", () => {
           }
         >;
       } = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
-      const exportedCall = exportData.renderedTools[deferredFetch.toolCallId]!;
+      const exportedCall = exportData.renderedTools[deferredFetch.toolCallId];
       expect(exportedCall.callHtml).toContain("tools.web_fetch");
       expect(exportedCall.callHtml).not.toContain("└─");
       expect(exportedCall.resultHtmlCollapsed).toContain("web_fetch");

@@ -63,7 +63,7 @@ class SessionStatus {
   }
 }
 
-export default function (pi: ExtensionAPI): void {
+export default function (pi: Pick<ExtensionAPI, "on" | "registerToolRenderer">): void {
   pi.registerToolRenderer(compactToolRows);
 
   let status: SessionStatus | undefined;
