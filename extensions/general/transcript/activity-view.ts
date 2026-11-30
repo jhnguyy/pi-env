@@ -71,7 +71,8 @@ function compactBlock(
   theme: Theme,
   view: View,
 ): Component {
-  const args = theme.fg("muted", shortDescription(text, { oneLine: true, limit: 300 }));
+  const preview = name === "thinking" ? text.replace(/\*\*([^*\r\n]+)\*\*/gu, "$1") : text;
+  const args = theme.fg("muted", shortDescription(preview, { oneLine: true, limit: 300 }));
   const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
   const header = summaryRow(() => ({ status, name, args }), ROOT_BRANCH, outputPad, theme);
   // Native thinking may already contain Markdown. Compact disclosure need not change Pi's setting.

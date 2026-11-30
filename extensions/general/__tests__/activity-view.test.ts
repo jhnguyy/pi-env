@@ -77,7 +77,9 @@ function transcriptHarness() {
 const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
 
 it("moves live final-message thinking into completed work without folding the answer", () => {
-  const thought = fauxThinking(`${"Preliminary reasoning. ".repeat(8)}\n\nFinal thought detail.`);
+  const thought = fauxThinking(
+    `**Preliminary reasoning.** ${"More context. ".repeat(8)}\n\nFinal thought detail.`,
+  );
   const answer = fauxText("**Fixture answer** remains native.");
   const complete = fauxAssistantMessage([thought, answer]);
   const row = new AssistantMessageComponent(undefined, false);
@@ -91,7 +93,7 @@ it("moves live final-message thinking into completed work without folding the an
   expect(live.text()).toMatch(/Work · 1 thought[\s\S]*Fixture answer remains native\./);
   expect(live.text()).not.toContain("Final thought detail.");
   live.click("Work · 1 thought");
-  expect(live.text()).toContain("✓ thinking");
+  expect(live.text()).toMatch(/✓ thinking +Preliminary reasoning\./);
   expect(live.text()).not.toContain("Final thought detail.");
   live.click("✓ thinking");
   expect(live.text()).toContain("Final thought detail.");
