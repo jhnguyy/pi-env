@@ -5,6 +5,7 @@ import { truncateHead, type ExtensionContext } from "@earendil-works/pi-coding-a
 import { Cause, Deferred, Effect } from "effect";
 
 import type { ToolingTelemetryRuntime } from "../../src/telemetry/tooling";
+import { utf8Prefix } from "../_shared/utf8-prefix";
 import {
   DEFAULT_SUBAGENT_CONFIG,
   DEFAULT_SUBAGENT_LIMITS,
@@ -70,13 +71,6 @@ function terminal(status: SubagentJobStatusValue): boolean {
   ].includes(status as any);
 }
 
-function utf8Head(text: string, maxBytes: number): string {
-  return Buffer.from(text, "utf8")
-    .subarray(0, maxBytes)
-    .toString("utf8")
-    .replace(/\uFFFD$/, "");
-}
-
 function boundedText(
   text: string,
   config: SubagentRuntimeConfig,
@@ -87,11 +81,13 @@ function boundedText(
   const suffix = "\n\n[Output truncated. Read the child session for the complete transcript.]";
   const suffixBytes = Buffer.byteLength(suffix, "utf8");
   if (config.maxResultBytes <= suffixBytes) {
-    return { text: utf8Head(suffix.trimStart(), config.maxResultBytes), truncated: true };
+    return { text: utf8Prefix(suffix.trimStart(), config.maxResultBytes).text, truncated: true };
   }
   const contentBudget = config.maxResultBytes - suffixBytes;
   const bounded = truncateHead(text, { maxBytes: contentBudget, maxLines: 2_000 });
-  const content = bounded.firstLineExceedsLimit ? utf8Head(text, contentBudget) : bounded.content;
+  const content = bounded.firstLineExceedsLimit
+    ? utf8Prefix(text, contentBudget).text
+    : bounded.content;
   return {
     text: bounded.truncated ? `${content}${suffix}` : content,
     truncated: bounded.truncated,
@@ -100,7 +96,7 @@ function boundedText(
 
 function boundedTask(task: string): string {
   const bounded = truncateHead(task, { maxBytes: 4 * 1024, maxLines: 100 });
-  return bounded.firstLineExceedsLimit ? utf8Head(task, 4 * 1024) : bounded.content;
+  return bounded.firstLineExceedsLimit ? utf8Prefix(task, 4 * 1024).text : bounded.content;
 }
 
 function sanitizeDetails(details: SubagentDetails, resultText: string): SubagentDetails {
