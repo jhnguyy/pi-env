@@ -113,29 +113,41 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).not.toContain("Work ·");
 });
 
-it("leaves native thinking that Pi omits out of the Work count", () => {
-  const call = fauxToolCall("bash", {}, { id: "finished" });
-  const assistant = new AssistantMessageComponent(
-    fauxAssistantMessage([fauxThinking("Omitted thought."), call], { stopReason: "toolUse" }),
-    true,
-    undefined,
-    "",
-  );
-  const tool = new ToolExecutionComponent(
-    "bash",
-    call.id,
-    call.arguments,
-    {},
-    undefined,
-    { requestRender() {} } as TUI,
-    "/fixture",
-  );
-  tool.updateResult({ content: [{ type: "text", text: "Finished tool output." }], isError: false });
+it("folds adjacent tools and visible updates across thinking that Pi omits", () => {
+  const turn = (id: string, progress: string) => {
+    const call = fauxToolCall("bash", {}, { id });
+    const assistant = new AssistantMessageComponent(
+      fauxAssistantMessage([fauxThinking("Omitted thought."), fauxText(progress), call], {
+        stopReason: "toolUse",
+      }),
+      true,
+      undefined,
+      "",
+    );
+    const tool = new ToolExecutionComponent(
+      "bash",
+      call.id,
+      call.arguments,
+      {},
+      undefined,
+      { requestRender() {} } as TUI,
+      "/fixture",
+    );
+    tool.updateResult({
+      content: [{ type: "text", text: `Finished tool ${id}.` }],
+      isError: false,
+    });
+    return [assistant, tool];
+  };
   const answer = new AssistantMessageComponent(fauxAssistantMessage("The final answer."));
-  const view = transcript(assistant, tool, answer);
-  expect(view.text()).toMatch(/▸ Work · 1 tool[^\S\n]*\n/);
-  view.click("Work · 1 tool");
-  expect(view.text()).toContain("Finished tool output.");
+  const view = transcript(...turn("first", ""), ...turn("second", "Visible progress."), answer);
+  const folded = view.text();
+  expect(folded).toMatch(/▸ Work · 2 tools · 1 update[^\S\n]*\n/);
+  expect(folded).not.toContain("Visible progress.");
+  view.click("Work · 2 tools");
+  expect(view.text()).toContain("Finished tool first.");
+  expect(view.text()).toContain("Finished tool second.");
+  expect(view.text()).toContain("Visible progress.");
   expect(view.text()).toContain("The final answer.");
   expect(view.text()).not.toContain("Omitted thought.");
 });

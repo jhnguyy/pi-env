@@ -23,6 +23,9 @@ export type AssistantView = {
   isStreaming?: boolean;
   contentContainer?: Container;
   outputPad?: number;
+  hideThinkingBlock?: boolean;
+  hiddenThinkingLabel?: string;
+  thinkingVisibilityOverrides?: ReadonlyMap<number, boolean>;
 };
 export type ToolView = {
   result?: { isError?: boolean; content: readonly { type: string }[] };
@@ -82,13 +85,26 @@ export function assistantLayout({
   contentContainer: container,
   lastMessage,
   outputPad,
+  hideThinkingBlock,
+  hiddenThinkingLabel,
+  thinkingVisibilityOverrides,
 }: AssistantView) {
   if (!isHost(container, Container) || typeof outputPad !== "number") return;
   const source = messageRows(lastMessage);
+  // Pi creates no child for a collapsed thinking run with a blank label.
+  let thinkingRun = 0;
+  const visible =
+    typeof hiddenThinkingLabel === "string" && !hiddenThinkingLabel.trim()
+      ? source.filter((block) => {
+          if (block.name !== "thinking") return true;
+          const run = thinkingRun++;
+          return !(thinkingVisibilityOverrides?.get(run) ?? hideThinkingBlock);
+        })
+      : source;
   const blocks: NativeBlock[] = [];
   for (const [index, child] of container.children.entries()) {
     if (isHost(child, Spacer)) continue;
-    const block = source[blocks.length];
+    const block = visible[blocks.length];
     if (!block) return;
     const slot = isHost(container.children[index - 1], Spacer) ? index - 1 : index;
     if (block.name === "thinking") {
@@ -101,7 +117,7 @@ export function assistantLayout({
       blocks.push({ ...block, child, slot });
     }
   }
-  if (blocks.length === source.length) return { container, outputPad, blocks };
+  if (blocks.length === visible.length) return { container, outputPad, blocks };
 }
 
 /** Pi caches the painted child layout for mouse dispatch. Restore the underlying tree, not that cache. */
