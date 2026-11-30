@@ -1,38 +1,59 @@
 export type ActivityKind = "boundary" | "user" | "answer" | "interrupted" | "work";
+export type WorkCounts = Partial<Record<"tools" | "updates" | "thoughts", number>>;
 
-/** Keep unknown rows in place. An answer authorizes folding work, not moving it across notices. */
-export function projectActivity<T, R>(
-  rows: readonly T[],
-  kind: (row: T) => ActivityKind,
-  fold: (work: readonly T[]) => readonly R[],
-  show: (row: T) => R,
-): R[] {
-  const kinds = rows.map(kind);
-  const eligible = new Set<number>();
-  let answered = false;
-  for (let i = rows.length - 1; i >= 0; i--) {
-    switch (kinds[i]) {
-      case "answer":
-        answered = true;
-        break;
-      case "user":
-      case "interrupted":
-        answered = false;
-        break;
-      case "work":
-        if (answered) eligible.add(i);
-        break;
-    }
+export type ActivityRow<Row> = { row: Row } & (
+  | { kind: Exclude<ActivityKind, "work"> }
+  | { kind: "work"; counts: WorkCounts }
+);
+
+export type ActivitySlot<Row> =
+  | { kind: "row"; row: Row }
+  | { kind: "fold"; summary: string; rows: readonly Row[] };
+
+type Work<Row> = Extract<ActivityRow<Row>, { kind: "work" }>;
+
+function summarize(rows: readonly Work<unknown>[]): string {
+  let tools = 0;
+  let updates = 0;
+  let thoughts = 0;
+  for (const { counts } of rows) {
+    tools += counts.tools ?? 0;
+    updates += counts.updates ?? 0;
+    thoughts += counts.thoughts ?? 0;
   }
-  const result: R[] = [];
-  for (let i = 0; i < rows.length;) {
-    if (!eligible.has(i)) {
-      result.push(show(rows[i++]));
+  return [
+    tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "",
+    updates ? `${updates} ${updates === 1 ? "update" : "updates"}` : "",
+    thoughts ? `${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}` : "",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+}
+
+/** Plan from visible rows; an answer authorizes folding work, not moving it across a notice. */
+export function planActivity<Row>(rows: readonly ActivityRow<Row>[]): ActivitySlot<Row>[] {
+  const reversed: ActivitySlot<Row>[] = [];
+  let pending: Work<Row>[] = [];
+  let answered = false;
+  const flush = () => {
+    if (!pending.length) return;
+    const summary = summarize(pending);
+    if (summary)
+      reversed.push({ kind: "fold", summary, rows: pending.reverse().map(({ row }) => row) });
+    else for (const { row } of pending) reversed.push({ kind: "row", row });
+    pending = [];
+  };
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const entry = rows[i];
+    if (entry.kind === "work" && answered) {
+      pending.push(entry);
       continue;
     }
-    const start = i++;
-    while (eligible.has(i)) i++;
-    result.push(...fold(rows.slice(start, i)));
+    flush();
+    reversed.push({ kind: "row", row: entry.row });
+    if (entry.kind === "answer") answered = true;
+    else if (entry.kind === "user" || entry.kind === "interrupted") answered = false;
   }
-  return result;
+  flush();
+  return reversed.reverse();
 }

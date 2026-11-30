@@ -1,56 +1,52 @@
 import { expect, it } from "vitest";
-import { projectActivity, type ActivityKind } from "../activity-groups";
+import { planActivity, type ActivityRow, type WorkCounts } from "../activity-groups";
 
-function transcript(...rows: [ActivityKind, string][]): string[] {
-  return projectActivity(
-    rows,
-    ([kind]) => kind,
-    (work) => [`Work: ${work.map(([, label]) => label).join(", ")}`],
-    ([, label]) => label,
-  );
-}
+const work = (row: string, counts: WorkCounts): ActivityRow<string> => ({
+  kind: "work",
+  row,
+  counts,
+});
 
-it("folds uninterrupted work but leaves a visible notice between the two runs", () => {
+it("plans contiguous folds without moving work across a visible notice", () => {
   expect(
-    transcript(
-      ["user", "request"],
-      ["work", "thinking"],
-      ["work", "update"],
-      ["work", "bash"],
-      ["boundary", "cache notice"],
-      ["work", "codemode"],
-      ["answer", "answer"],
-    ),
+    planActivity([
+      { kind: "user", row: "request" },
+      work("thought and update", { thoughts: 1, updates: 1 }),
+      work("bash", { tools: 1 }),
+      { kind: "boundary", row: "cache notice" },
+      work("codemode", { tools: 1 }),
+      work("final-message thought", { thoughts: 1 }),
+      { kind: "answer", row: "answer" },
+    ]),
   ).toEqual([
-    "request",
-    "Work: thinking, update, bash",
-    "cache notice",
-    "Work: codemode",
-    "answer",
+    { kind: "row", row: "request" },
+    {
+      kind: "fold",
+      summary: "1 tool · 1 update · 1 thought",
+      rows: ["thought and update", "bash"],
+    },
+    { kind: "row", row: "cache notice" },
+    { kind: "fold", summary: "1 tool · 1 thought", rows: ["codemode", "final-message thought"] },
+    { kind: "row", row: "answer" },
   ]);
 });
 
-it.each(["user", "interrupted"] as const)(
-  "keeps unanswered work across a %s boundary",
-  (boundary) => {
-    expect(
-      transcript(
-        ["user", "first request"],
-        ["work", "first update"],
-        [boundary, "turn boundary"],
-        ["work", "second update"],
-        ["answer", "answer"],
-        ["user", "third request"],
-        ["work", "live update"],
-      ),
-    ).toEqual([
-      "first request",
-      "first update",
-      "turn boundary",
-      "Work: second update",
-      "answer",
-      "third request",
-      "live update",
-    ]);
-  },
-);
+it.each(["user", "interrupted"] as const)("keeps unanswered work across a %s boundary", (kind) => {
+  expect(
+    planActivity([
+      work("first update", { updates: 1 }),
+      { kind, row: "turn boundary" },
+      work("second update", { updates: 1 }),
+      { kind: "answer", row: "answer" },
+      { kind: "user", row: "third request" },
+      work("live update", { updates: 1 }),
+    ]),
+  ).toEqual([
+    { kind: "row", row: "first update" },
+    { kind: "row", row: "turn boundary" },
+    { kind: "fold", summary: "1 update", rows: ["second update"] },
+    { kind: "row", row: "answer" },
+    { kind: "row", row: "third request" },
+    { kind: "row", row: "live update" },
+  ]);
+});

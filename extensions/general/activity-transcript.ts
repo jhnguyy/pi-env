@@ -7,7 +7,12 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { shortDescription } from "../_shared/tool-render";
-import { projectActivity, type ActivityKind } from "./activity-groups";
+import {
+  planActivity,
+  type ActivityKind,
+  type ActivityRow,
+  type WorkCounts,
+} from "./activity-groups";
 import {
   assistant,
   assistantLayout,
@@ -46,36 +51,16 @@ function kind(row: Component): ActivityKind {
   return "boundary";
 }
 
-type ActivityRow = {
-  kind: ActivityKind;
-  key: Component;
-  display: Component;
-  /** A slice of an answer contributes only its own thinking blocks. */
-  thoughts?: number;
-};
+type NativeRow = { key: Component; display: Component };
 
-function workLabel(rows: readonly ActivityRow[]): string {
-  let tools = 0;
-  let updates = 0;
-  let thoughts = 0;
-  for (const row of rows) {
-    if (row.thoughts !== undefined) {
-      thoughts += row.thoughts;
-      continue;
-    }
-    if (tool(row.key)) tools++;
-    for (const block of messageRows(assistant(row.key)?.lastMessage)) {
-      if (block.name === "update") updates++;
-      else thoughts++;
-    }
+function countWork(row: Component): WorkCounts {
+  if (tool(row)) return { tools: 1 };
+  const counts = { updates: 0, thoughts: 0 };
+  for (const block of messageRows(assistant(row)?.lastMessage)) {
+    if (block.name === "update") counts.updates++;
+    else counts.thoughts++;
   }
-  return [
-    tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "",
-    updates ? `${updates} ${updates === 1 ? "update" : "updates"}` : "",
-    thoughts ? `${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}` : "",
-  ]
-    .filter(Boolean)
-    .join(" · ");
+  return counts;
 }
 
 type View = { active: number; updates: WeakSet<Component>; refresh: () => void };
@@ -133,7 +118,11 @@ function renderAssistant(
   return renderWithChildren(layout.container, children, () => row.render(width));
 }
 
-function splitAnswer(row: Component, theme: Theme, view: View): ActivityRow[] | undefined {
+function splitAnswer(
+  row: Component,
+  theme: Theme,
+  view: View,
+): ActivityRow<NativeRow>[] | undefined {
   const a = assistant(row);
   const layout = a && assistantLayout(a);
   if (!layout) return;
@@ -147,14 +136,16 @@ function splitAnswer(row: Component, theme: Theme, view: View): ActivityRow[] | 
   }
   const prose = container.children.slice(blocks[firstProse].slot);
   return [
-    { kind: "work", key: row, display: thoughts, thoughts: firstProse },
+    { kind: "work", row: { key: row, display: thoughts }, counts: { thoughts: firstProse } },
     {
       kind: "answer",
-      key: row,
-      display: {
-        render: (width) => renderWithChildren(container, prose, () => row.render(width)),
-        invalidate: () => row.invalidate(),
-        handleMouse: (event) => row.handleMouse?.(event),
+      row: {
+        key: row,
+        display: {
+          render: (width) => renderWithChildren(container, prose, () => row.render(width)),
+          invalidate: () => row.invalidate(),
+          handleMouse: (event) => row.handleMouse?.(event),
+        },
       },
     },
   ];
@@ -229,45 +220,39 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
         tui,
         () => !ctx.ui.getToolsExpanded(),
         (native) => {
-          const activity = native.flatMap((row): ActivityRow[] => {
+          const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
             const type = kind(row);
-            return (
-              (type === "answer" ? splitAnswer(row, theme, view) : undefined) ?? [
-                { kind: type, key: row, display: show(row) },
-              ]
-            );
+            const split = type === "answer" ? splitAnswer(row, theme, view) : undefined;
+            if (split) return split;
+            const entry = { key: row, display: show(row) };
+            return type === "work"
+              ? [{ kind: type, row: entry, counts: countWork(row) }]
+              : [{ kind: type, row: entry }];
           });
-          const display = (row: ActivityRow) => row.display;
-          return projectActivity(
-            activity,
-            (row) => row.kind,
-            (rows) => {
-              const label = workLabel(rows);
-              if (!label) return rows.map(display);
-              const key = rows[0].key;
-              const open = opened.has(key);
-              const toggle = new MouseRegion(
-                {
-                  render: (columns) => [
-                    theme.fg(
-                      "accent",
-                      truncateToWidth(`   ${open ? "▾" : "▸"} Work · ${label}`, columns),
-                    ),
-                  ],
-                  invalidate() {},
-                },
-                (event) => {
-                  if (event.type !== "click" || event.button !== "left") return;
-                  if (open) opened.delete(key);
-                  else opened.add(key);
-                  view.refresh();
-                  return { handled: true };
-                },
-              );
-              return open ? [toggle, ...rows.map(display)] : [toggle];
-            },
-            display,
-          );
+          return planActivity(activity).flatMap((slot) => {
+            if (slot.kind === "row") return [slot.row.display];
+            const key = slot.rows[0].key;
+            const open = opened.has(key);
+            const toggle = new MouseRegion(
+              {
+                render: (width) => [
+                  theme.fg(
+                    "accent",
+                    truncateToWidth(`   ${open ? "▾" : "▸"} Work · ${slot.summary}`, width),
+                  ),
+                ],
+                invalidate() {},
+              },
+              (event) => {
+                if (event.type !== "click" || event.button !== "left") return;
+                if (open) opened.delete(key);
+                else opened.add(key);
+                view.refresh();
+                return { handled: true };
+              },
+            );
+            return open ? [toggle, ...slot.rows.map((row) => row.display)] : [toggle];
+          });
         },
       );
       return new Container();
