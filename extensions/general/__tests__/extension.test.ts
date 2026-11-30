@@ -1,8 +1,4 @@
-import type {
-  AgentSettledEvent,
-  ExtensionAPI,
-  ExtensionContext,
-} from "@earendil-works/pi-coding-agent";
+import type { AgentSettledEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import agentNotificationExtension from "../index";
 import * as AgentTools from "../../_shared/agent-tools";
@@ -12,12 +8,14 @@ type SettledHandler = (event: AgentSettledEvent, context: ExtensionContext) => u
 function settledHandler(): SettledHandler {
   let handler: SettledHandler | undefined;
   const pi = {
+    registerToolRenderer() {},
     on(event: string, candidate: unknown) {
       if (event === AgentTools.PiEvent.AgentSettled) handler = candidate as SettledHandler;
+      return () => {};
     },
   };
 
-  agentNotificationExtension(pi as ExtensionAPI);
+  agentNotificationExtension(pi);
   expect(handler).toBeTypeOf("function");
   return handler!;
 }

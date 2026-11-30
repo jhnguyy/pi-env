@@ -1,3 +1,4 @@
+import "./tui-setup";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -11,13 +12,17 @@ import {
   ModelRuntime,
   SessionManager,
   SettingsManager,
+  ToolExecutionComponent,
+  type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TUI } from "@earendil-works/pi-tui";
 import { resolveNotesProvider } from "../notes/provider-registry";
+import { componentText } from "./rendering";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../..");
-const bundles = ["analyze", "web-context", "dev-tools", "notes", "subagent"].map((name) =>
-  join(repo, `extensions/${name}/dist/index.js`),
+const bundles = ["analyze", "web-context", "dev-tools", "general", "notes", "subagent"].map(
+  (name) => join(repo, `extensions/${name}/dist/index.js`),
 );
 
 function toolText(message: { role: string; content?: unknown } | undefined): string {
@@ -27,6 +32,22 @@ function toolText(message: { role: string; content?: unknown } | undefined): str
     .filter((block) => block.type === "text")
     .map((block) => block.text)
     .join("\n");
+}
+
+function expectCompactAnalyzeSummary(session: AgentSession, cwd: string): void {
+  const renderers = session.extensionRunner.resolveToolRenderers("analyze", () =>
+    session.getToolDefinition("analyze"),
+  );
+  const row = new ToolExecutionComponent(
+    "analyze",
+    "analyze-preview",
+    { checks: ["types"] },
+    { showImages: false },
+    renderers,
+    { requestRender() {} } as TUI,
+    cwd,
+  );
+  expect(componentText(row, 94)).toMatch(/└─ … analyze +diff: types/);
 }
 
 /** Real Pi session and built bundles, with a scripted provider and synthetic network response. */
@@ -95,6 +116,7 @@ describe("native tool workflows", () => {
         expect.arrayContaining(["analyze", "web_fetch", "dev-tools", "notes", "subagent"]),
       );
       for (const name of ["tool_search", "closeout"]) expect(callableBefore).not.toContain(name);
+      expectCompactAnalyzeSummary(session, workspace);
 
       const webUrl = "https://example.invalid/pi-env-fixture";
       globalThis.fetch = async (input) => {
@@ -181,6 +203,29 @@ describe("native tool workflows", () => {
         .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
         .at(-1);
       expect(toolText(deferredFetch)).toContain("synthetic-web-fixture");
+      expect(deferredFetch?.role).toBe("toolResult");
+      if (deferredFetch?.role !== "toolResult") throw new Error("Expected Codemode result.");
+      const exportPath = await session.exportToHtml(join(workspace, "session.html"));
+      const html = readFileSync(exportPath, "utf8");
+      const payload = html.match(
+        /<script id="session-data" type="application\/json">([^<]+)<\/script>/u,
+      )?.[1];
+      if (!payload) throw new Error("Expected the session export payload.");
+      const exportData: {
+        renderedTools: Record<
+          string,
+          {
+            callHtml: string;
+            resultHtmlCollapsed: string;
+            resultHtmlExpanded: string;
+          }
+        >;
+      } = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+      const exportedCall = exportData.renderedTools[deferredFetch.toolCallId];
+      expect(exportedCall.callHtml).toContain("tools.web_fetch");
+      expect(exportedCall.callHtml).not.toContain("└─");
+      expect(exportedCall.resultHtmlCollapsed).toContain("web_fetch");
+      expect(exportedCall.resultHtmlExpanded).toContain("synthetic-web-fixture");
       await session.prompt("Search for the web fetch tool.");
       const activeAfter = session.getActiveToolNames();
       const searchResult = session.messages.find(

@@ -6,7 +6,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { Markdown, Text } from "@earendil-works/pi-tui";
 import { Type } from "typebox";
-import { isObject } from "../_shared/settings";
+import { isObject } from "../_shared/object";
 import {
   definePublicTool,
   registerPublicTool,
