@@ -96,6 +96,16 @@ export function getActionContract(action: DevToolsAction): DevToolsActionContrac
   return DEV_TOOLS_ACTION_CONTRACTS[action];
 }
 
+function positionInteger(description: string) {
+  return Type.Integer({ minimum: 1, description });
+}
+
+export const hoverParameters = Type.Object({
+  path: Type.String({ description: "Absolute path to a file in the authorized workspace." }),
+  line: positionInteger("Line number in the file, 1-indexed."),
+  character: positionInteger("Column number on the line, 1-indexed."),
+});
+
 export const devToolsParameters = Type.Object({
   action: Type.Enum(DEV_TOOLS_ACTIONS, {
     type: "string",
@@ -106,18 +116,8 @@ export const devToolsParameters = Type.Object({
       description: DEV_TOOLS_TOOL_DESCRIPTIONS.path,
     }),
   ),
-  line: Type.Optional(
-    Type.Integer({
-      minimum: 1,
-      description: DEV_TOOLS_TOOL_DESCRIPTIONS.line,
-    }),
-  ),
-  character: Type.Optional(
-    Type.Integer({
-      minimum: 1,
-      description: DEV_TOOLS_TOOL_DESCRIPTIONS.character,
-    }),
-  ),
+  line: Type.Optional(positionInteger(DEV_TOOLS_TOOL_DESCRIPTIONS.line)),
+  character: Type.Optional(positionInteger(DEV_TOOLS_TOOL_DESCRIPTIONS.character)),
   query: Type.Optional(
     Type.String({
       description: DEV_TOOLS_TOOL_DESCRIPTIONS.query,

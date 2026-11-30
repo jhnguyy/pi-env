@@ -1,7 +1,13 @@
 import { isAbsolute } from "node:path";
-import { Data, Result } from "effect";
+import * as Data from "effect/Data";
+import * as Result from "effect/Result";
 import type { DaemonRequest } from "./protocol";
-import { DevToolsAction, DevToolsPathMode, getActionContract } from "./action-contract";
+import {
+  DevToolsAction,
+  DevToolsPathMode,
+  getActionContract,
+  type DevToolsActionContract,
+} from "./action-contract";
 export { DevToolsAction, DEV_TOOLS_ACTIONS } from "./action-contract";
 
 export interface DevToolsParams {
@@ -29,13 +35,17 @@ function isPositiveInteger(value: number | undefined): value is number {
   return value !== undefined && Number.isInteger(value) && value > 0;
 }
 
-function normalizePathsForAction(params: DevToolsParams): Result.Result<string[], RequestBuildError> {
+function normalizePathsForAction(
+  params: DevToolsParams,
+  contract: DevToolsActionContract,
+): Result.Result<string[], RequestBuildError> {
   const rawPath = params.path;
   const paths = rawPath === undefined ? [] : Array.isArray(rawPath) ? rawPath : [rawPath];
-  const contract = getActionContract(params.action);
 
   if (contract.pathMode === DevToolsPathMode.Single && paths.length > 1) {
-    return Result.fail(requestBuildError(`${params.action} requires one path. ${paths.length} paths were provided.`));
+    return Result.fail(
+      requestBuildError(`${params.action} requires one path. ${paths.length} paths were provided.`),
+    );
   }
   if (contract.requiresPath && paths.length === 0) {
     return Result.fail(requestBuildError(`${params.action} requires a path.`));
@@ -46,6 +56,13 @@ function normalizePathsForAction(params: DevToolsParams): Result.Result<string[]
   if (contract.requiresPathOrQuery && paths.length === 0 && !params.query?.trim()) {
     return Result.fail(requestBuildError(`${params.action} requires a path or query.`));
   }
+  return Result.succeed(contract.pathMode === DevToolsPathMode.None ? [] : paths);
+}
+
+function validateActionArguments(
+  params: DevToolsParams,
+  contract: DevToolsActionContract,
+): Result.Result<void, RequestBuildError> {
   if (contract.needsPosition && (params.line === undefined || params.character === undefined)) {
     return Result.fail(requestBuildError(`${params.action} requires line and character values.`));
   }
@@ -61,13 +78,18 @@ function normalizePathsForAction(params: DevToolsParams): Result.Result<string[]
     return Result.fail(requestBuildError(`${params.action} requires a non-empty newName.`));
   }
 
-  return Result.succeed(contract.pathMode === DevToolsPathMode.None ? [] : paths);
+  return Result.succeed(undefined);
 }
 
 /** Build a daemon request from tool parameters. This pure function has no closure dependencies. */
-export function buildClientRequestResult(params: DevToolsParams): Result.Result<ClientRequest, RequestBuildError> {
-  const pathsResult = normalizePathsForAction(params);
+export function buildClientRequestResult(
+  params: DevToolsParams,
+): Result.Result<ClientRequest, RequestBuildError> {
+  const contract = getActionContract(params.action);
+  const pathsResult = normalizePathsForAction(params, contract);
   if (Result.isFailure(pathsResult)) return Result.fail(pathsResult.failure);
+  const argumentsResult = validateActionArguments(params, contract);
+  if (Result.isFailure(argumentsResult)) return Result.fail(argumentsResult.failure);
 
   const paths = pathsResult.success;
   switch (params.action) {
@@ -83,7 +105,12 @@ export function buildClientRequestResult(params: DevToolsParams): Result.Result<
     case DevToolsAction.References:
     case DevToolsAction.IncomingCalls:
     case DevToolsAction.OutgoingCalls:
-      return Result.succeed({ action: params.action, path: paths[0], line: params.line, character: params.character });
+      return Result.succeed({
+        action: params.action,
+        path: paths[0],
+        line: params.line,
+        character: params.character,
+      });
     case DevToolsAction.Rename:
       return Result.succeed({
         action: params.action,
@@ -95,6 +122,9 @@ export function buildClientRequestResult(params: DevToolsParams): Result.Result<
   }
 }
 
+export function buildClientRequest<P extends DevToolsParams>(
+  params: P,
+): ClientRequest & { action: P["action"] };
 export function buildClientRequest(params: DevToolsParams): ClientRequest {
   const result = buildClientRequestResult(params);
   if (Result.isFailure(result)) throw new Error(result.failure.message);
