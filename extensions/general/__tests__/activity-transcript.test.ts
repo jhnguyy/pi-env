@@ -5,14 +5,7 @@ import {
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
-import {
-  Container,
-  ProcessTerminal,
-  ScrollView,
-  TuiAltScreen,
-  VStack,
-  type Component,
-} from "@earendil-works/pi-tui";
+import { Container, ProcessTerminal, TuiAltScreen, type Component } from "@earendil-works/pi-tui";
 import { expect, it, onTestFinished } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { bindActivityTranscript } from "../activity-transcript";
@@ -34,7 +27,7 @@ function transcript(...rows: Component[]) {
   const document = new Container();
   for (const child of [new Container(), new Container(), chat]) document.addChild(child);
   const tui = new TuiAltScreen(new ProcessTerminal());
-  tui.setLayoutRoot(new VStack([new ScrollView(document, { primary: true })]));
+  tui.addChild(document);
   listeners.get("session_start")?.(
     {},
     {

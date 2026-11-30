@@ -9,10 +9,8 @@ import {
   Container,
   Markdown,
   MouseRegion,
-  ScrollView,
   Spacer,
   Text,
-  VStack,
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
@@ -122,14 +120,8 @@ export function renderWithChildren(
 }
 
 function chatContainer(tui: TUI): Container | undefined {
-  if (tui.mode !== "fullscreen") return;
-  // At session_start Pi has mounted the fullscreen layout, but it may not have painted it yet.
-  const host = hostShape<{ getMountedRoots?: () => readonly Component[] }>(tui);
-  const root = host.getMountedRoots?.()[0];
-  if (!isHost(root, VStack)) return;
-  const transcript = root.children[0];
-  if (!isHost(transcript, ScrollView)) return;
-  const document = transcript.children[0];
+  // Pi remounts the same document when switching between regular and fullscreen modes.
+  const [document] = tui.children;
   if (!isHost(document, Container) || document.children.length !== 3) return;
   const chat = document.children[2];
   if (isHost(chat, Container)) return chat;

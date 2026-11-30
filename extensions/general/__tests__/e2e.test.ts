@@ -74,7 +74,6 @@ it("routes native direct and nested tool progress into inline rows and regroups 
   onTestFinished(() => rmSync(root, { recursive: true, force: true }));
   vi.stubEnv("PI_CODING_AGENT_DIR", root);
   vi.stubEnv("PI_TELEMETRY", "0");
-  vi.stubEnv("PI_ENV_ACTIVITY_TRANSCRIPT", undefined);
   vi.stubEnv("TMUX", undefined);
   vi.stubEnv("TMUX_PANE", undefined);
   onTestFinished(() => {
@@ -129,10 +128,11 @@ it("routes native direct and nested tool progress into inline rows and regroups 
     sessionManager: SessionManager.inMemory(root),
   });
   try {
-    await session.bindExtensions({
-      mode: "tui",
-      uiContext: { getToolsExpanded: () => false } as ExtensionUIContext,
-    });
+    const uiContext: Pick<ExtensionUIContext, "getToolsExpanded" | "setWidget"> = {
+      getToolsExpanded: () => false,
+      setWidget() {},
+    };
+    await session.bindExtensions({ mode: "tui", uiContext: uiContext as ExtensionUIContext });
     const view = observeRows(session, root);
     try {
       faux.setResponses([
@@ -208,7 +208,6 @@ it("opens restored thinking independently of the native answer in the bundled fu
     "TERM=screen-256color",
     `PI_CODING_AGENT_DIR=${agent}`,
     "PI_TELEMETRY=0",
-    "PI_ENV_ACTIVITY_TRANSCRIPT=1",
     process.execPath,
     cli,
     "--offline",

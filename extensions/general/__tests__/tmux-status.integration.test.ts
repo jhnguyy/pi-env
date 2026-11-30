@@ -227,9 +227,13 @@ async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tu
   // The adapter is the external UI seam, not a substitute ExtensionAPI or event runner.
   const liveTheme = theme();
   Object.defineProperty(liveTheme, "colors", { get: () => currentTheme.colors });
-  const ui = new Proxy({ theme: liveTheme } as ExtensionUIContext, {
-    get(_target, property) {
-      if (property === "theme") return liveTheme;
+  const uiBoundary: Pick<ExtensionUIContext, "theme" | "setWidget"> = {
+    theme: liveTheme,
+    setWidget() {}, // This status fixture has no transcript to mount.
+  };
+  const ui = new Proxy(uiBoundary as ExtensionUIContext, {
+    get(target, property) {
+      if (property === "theme" || property === "setWidget") return target[property];
       return () => {
         uiCalls.push(String(property));
         throw new Error(`Unexpected UI operation ${String(property)}`);
