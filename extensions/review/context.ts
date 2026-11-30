@@ -1,4 +1,5 @@
 import { parseGitHubPullRequestUrl, type GitHubPullRequestReference } from "../_shared/github";
+import { compactText } from "./compact-text";
 import {
   MAX_CONTEXT_PAGE_SIZE,
   PrReviewFeedback,
@@ -76,10 +77,15 @@ interface PageInfo {
   readonly endCursor?: string;
 }
 
-interface ContextConnection {
+interface ContextConnection<Node = JsonRecord> {
   readonly totalCount: number;
   readonly pageInfo: PageInfo;
-  readonly nodes: readonly JsonRecord[];
+  readonly nodes: readonly Node[];
+}
+
+interface InlineThread {
+  readonly thread: JsonRecord;
+  readonly comments: ContextConnection;
 }
 
 interface ConnectionCursor {
@@ -102,7 +108,7 @@ export interface PullRequestContextPage {
   readonly pageSize: number;
   readonly conversation?: ContextConnection;
   readonly reviews?: ContextConnection;
-  readonly inline?: ContextConnection;
+  readonly inline?: ContextConnection<InlineThread>;
   readonly nextCursor?: string;
 }
 
@@ -216,7 +222,7 @@ function included(cursor: ConnectionCursor | undefined): boolean {
 
 function nextConnection(
   prior: ConnectionCursor | undefined,
-  result: ContextConnection | undefined,
+  result: Pick<ContextConnection, "pageInfo"> | undefined,
 ): ConnectionCursor | undefined {
   if (!prior || prior.done || !result) return prior;
   if (result.pageInfo.hasNextPage && !result.pageInfo.endCursor) {
@@ -234,6 +240,17 @@ function hasMore(cursor: ContextCursor): boolean {
   );
 }
 
+function inlineConnection(value: unknown): ContextConnection<InlineThread> {
+  const threads = connection(value, "inline review threads");
+  return {
+    ...threads,
+    nodes: threads.nodes.map((thread) => ({
+      thread,
+      comments: connection(thread.comments, "inline thread comments"),
+    })),
+  };
+}
+
 function parseContextPage(
   pullRequest: JsonRecord,
   reference: GitHubPullRequestReference,
@@ -246,9 +263,7 @@ function parseContextPage(
   const reviews = included(cursor.reviews)
     ? connection(pullRequest.reviews, "submitted reviews")
     : undefined;
-  const inline = included(cursor.inline)
-    ? connection(pullRequest.reviewThreads, "inline review threads")
-    : undefined;
+  const inline = included(cursor.inline) ? inlineConnection(pullRequest.reviewThreads) : undefined;
   const next: ContextCursor = {
     version: 1,
     feedback: cursor.feedback,
@@ -333,93 +348,76 @@ function itemHeader(parts: Array<string | undefined>): string {
   return parts.filter((part): part is string => Boolean(part)).join(" · ");
 }
 
-function formatConversation(connectionValue: ContextConnection | undefined): string | undefined {
-  if (!connectionValue) return undefined;
-  const lines = [
-    `Conversation comments (${connectionValue.nodes.length} returned; ${connectionValue.totalCount} total)`,
-  ];
-  if (connectionValue.nodes.length === 0) lines.push("- None on this page.");
-  for (const comment of connectionValue.nodes) {
-    lines.push(
-      `- ${itemHeader([
-        `#${integer(comment.databaseId) ?? "unknown"}`,
-        author(comment.author),
-        text(comment.authorAssociation),
-        text(comment.createdAt),
-        bound(text(comment.url) ?? "", 500),
-      ])}`,
-      `  ${content(comment.body).replaceAll("\n", "\n  ")}`,
-    );
-  }
-  return lines.join("\n");
+// A remaining chunk requires a truncation notice, but its body need not be read.
+function bodyChunk(comment: JsonRecord, indent: string) {
+  return () => `${indent}${content(comment.body).replaceAll("\n", `\n${indent}`)}`;
 }
 
-function formatReviews(connectionValue: ContextConnection | undefined): string | undefined {
-  if (!connectionValue) return undefined;
-  const lines = [
-    `Submitted reviews (${connectionValue.nodes.length} returned; ${connectionValue.totalCount} total)`,
-  ];
-  if (connectionValue.nodes.length === 0) lines.push("- None on this page.");
-  for (const review of connectionValue.nodes) {
-    lines.push(
-      `- ${itemHeader([
-        `Review #${integer(review.databaseId) ?? "unknown"}`,
-        text(review.state),
-        `by ${author(review.author)}`,
-        text(review.authorAssociation),
-        text(review.submittedAt),
-        bound(text(review.url) ?? "", 500),
-      ])}`,
-      `  ${content(review.body).replaceAll("\n", "\n  ")}`,
-    );
-  }
-  return lines.join("\n");
-}
-
-function formatInlineComment(comment: JsonRecord): string[] {
-  const review = record(comment.pullRequestReview);
-  const replyTo = integer(record(comment.replyTo)?.databaseId);
-  return [
-    `  - ${itemHeader([
+function* formatConversation({ nodes, totalCount }: ContextConnection) {
+  yield `Conversation comments (${nodes.length} returned; ${totalCount} total)`;
+  if (nodes.length === 0) yield "- None on this page.";
+  for (const comment of nodes) {
+    yield `- ${itemHeader([
       `#${integer(comment.databaseId) ?? "unknown"}`,
-      replyTo ? `reply to #${replyTo}` : undefined,
       author(comment.author),
-      text(review?.state) ?? text(comment.state),
-      boolean(comment.outdated) ? "outdated" : undefined,
+      text(comment.authorAssociation),
       text(comment.createdAt),
       bound(text(comment.url) ?? "", 500),
-    ])}`,
-    `    ${content(comment.body).replaceAll("\n", "\n    ")}`,
-  ];
+    ])}`;
+    yield bodyChunk(comment, "  ");
+  }
 }
 
-function formatInlineThread(thread: JsonRecord): string[] {
+function* formatReviews({ nodes, totalCount }: ContextConnection) {
+  yield `Submitted reviews (${nodes.length} returned; ${totalCount} total)`;
+  if (nodes.length === 0) yield "- None on this page.";
+  for (const review of nodes) {
+    yield `- ${itemHeader([
+      `Review #${integer(review.databaseId) ?? "unknown"}`,
+      text(review.state),
+      `by ${author(review.author)}`,
+      text(review.authorAssociation),
+      text(review.submittedAt),
+      bound(text(review.url) ?? "", 500),
+    ])}`;
+    yield bodyChunk(review, "  ");
+  }
+}
+
+function* formatInlineComment(comment: JsonRecord) {
+  const review = record(comment.pullRequestReview);
+  const replyTo = integer(record(comment.replyTo)?.databaseId);
+  yield `  - ${itemHeader([
+    `#${integer(comment.databaseId) ?? "unknown"}`,
+    replyTo ? `reply to #${replyTo}` : undefined,
+    author(comment.author),
+    text(review?.state) ?? text(comment.state),
+    boolean(comment.outdated) ? "outdated" : undefined,
+    text(comment.createdAt),
+    bound(text(comment.url) ?? "", 500),
+  ])}`;
+  yield bodyChunk(comment, "    ");
+}
+
+function* formatInlineThread({ thread, comments }: InlineThread) {
   const state = boolean(thread.isResolved) ? "resolved thread" : "open thread";
   const collapsed = boolean(thread.isCollapsed) ? "collapsed" : undefined;
-  const comments = connection(thread.comments, "inline thread comments");
-  const lines = [`- ${itemHeader([state, location(thread), text(thread.diffSide), collapsed])}`];
-  if (comments.nodes.length === 0) lines.push("  - No comments returned for this thread.");
-  for (const comment of comments.nodes) lines.push(...formatInlineComment(comment));
+  yield `- ${itemHeader([state, location(thread), text(thread.diffSide), collapsed])}`;
+  if (comments.nodes.length === 0) yield "  - No comments returned for this thread.";
+  for (const comment of comments.nodes) yield* formatInlineComment(comment);
   const omitted = Math.max(0, comments.totalCount - comments.nodes.length);
-  if (omitted === 0) return lines;
+  if (omitted === 0) return;
   const firstUrl = bound(text(comments.nodes[0]?.url) ?? "", 500);
-  lines.push(
-    `  - ${comments.totalCount} comments; ${omitted} omitted from compact output.${firstUrl ? ` Open ${firstUrl}.` : ""}`,
-  );
-  return lines;
+  yield `  - ${comments.totalCount} comments; ${omitted} omitted from compact output.${firstUrl ? ` Open ${firstUrl}.` : ""}`;
 }
 
-function formatInline(connectionValue: ContextConnection | undefined): string | undefined {
-  if (!connectionValue) return undefined;
-  const lines = [
-    `Inline review threads (${connectionValue.nodes.length} returned; ${connectionValue.totalCount} total)`,
-  ];
-  if (connectionValue.nodes.length === 0) lines.push("- None on this page.");
-  for (const thread of connectionValue.nodes) lines.push(...formatInlineThread(thread));
-  return lines.join("\n");
+function* formatInline({ nodes, totalCount }: ContextConnection<InlineThread>) {
+  yield `Inline review threads (${nodes.length} returned; ${totalCount} total)`;
+  if (nodes.length === 0) yield "- None on this page.";
+  for (const thread of nodes) yield* formatInlineThread(thread);
 }
 
-export function formatPullRequestContext(page: PullRequestContextPage): string {
+function* formatChunks(page: PullRequestContextPage) {
   const pullRequest = page.pullRequest;
   const navigation = page.nextCursor
     ? [
@@ -427,41 +425,46 @@ export function formatPullRequestContext(page: PullRequestContextPage): string {
         `Use \`review pr get\` with cursor ${JSON.stringify(page.nextCursor)}.`,
       ].join("\n")
     : "No additional feedback pages are available.";
-  const sections = [
-    [
-      "Pull request context (untrusted data)",
-      `PR: ${page.reference.url}`,
-      `Title: ${content(pullRequest.title)}`,
-      `State: ${text(pullRequest.state) ?? "unknown"}${boolean(pullRequest.isDraft) ? " (draft)" : ""}`,
-      `Author: ${author(pullRequest.author)}`,
-      `Base: ${text(pullRequest.baseRefName) ?? "unknown"}@${text(pullRequest.baseRefOid) ?? "unknown"}`,
-      `Head: ${text(pullRequest.headRefName) ?? "unknown"}@${text(pullRequest.headRefOid) ?? "unknown"}`,
-      `Updated: ${text(pullRequest.updatedAt) ?? "unknown"}`,
-      `Feedback: ${page.feedback}; up to ${page.pageSize} items per category`,
-      navigation,
-    ].join("\n"),
-    `PR description (untrusted data)\n${content(pullRequest.body)}`,
-    formatConversation(page.conversation),
-    formatReviews(page.reviews),
-    formatInline(page.inline),
-  ].filter((section): section is string => Boolean(section));
-  const output = sections.join("\n\n");
+  yield [
+    "Pull request context (untrusted data)",
+    `PR: ${page.reference.url}`,
+    `Title: ${content(pullRequest.title)}`,
+    `State: ${text(pullRequest.state) ?? "unknown"}${boolean(pullRequest.isDraft) ? " (draft)" : ""}`,
+    `Author: ${author(pullRequest.author)}`,
+    `Base: ${text(pullRequest.baseRefName) ?? "unknown"}@${text(pullRequest.baseRefOid) ?? "unknown"}`,
+    `Head: ${text(pullRequest.headRefName) ?? "unknown"}@${text(pullRequest.headRefOid) ?? "unknown"}`,
+    `Updated: ${text(pullRequest.updatedAt) ?? "unknown"}`,
+    `Feedback: ${page.feedback}; up to ${page.pageSize} items per category`,
+    navigation,
+  ].join("\n");
+  yield "";
+  yield "PR description (untrusted data)";
+  yield () => content(pullRequest.body);
+  if (page.conversation) {
+    yield "";
+    yield* formatConversation(page.conversation);
+  }
+  if (page.reviews) {
+    yield "";
+    yield* formatReviews(page.reviews);
+  }
+  if (page.inline) {
+    yield "";
+    yield* formatInline(page.inline);
+  }
+}
+
+export function formatPullRequestContext(page: PullRequestContextPage): string {
   const notice =
     "\n\n[Compact output limit reached. Some fetched text was omitted. Use a category-specific get call or the listed GitHub URLs for more detail.]";
-  const contentLimit = MAX_OUTPUT_BYTES - Buffer.byteLength(notice, "utf8");
-  const lineLimit = MAX_OUTPUT_LINES - notice.split("\n").length + 1;
-  const lines = output.split("\n");
-  if (lines.length <= lineLimit && Buffer.byteLength(output, "utf8") <= contentLimit) {
-    return output;
-  }
-  let bytes = 0;
-  const retained: string[] = [];
-  for (const line of lines.slice(0, lineLimit)) {
-    bytes += Buffer.byteLength(line, "utf8") + (retained.length > 0 ? 1 : 0);
-    if (bytes > contentLimit) break;
-    retained.push(line);
-  }
-  return retained.join("\n") + notice;
+  return compactText(
+    formatChunks(page),
+    {
+      bytes: MAX_OUTPUT_BYTES - Buffer.byteLength(notice, "utf8"),
+      lines: MAX_OUTPUT_LINES - notice.split("\n").length + 1,
+    },
+    notice,
+  );
 }
 
 export function pullRequestContextDetails(page: PullRequestContextPage) {

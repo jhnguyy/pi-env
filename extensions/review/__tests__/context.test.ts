@@ -179,6 +179,19 @@ describe("pull request context", () => {
     },
   );
 
+  it("rejects malformed inline connections even when the description fills the output", async () => {
+    const { get, fetchContext } = fixture();
+    fetchContext.mockResolvedValue({
+      body: "x".repeat(50 * 1024),
+      reviewThreads: connection([{ comments: {} }]),
+    });
+
+    expect(await get({ url, feedback: "inline" })).toMatchObject({
+      isError: true,
+      details: { error: expect.stringContaining("invalid inline thread comments connection") },
+    });
+  });
+
   it.each(["é".repeat(50 * 1024), "line\n".repeat(2001)])(
     "bounds total output and labels untrusted text",
     async (body) => {
