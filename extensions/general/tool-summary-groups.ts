@@ -41,7 +41,10 @@ export class ToolSummaryGroups {
   private expanded: () => boolean = () => true;
   private noticesThisFrame: boolean | undefined;
 
-  constructor(private readonly visibleNotices: VisibleNotices) {}
+  constructor(
+    private readonly visibleNotices: VisibleNotices,
+    private readonly separateRow: (id: string) => boolean = () => false,
+  ) {}
 
   setExpansionSource(expanded: () => boolean): void {
     this.expanded = expanded;
@@ -162,7 +165,7 @@ export class ToolSummaryGroups {
   }
 
   private groupable(id: string): Summary | undefined {
-    if (this.ambiguousIds.has(id)) return undefined;
+    if (this.ambiguousIds.has(id) || this.separateRow(id)) return undefined;
     const summary = this.summaries.get(id);
     return summary?.hasImage ? undefined : summary;
   }
@@ -170,6 +173,7 @@ export class ToolSummaryGroups {
 
 export function bindToolSummaryGroups(
   pi: Pick<ExtensionAPI, "on" | "getSettings">,
+  separateRow: (id: string) => boolean,
 ): ToolSummaryGroups {
   const groups = new ToolSummaryGroups(() => {
     const notices = pi.getSettings().notices;
@@ -178,7 +182,7 @@ export function bindToolSummaryGroups(
       notices?.cacheWarming === true ||
       notices?.reasoningDrops === true
     );
-  });
+  }, separateRow);
   let interactive = false;
   pi.on("session_start", (_event, ctx) => {
     interactive = ctx.mode === "tui";

@@ -11,18 +11,18 @@ import {
   Text,
   getCapabilities,
   imageFallback,
-  replaceControlCharacters,
-  stripTerminalSequences,
   truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
 import { Schema } from "effect";
 import { isObject } from "../_shared/object";
 import {
+  displayToolTextLines,
   readToolCallSummary,
   shortDescription,
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
+import type { LiveToolTail } from "./live-tool-tail";
 import { DETAIL_INSET, ToolDetailPanel } from "./tool-detail-panel";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
@@ -163,19 +163,11 @@ function dollars(cost: number): string {
   return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
 }
 
-function displayLines(text: string): string[] {
-  return stripTerminalSequences(text)
-    .replace(/\r/g, "")
-    .replace(/\t/g, "   ")
-    .split("\n")
-    .map(replaceControlCharacters);
-}
-
 function fallbackOutput(result: AgentToolResult<unknown>, showImages: boolean): string {
   const imagesVisible = showImages && Boolean(getCapabilities().images);
   return result.content
     .flatMap((part) => {
-      if (part.type === "text") return displayLines(part.text);
+      if (part.type === "text") return displayToolTextLines(part.text);
       if (part.type === "image" && (!imagesVisible || !part.data || !part.mimeType)) {
         const mimeType = shortDescription(part.mimeType ?? "", oneLine) || "image/unknown";
         return [imageFallback(mimeType)];
@@ -213,7 +205,7 @@ function appendChildren(
     container.addChild(summaryRow(() => row, `${branch} `, outputPad, theme, DETAIL_INSET));
     const childPad = outputPad + 5;
     if (call.error) {
-      const message = displayLines(call.error).map((line) => theme.fg("error", line));
+      const message = displayToolTextLines(call.error).map((line) => theme.fg("error", line));
       container.addChild(new Text(message.join("\n"), childPad, 0));
     }
     if (call.cost && Number.isFinite(call.cost)) {
@@ -241,7 +233,7 @@ function renderCodemodeDetails(
   const args: unknown = context.args;
   const script =
     isObject(args) && typeof args.code === "string"
-      ? displayLines(args.code).join("\n").trimEnd()
+      ? displayToolTextLines(args.code).join("\n").trimEnd()
       : "";
   const [first, ...rest] = result.content;
   const content = first?.type === "text" && codemodeHeader.test(first.text) ? rest : result.content;
@@ -269,6 +261,7 @@ export function compactToolRows(
   name: string,
   next: Parameters<ToolRendererResolver>[1],
   groups: ToolSummaryGroups,
+  live: LiveToolTail,
 ): ToolRenderers {
   const { renderCall: nativeCall, renderResult: nativeResult } = next() ?? {};
   const toolName = shortDescription(name, oneLine);
@@ -305,7 +298,7 @@ export function compactToolRows(
         context.outputPad,
         theme,
       );
-      return groups.row(context.toolCallId, component);
+      return groups.row(context.toolCallId, live.row(context, component, theme));
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);

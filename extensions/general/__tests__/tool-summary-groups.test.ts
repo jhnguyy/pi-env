@@ -116,6 +116,20 @@ it("does not hide or substitute rows when a later batch reuses a call ID", () =>
   ]);
 });
 
+it("keeps the sibling below a live tail in place until the run can regroup", () => {
+  let live = true;
+  const groups = new ToolSummaryGroups(
+    () => false,
+    (id) => live && id === "b",
+  );
+  groups.setExpansionSource(() => false);
+  groups.observe(batch("a", "b", "c"));
+  const rows = ["a", "b", "c"].map((id) => groups.row(id, line(id)));
+  expect(rows.map((row) => row.render(80))).toEqual([["a"], ["b"], ["c"]]);
+  live = false;
+  expect(rows.map((row) => row.render(80))).toEqual([["a", "b", "c"], [], []]);
+});
+
 it("keeps an image-bearing row in place and shows the native row order in detail mode", () => {
   const groups = summaries();
   groups.observe(batch("a", "b", "c", "d"));
