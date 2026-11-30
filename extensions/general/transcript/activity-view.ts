@@ -30,24 +30,17 @@ function hasImages(view: ToolView): boolean {
   return view.result?.content.some((part) => part.type === "image") ?? false;
 }
 
-function kind(row: Component): ActivityKind {
-  if (startsRequest(row)) return "user";
-  const a = assistant(row);
-  if (a) {
-    const message = a.lastMessage;
-    if (a.isStreaming || !message) return "interrupted";
-    if (message.stopReason === "toolUse") return "work";
-    if (
-      message.stopReason === "stop" &&
-      !message.content.some((part) => part.type === "toolCall") &&
-      message.content.some((part) => part.type === "text" && part.text.trim())
-    )
-      return "answer";
-    return "interrupted";
-  }
-  const t = tool(row);
-  if (t?.result && !t.isPartial && !t.result.isError && !hasImages(t)) return "work";
-  return "boundary";
+function assistantKind(a: AssistantView): ActivityKind {
+  const message = a.lastMessage;
+  if (a.isStreaming || !message) return "interrupted";
+  if (message.stopReason === "toolUse") return "work";
+  if (
+    message.stopReason === "stop" &&
+    !message.content.some((part) => part.type === "toolCall") &&
+    message.content.some((part) => part.type === "text" && part.text.trim())
+  )
+    return "answer";
+  return "interrupted";
 }
 
 type NativeRow = { key: Component; display: () => Component };
@@ -241,10 +234,12 @@ export function bindActivityTranscript(
         (native) => {
           const gutter = pi.getSettings().outputPad === 0 ? "" : " ";
           const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
-            const type = kind(row);
-            const a = assistant(row);
             const entry = { key: row, display: () => row };
-            if (a && (type === "work" || type === "answer" || a.isStreaming)) {
+            if (startsRequest(row)) return [{ kind: "user", row: entry }];
+            const a = assistant(row);
+            if (a) {
+              const type = assistantKind(a);
+              if (type === "interrupted" && !a.isStreaming) return [{ kind: type, row: entry }];
               const layout = assistantLayout(a);
               if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
               if (type === "answer")
@@ -256,10 +251,17 @@ export function bindActivityTranscript(
                 : [{ kind: type, row: entry }];
             }
             const t = tool(row);
-            if (t && !hasImages(t)) entry.display = () => showTool(row);
-            return type === "work"
-              ? [{ kind: type, row: entry, counts: { tools: 1 } }]
-              : [{ kind: type, row: entry }];
+            if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
+            entry.display = () => showTool(row);
+            return t.result && !t.isPartial
+              ? [
+                  {
+                    kind: "work",
+                    row: entry,
+                    counts: { tools: 1, failed: Number(t.result.isError === true) },
+                  },
+                ]
+              : [{ kind: "boundary", row: entry }];
           });
           return planActivity(activity).flatMap((slot) => {
             if (slot.kind === "row") return [slot.row.display()];
@@ -270,7 +272,7 @@ export function bindActivityTranscript(
                 render: (width) => [
                   theme.fg(
                     "accent",
-                    truncateToWidth(`${gutter}${open ? "▾" : "▸"} Work · ${slot.summary}`, width),
+                    truncateToWidth(`${gutter}${open ? "▾" : "▸"} agent · ${slot.summary}`, width),
                   ),
                 ],
                 invalidate() {},

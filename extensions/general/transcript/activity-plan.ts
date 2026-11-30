@@ -1,5 +1,5 @@
 export type ActivityKind = "boundary" | "user" | "answer" | "interrupted" | "work";
-export type WorkCounts = Partial<Record<"tools" | "updates" | "thoughts", number>>;
+export type WorkCounts = Partial<Record<"tools" | "failed" | "updates" | "thoughts", number>>;
 
 export type ActivityRow<Row> = { row: Row } & (
   | { kind: Exclude<ActivityKind, "work"> }
@@ -14,15 +14,18 @@ type Work<Row> = Extract<ActivityRow<Row>, { kind: "work" }>;
 
 function summarize(rows: readonly Work<unknown>[]): string {
   let tools = 0;
+  let failed = 0;
   let updates = 0;
   let thoughts = 0;
   for (const { counts } of rows) {
     tools += counts.tools ?? 0;
+    failed += counts.failed ?? 0;
     updates += counts.updates ?? 0;
     thoughts += counts.thoughts ?? 0;
   }
   return [
     tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "",
+    failed ? `${failed} failed` : "",
     updates ? `${updates} ${updates === 1 ? "update" : "updates"}` : "",
     thoughts ? `${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}` : "",
   ]

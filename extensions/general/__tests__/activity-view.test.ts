@@ -92,9 +92,9 @@ it("moves live final-message thinking into completed work without folding the an
   expect(live.text()).not.toContain("Final thought detail.");
   row.updateContent(complete, false);
 
-  expect(live.text()).toMatch(/Work · 1 thought[\s\S]*Fixture answer remains native\./);
+  expect(live.text()).toMatch(/agent · 1 thought[\s\S]*Fixture answer remains native\./);
   expect(live.text()).not.toContain("Final thought detail.");
-  live.click("Work · 1 thought");
+  live.click("agent · 1 thought");
   expect(live.text()).toMatch(/✓ thinking +Preliminary reasoning\./);
   expect(live.text()).not.toContain("Final thought detail.");
   live.click("✓ thinking");
@@ -107,15 +107,15 @@ it("uses the rebuilt native layout when a setting omits settled thinking", () =>
   const message = fauxAssistantMessage([fauxThinking("Settled thought."), fauxText("Answer.")]);
   const row = new AssistantMessageComponent(message, false);
   const view = transcript(row);
-  expect(view.text()).toContain("Work · 1 thought");
+  expect(view.text()).toContain("agent · 1 thought");
 
   row.setHiddenThinkingLabel("");
   row.setHideThinkingBlock(true);
-  expect(view.text()).not.toContain("Work ·");
+  expect(view.text()).not.toContain("agent ·");
   expect(view.text()).toContain("Answer.");
 
   row.setHideThinkingBlock(false);
-  expect(view.text()).toContain("Work · 1 thought");
+  expect(view.text()).toContain("agent · 1 thought");
 });
 
 it("does not fold unanswered work into the answer to a skill-only request", () => {
@@ -136,7 +136,7 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   const screen = transcript(update, skill, answer).text();
   expect(screen).toContain("Unanswered progress");
   expect(screen).toContain("Answer to the skill request.");
-  expect(screen).not.toContain("Work ·");
+  expect(screen).not.toContain("agent ·");
 });
 
 it("folds adjacent tools and visible updates across thinking that Pi omits", () => {
@@ -168,9 +168,9 @@ it("folds adjacent tools and visible updates across thinking that Pi omits", () 
   const answer = new AssistantMessageComponent(fauxAssistantMessage("The final answer."));
   const view = transcript(...turn("first", ""), ...turn("second", "Visible progress."), answer);
   const folded = view.text();
-  expect(folded).toMatch(/▸ Work · 2 tools · 1 update[^\S\n]*\n/);
+  expect(folded).toMatch(/▸ agent · 2 tools · 1 update[^\S\n]*\n/);
   expect(folded).not.toContain("Visible progress.");
-  view.click("Work · 2 tools");
+  view.click("agent · 2 tools");
   expect(view.text()).toContain("Finished tool first.");
   expect(view.text()).toContain("Finished tool second.");
   expect(view.text()).toContain("Visible progress.");
@@ -186,13 +186,13 @@ it("moves the projection on rebind even if the old widget is disposed later", ()
       true,
     );
   const first = mount(answer());
-  expect(first.text()).toContain("Work · 1 thought");
+  expect(first.text()).toContain("agent · 1 thought");
   const second = mount(answer());
-  expect(first.text()).not.toContain("Work ·");
+  expect(first.text()).not.toContain("agent ·");
   first.dispose();
-  expect(second.text()).toContain("Work · 1 thought");
+  expect(second.text()).toContain("agent · 1 thought");
   second.dispose();
-  expect(second.text()).not.toContain("Work ·");
+  expect(second.text()).not.toContain("agent ·");
 });
 
 it("retries a failed projection with normal tool grouping restored", () => {
