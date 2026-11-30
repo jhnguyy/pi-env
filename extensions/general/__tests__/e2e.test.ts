@@ -237,10 +237,10 @@ it("keeps a restored tool failure in the agent fold with independent native disc
     "--session",
     sessionFile,
   );
-  const click = (screen: string, label: string) => {
+  const click = (screen: string, label: string, column = 8) => {
     const row = screen.split("\n").findIndex((line) => line.includes(label)) + 1;
     expect(row).toBeGreaterThan(0);
-    command("send-keys", "-t", target, "-l", `\x1b[<0;8;${row}M\x1b[<0;8;${row}m`);
+    command("send-keys", "-t", target, "-l", `\x1b[<0;${column};${row}M\x1b[<0;${column};${row}m`);
   };
   const folded = await waitFor(target, (screen) =>
     screen.includes("▸ agent · 3 tools · 1 failed · 1 thought"),
@@ -253,7 +253,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
   expect(open).not.toContain("Restored thinking detail.");
   expect(open).toMatch(
-    /✓ bash[^\n]*first fixture[^\n]*\n[^\n]*✗ bash[^\n]*failed fixture[^\n]*\n[^\n]*✓ bash[^\n]*second fixture/,
+    /^ └─ ✓ bash[^\n]*first fixture[^\n]*\n └─ ✗ bash[^\n]*failed fixture[^\n]*\n └─ ✓ bash[^\n]*second fixture/m,
   );
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
@@ -263,7 +263,8 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(tool).not.toContain("Saved output: second.");
   expect(tool).toContain("▾ agent · 3 tools · 1 failed");
   expect(tool).toMatch(/└─ ✓ bash +printf 'first fixture'[^\n]*\n[^\n]*\$ printf 'first fixture'/);
-  click(tool, "└─ ✓ bash");
+  // Use a different cell on the same header so Pi does not treat it as a double-click selection.
+  click(tool, "└─ ✓ bash", 4);
   const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
   expect(closed).toContain("Restored thinking detail.");
   click(closed, "failed fixture");

@@ -194,7 +194,7 @@ describe("compact tool transcript", () => {
     const lines = text(row).split("\n");
     const parent = lines.find((line) => line.includes("20 ms"))!;
     const child = lines.find((line) => line.includes("8 ms"))!;
-    expect(parent).toMatch(/^ {5}└─/);
+    expect(parent).toMatch(/^ {3}└─/);
     expect(child).toMatch(/^ {8}├─/);
     expect(child.indexOf("provider/decision")).toBe(parent.indexOf("models.classify: 1"));
     expect(visibleWidth(parent)).toBe(defaultWidth - 3);
