@@ -136,6 +136,20 @@ describe("web fetch", () => {
     expect(result.details.text).toBe(text);
   });
 
+  it.each([
+    { contentType: "application/json; charset=utf-8", params: {} },
+    { contentType: "application/problem+json", params: { mode: "metadata" } },
+    { contentType: "text/plain", params: { mode: "metadata" } },
+  ])("preserves the JSON response text for $contentType", async ({ contentType, params }) => {
+    const body = '{"id":9007199254740993,"amount":1e400,"label":"a  b"}';
+    const tool = createWebFetchContract(
+      async () => new Response(body, { headers: { "content-type": contentType } }),
+    );
+
+    const result = await tool.execute({ url: "https://example.test/", ...params }, { cwd: "." });
+    expect(result.details).toMatchObject({ text: body, truncated: false });
+  });
+
   it("limits extracted text by UTF-8 bytes without splitting a code point", async () => {
     const tool = createWebFetchContract(
       async () => new Response("<p>ééZ</p>", { headers: { "content-type": "text/html" } }),
