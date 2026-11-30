@@ -30,6 +30,7 @@ export type AssistantView = {
 export type ToolView = {
   result?: { isError?: boolean; content: readonly { type: string }[] };
   isPartial?: boolean;
+  expanded?: boolean;
 };
 
 type Block = { text: string; start: number; end: number } & (

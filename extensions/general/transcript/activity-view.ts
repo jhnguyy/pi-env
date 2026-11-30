@@ -154,7 +154,7 @@ function splitAnswer(
 
 const blank = (line: string) => !stripTerminalSequences(line).trim();
 
-function denseRow(row: Component): Component {
+function denseTool(row: Component, toolView: ToolView): Component {
   let top = 0;
   let height = 0;
   return {
@@ -164,7 +164,8 @@ function denseRow(row: Component): Component {
       top = 0;
       let end = height;
       while (top < end && blank(lines[top])) top++;
-      while (end > top && blank(lines[end - 1])) end--;
+      // Expanded native boxes own their bottom padding.
+      if (!toolView.expanded) while (end > top && blank(lines[end - 1])) end--;
       return lines.slice(top, end);
     },
     invalidate: () => row.invalidate(),
@@ -231,10 +232,10 @@ export function bindActivityTranscript(
         disclosed: new WeakSet(),
         refresh: () => tui.requestRender(),
       };
-      const showTool = (row: Component) => {
+      const showTool = (row: Component, toolView: ToolView) => {
         const existing = denseTools.get(row);
         if (existing) return existing;
-        const dense = denseRow(row);
+        const dense = denseTool(row, toolView);
         denseTools.set(row, dense);
         return dense;
       };
@@ -258,7 +259,7 @@ export function bindActivityTranscript(
             }
             const t = tool(row);
             if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
-            entry.display = () => showTool(row);
+            entry.display = () => showTool(row, t);
             return t.result && !t.isPartial
               ? [
                   {

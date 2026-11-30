@@ -4,11 +4,14 @@ import {
   type ToolRendererResolver,
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { Box, Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { compactToolCallRenderer } from "../../_shared/tool-render";
 import general from "../index";
+import { LiveToolTail } from "../transcript/live-tool-tail";
+import { compactToolRows } from "../transcript/tool-rows";
+import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const defaultWidth = 74;
 
@@ -17,6 +20,7 @@ function tool(
   args: unknown,
   native?: ToolRenderers,
   outputPad = 0,
+  projecting = false,
 ): ToolExecutionComponent {
   let resolver: ToolRendererResolver | undefined;
   general({
@@ -34,7 +38,18 @@ function tool(
     "call-1",
     args,
     { showImages: false, outputPad },
-    resolver?.(name, () => native),
+    projecting
+      ? compactToolRows(
+          name,
+          () => native,
+          new ToolSummaryGroups({
+            projecting: () => true,
+            expanded: () => false,
+            noticesVisible: () => false,
+          }),
+          new LiveToolTail(),
+        )
+      : resolver?.(name, () => native),
     tui,
     "/fixture",
   );
@@ -106,6 +121,49 @@ describe("compact tool transcript", () => {
     expect(text(row)).toContain("75 ms");
   });
 
+  it.each(["bash", "read", "edit", "codemode"])(
+    "keeps the %s disclosure anchored while the tool renders its details",
+    (name) => {
+      const selfFramed = name === "edit";
+      const row = tool(
+        name,
+        name === "codemode" ? { code: "text(1)" } : {},
+        {
+          renderShell: selfFramed ? "self" : "default",
+          renderCall(_args, _theme, ctx) {
+            const header = new Text("Native heading", 0, 0);
+            if (!selfFramed) return header;
+            const box = new Box(ctx.outputPad, 1);
+            box.addChild(header);
+            return box;
+          },
+          renderResult() {
+            return new Text("Native result", selfFramed ? 2 : 0, 0);
+          },
+        },
+        2,
+        true,
+      );
+      row.updateResult({ content: [{ type: "text", text: "Codemode output" }], isError: false });
+      const collapsed = text(row).split("\n")[1];
+      expect(collapsed).toMatch(new RegExp(`^  ▸ +✓ ${name}`));
+      expect(clickRow(row)?.handled).toBe(true);
+      const lines = text(row).split("\n");
+      expect(lines[1].trimEnd()).toBe(collapsed.replace("▸", "▾"));
+      expect(lines[2].trim()).toBe("");
+      expect(lines[3].trimEnd()).toBe(name === "codemode" ? "  Script" : "  Native heading");
+      if (!selfFramed) {
+        expect(lines[4].trimEnd()).toBe(name === "codemode" ? "  text(1)" : "  Native result");
+      } else {
+        // The self-framed renderer owns the heading box and the spacing before its result.
+        expect(lines[4].trim()).toBe("");
+        expect(lines[5].trimEnd()).toBe("  Native result");
+      }
+      expect(clickRow(row)?.handled).toBe(true);
+      expect(text(row).split("\n").slice(1)).toEqual([collapsed.trimEnd()]);
+    },
+  );
+
   it("counts Codemode calls by tool and shows one aligned tree on expansion", () => {
     const row = tool("codemode", { code: 'text("from script")' });
     const read = { name: "read", args: '{"path":"app.ts"}', status: "running" };
@@ -135,14 +193,14 @@ describe("compact tool transcript", () => {
     );
     expect(clickRow(row)?.handled).toBe(true);
     const expanded = text(row);
-    expect(expanded).toMatch(/\n {5}├─ ⊘ read +app\.ts/);
-    expect(expanded).toMatch(/\n {5}└─ ✗ bash +npm test +132 ms/);
+    expect(expanded).toMatch(/\n {2}├─ ⊘ read +app\.ts/);
+    expect(expanded).toMatch(/\n {2}└─ ✗ bash +npm test +132 ms/);
     expect(expanded).toMatch(/└─ ✗ bash[^\n]*\n +exit 1/);
     expect(expanded).toMatch(
-      /exit 1[\s\S]*\n +Script[^\n]*\n +text\("from script"\)[\s\S]*\n +Output[^\n]*\n +script output/,
+      /exit 1[\s\S]*\nScript[^\n]*\ntext\("from script"\)[\s\S]*\nOutput[^\n]*\nscript output/,
     );
     expect(expanded).not.toMatch(/Wall time|^\s*codemode\s*$|invalid/m);
-    expect(text(row, 42)).toMatch(/\n {10}exit 1[^\n]*\n {10}\S/);
+    expect(text(row, 42)).toMatch(/\n {7}exit 1[^\n]*\n {7}\S/);
 
     for (const width of [42, defaultWidth, 100]) {
       const lines = text(row, width).split("\n");
@@ -195,7 +253,7 @@ describe("compact tool transcript", () => {
     const parent = lines.find((line) => line.includes("20 ms"))!;
     const child = lines.find((line) => line.includes("8 ms"))!;
     expect(parent).toMatch(/^ {3}└─/);
-    expect(child).toMatch(/^ {8}├─/);
+    expect(child).toMatch(/^ {5}├─/);
     expect(child.indexOf("provider/decision")).toBe(parent.indexOf("models.classify: 1"));
     expect(visibleWidth(parent)).toBe(defaultWidth - 3);
     expect(visibleWidth(child.trimEnd())).toBe(defaultWidth - 3);

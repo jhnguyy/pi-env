@@ -23,7 +23,7 @@ import {
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
 import type { LiveToolTail } from "./live-tool-tail";
-import { PANEL_INSET, toolDetailPanel, type TranscriptPanel } from "./panel";
+import { toolDetailPanel } from "./panel";
 import { ROOT_BRANCH, summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
@@ -63,6 +63,8 @@ function childPreview(call: ChildCall): string {
 interface RowState {
   interactive?: boolean;
   summary?: string;
+  hasResult?: boolean;
+  detail?: ReturnType<typeof toolDetailPanel>;
   nativeCall?: Component;
   nativeResult?: Component;
 }
@@ -131,14 +133,13 @@ function fallbackResult(
   context: NativeToolRenderContext,
 ): Component {
   const text = fallbackOutput(result, context.showImages);
-  return new Text(theme.fg(context.isError ? "error" : "toolOutput", text), context.outputPad, 0);
+  return new Text(theme.fg(context.isError ? "error" : "toolOutput", text), 0, 0);
 }
 
 function appendChildren(
-  container: TranscriptPanel,
+  container: ReturnType<typeof toolDetailPanel>,
   calls: readonly ChildCall[],
   theme: Theme,
-  outputPad: number,
 ): void {
   let priced = 0;
   let total = 0;
@@ -150,8 +151,9 @@ function appendChildren(
       name: shortDescription(call.name, oneLine),
       args: theme.fg("muted", childPreview(call)),
     };
-    container.addChild(summaryRow(() => row, `${branch} `, outputPad, theme, PANEL_INSET));
-    const childPad = outputPad + 5;
+    const tree = `  ${branch} `;
+    container.addChild(summaryRow(() => row, tree, 0, theme));
+    const childPad = tree.length + 2;
     if (call.error) {
       const message = displayToolTextLines(call.error).map((line) => theme.fg("error", line));
       container.addChild(new Text(message.join("\n"), childPad, 0));
@@ -163,21 +165,21 @@ function appendChildren(
     }
   }
   if (priced > 1) {
-    container.addChild(new Text(theme.fg("muted", `Model calls: ${dollars(total)}`), outputPad, 0));
+    container.addChild(new Text(theme.fg("muted", `Model calls: ${dollars(total)}`), 0, 0));
   }
 }
 
 // Codemode returns this envelope as a distinct text block; the compact row already shows its status and time.
 const codemodeHeader = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/u;
 
-function renderCodemodeDetails(
+function appendCodemodeDetails(
+  panel: ReturnType<typeof toolDetailPanel>,
   calls: readonly ChildCall[],
   result: AgentToolResult<unknown>,
   theme: Theme,
   context: NativeToolRenderContext,
-): TranscriptPanel {
-  const panel = toolDetailPanel(theme, context);
-  appendChildren(panel, calls, theme, context.outputPad);
+): void {
+  appendChildren(panel, calls, theme);
   const args: unknown = context.args;
   const script =
     isObject(args) && typeof args.code === "string"
@@ -194,25 +196,17 @@ function renderCodemodeDetails(
     if (!text) continue;
     if (panel.children.length) panel.addChild(new Spacer(1));
     const heading = theme.fg("toolTitle", theme.bold(label));
-    panel.addChild(new Text(`${heading}\n${text}`, context.outputPad + 2, 0));
+    panel.addChild(new Text(`${heading}\n${text}`, 0, 0));
   }
-  return panel;
 }
 
-function detailPanel(theme: Theme, context: NativeToolRenderContext, body: Component): Component {
-  const panel = toolDetailPanel(theme, context);
-  panel.addChild(body);
-  return panel;
-}
-
-/** Keep the shell's compact click target inside activity, with Pi's full call beneath it. */
-function anchoredCall(header: Component, detail: Component, groups: ToolSummaryGroups): Component {
+function anchoredCall(header: Component, detail: Component, showHeader: () => boolean): Component {
   const layout = new Container();
   const compact = [header, detail];
   const native = [detail];
   return {
     render(width) {
-      layout.children = groups.isProjecting() ? compact : native;
+      layout.children = showHeader() ? compact : native;
       return layout.render(width);
     },
     invalidate() {
@@ -229,7 +223,7 @@ export function compactToolRows(
   groups: ToolSummaryGroups,
   live: LiveToolTail,
 ): ToolRenderers {
-  const { renderCall: nativeCall, renderResult: nativeResult } = next() ?? {};
+  const { renderCall: nativeCall, renderResult: nativeResult, renderShell } = next() ?? {};
   const toolName = shortDescription(name, oneLine);
   const codemode = name === "codemode";
   const renderers: ToolRenderers = {
@@ -241,14 +235,7 @@ export function compactToolRows(
       state.interactive ??= !context.executionStarted;
       if (!state.interactive) return nativeCall?.(args, theme, context) ?? empty;
 
-      // Preserve native call/result coordination even when an expanded shell keeps its compact anchor.
-      let detail: Component | undefined;
-      if (!codemode && context.expanded && nativeCall) {
-        state.nativeCall = nativeCall(args, theme, { ...context, lastComponent: state.nativeCall });
-        detail = detailPanel(theme, context, state.nativeCall);
-        if (!isShell(name)) return detail;
-      }
-
+      state.detail = undefined;
       const summary = codemode ? undefined : readToolCallSummary(nativeCall, args);
       const preview =
         summary === undefined ? argumentPreview(name, args) : shortDescription(summary, oneLine);
@@ -261,18 +248,35 @@ export function compactToolRows(
             : theme.fg("muted", preview),
           status: context.isPartial ? "running" : context.isError ? "error" : "ok",
           durationMs: context.durationMs,
+          disclosure:
+            groups.isProjecting() && state.hasResult ? (context.expanded ? "▾" : "▸") : undefined,
         }),
         ROOT_BRANCH,
         context.outputPad,
         theme,
       );
-      return detail
-        ? anchoredCall(component, detail, groups)
-        : groups.row(context.toolCallId, live.row(context, component, theme));
+      if (!context.expanded) {
+        return groups.row(context.toolCallId, live.row(context, component, theme));
+      }
+
+      // Pi calls renderCall before renderResult. Keep both native components in one shell,
+      // rather than framing each slot separately, and leave self-framed renderers alone.
+      const detail = toolDetailPanel(theme, context, !codemode && renderShell === "self");
+      if (!codemode && nativeCall) {
+        state.nativeCall = nativeCall(args, theme, { ...context, lastComponent: state.nativeCall });
+        detail.addChild(state.nativeCall);
+      }
+      state.detail = detail;
+      return anchoredCall(
+        component,
+        detail,
+        () => codemode || !nativeCall || groups.isProjecting(),
+      );
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);
       if (!state.interactive) return nativeResult?.(result, options, theme, context) ?? empty;
+      state.hasResult = true;
       groups.setImageBoundary(
         context.toolCallId,
         result.content.some((part) => part.type === "image"),
@@ -281,7 +285,8 @@ export function compactToolRows(
       if (codemode) {
         const calls = codemodeCalls(result.details);
         state.summary = callSummary(calls, theme);
-        return options.expanded ? renderCodemodeDetails(calls, result, theme, context) : empty;
+        if (state.detail) appendCodemodeDetails(state.detail, calls, result, theme, context);
+        return empty;
       }
 
       // An opened native renderer may have started a timer. Forward completion even if closed.
@@ -292,11 +297,10 @@ export function compactToolRows(
         });
       }
       if (!options.expanded) return empty;
-      return detailPanel(
-        theme,
-        context,
-        state.nativeResult ?? fallbackResult(result, theme, context),
-      );
+      const detail = state.nativeResult ?? fallbackResult(result, theme, context);
+      if (!state.detail) return detail;
+      state.detail.addChild(detail);
+      return empty;
     },
   };
   return renderers;

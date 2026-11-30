@@ -1,5 +1,5 @@
 import type { Theme, ThemeBg } from "@earendil-works/pi-coding-agent";
-import { Box, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import { Box, Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
 import type { NativeToolRenderContext } from "../../_shared/tool-render";
 
 export const PANEL_INSET = 5;
@@ -29,10 +29,14 @@ export class TranscriptPanel extends Box {
 
 export function toolDetailPanel(
   theme: Theme,
-  { isPartial, isError }: Pick<NativeToolRenderContext, "isPartial" | "isError">,
-): TranscriptPanel {
-  return new TranscriptPanel(
-    theme,
-    isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg",
-  );
+  {
+    isPartial,
+    isError,
+    outputPad,
+  }: Pick<NativeToolRenderContext, "isPartial" | "isError" | "outputPad">,
+  selfFramed: boolean,
+): Box | Container {
+  if (selfFramed) return new Container();
+  const background = isPartial ? "toolPendingBg" : isError ? "toolErrorBg" : "toolSuccessBg";
+  return new Box(outputPad, 1, (line) => theme.bg(background, line));
 }

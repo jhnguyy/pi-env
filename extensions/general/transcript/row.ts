@@ -15,6 +15,7 @@ interface Row {
   name: string;
   args: string;
   durationMs?: number;
+  disclosure?: "▸" | "▾";
 }
 
 function durationText(ms: number | undefined): string {
@@ -25,9 +26,12 @@ function durationText(ms: number | undefined): string {
   return `${(ms / 3_600_000).toFixed(1)} h`;
 }
 
-function rowLine(row: Row, tree: string, width: number, theme: Theme, origin: number): string {
+function rowLine(row: Row, tree: string, width: number, theme: Theme): string {
   const [role, icon] = statusStyle[row.status];
-  const heading = `${theme.fg("muted", tree)}${theme.fg(role, icon)} `;
+  const prefix = row.disclosure
+    ? theme.fg("accent", row.disclosure.padEnd(tree.length))
+    : theme.fg("muted", tree);
+  const heading = `${prefix}${theme.fg(role, icon)} `;
   // Anchor the grid to the viewport. Tree indentation consumes name space, not preview space.
   const timeWidth = 9;
   const timeStart = width - timeWidth;
@@ -35,7 +39,7 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme, origin: nu
   if (timeStart - nameStart < 2) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
   }
-  const argsStart = Math.min(28, Math.max(15, Math.floor((width + origin) / 3) + 4)) - origin;
+  const argsStart = Math.min(28, Math.max(15, Math.floor(width / 3) + 4));
   const argsWidth = timeStart - argsStart - 1;
   const nameEnd = argsWidth > 0 ? argsStart : timeStart;
   const name = truncateToWidth(row.name, nameEnd - nameStart - 1, "…", true);
@@ -51,12 +55,11 @@ export function summaryRow(
   tree: string,
   outputPad: number,
   theme: Theme,
-  inset = 0,
 ): Component {
   return {
     render(width) {
       const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
-      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme, inset)];
+      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme)];
     },
     invalidate() {},
   };
