@@ -135,6 +135,7 @@ export class SubagentUsageAccounting {
   private parent?: ReadonlySessionManager;
   private generation = 0;
   private readonly children = new Map<string, ChildUsageCheckpoint>();
+  private readonly pendingRecovery = new Map<string, ChildUsageCheckpoint>();
   private readonly unavailable = new Map<string, UnavailableChildUsage>();
 
   constructor(
@@ -145,6 +146,7 @@ export class SubagentUsageAccounting {
     this.generation++;
     this.parent = parent;
     this.children.clear();
+    this.pendingRecovery.clear();
     this.unavailable.clear();
     for (const entry of parent.getEntries()) {
       if (entry.type !== "custom" || entry.customType !== CHILD_USAGE_ENTRY_TYPE) continue;
@@ -156,29 +158,9 @@ export class SubagentUsageAccounting {
         });
         continue;
       }
-      const checkpoint = decoded.success;
-      this.children.set(checkpoint.childSessionId, {
-        ...checkpoint,
-        usage: cloneUsage(checkpoint.usage),
-      });
-    }
-    const parentFile = parent.getSessionFile();
-    if (parentFile) {
-      for (const checkpoint of this.children.values()) {
-        // Forks inherit a frozen projection, never a claim on the continuing child.
-        if (checkpoint.parentSessionId !== parent.getSessionId()) continue;
-        const recovered = recoverUsage(checkpoint, parentFile);
-        if (Result.isFailure(recovered)) {
-          this.unavailable.set(checkpoint.childSessionId, {
-            childSessionId: checkpoint.childSessionId,
-            name: checkpoint.name,
-            sessionFile: checkpoint.sessionFile,
-            reason: recovered.failure.reason,
-          });
-          continue;
-        }
-        this.save({ ...checkpoint, usage: recovered.success });
-      }
+      const checkpoint = { ...decoded.success, usage: cloneUsage(decoded.success.usage) };
+      this.children.set(checkpoint.childSessionId, checkpoint);
+      this.pendingRecovery.set(checkpoint.childSessionId, checkpoint);
     }
     return this.childReporter();
   }
@@ -197,11 +179,13 @@ export class SubagentUsageAccounting {
       )
         return;
       this.save({ ...snapshot, version: 1, parentSessionId });
+      this.pendingRecovery.delete(snapshot.childSessionId);
       this.unavailable.delete(snapshot.childSessionId);
     };
   }
 
   summary(): SubagentUsageSummary {
+    this.reconcileSavedChildren();
     const parent = usageFromEntries(this.parent?.getEntries() ?? []);
     const children = zeroUsage();
     for (const snapshot of this.children.values()) addUsage(children, snapshot.usage);
@@ -212,6 +196,27 @@ export class SubagentUsageAccounting {
       childCount: this.children.size,
       unavailableChildren: [...this.unavailable.values()].map((child) => ({ ...child })),
     };
+  }
+
+  private reconcileSavedChildren(): void {
+    const parentFile = this.parent?.getSessionFile();
+    for (const [id, checkpoint] of this.pendingRecovery) {
+      // Forks inherit a frozen projection, never a claim on the continuing child.
+      if (parentFile && this.parent?.getSessionId() === checkpoint.parentSessionId) {
+        const recovered = recoverUsage(checkpoint, parentFile);
+        if (Result.isFailure(recovered)) {
+          this.unavailable.set(id, {
+            childSessionId: id,
+            name: checkpoint.name,
+            sessionFile: checkpoint.sessionFile,
+            reason: recovered.failure.reason,
+          });
+        } else {
+          this.save({ ...checkpoint, usage: recovered.success });
+        }
+      }
+      this.pendingRecovery.delete(id);
+    }
   }
 
   private save(snapshot: ChildUsageCheckpoint): void {
