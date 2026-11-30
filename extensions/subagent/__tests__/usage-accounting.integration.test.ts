@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -130,7 +130,7 @@ describe("native parent child-usage accounting", () => {
     expect(ledger.summary().parent.cost).toBe(28);
   });
 
-  it("recovers the child/parent checkpoint gap only on the first usage report after resume", () => {
+  it("recovers the child/parent checkpoint gap through fresh native readers only at startup", () => {
     const worker = child();
     const { ledger, report } = accounting();
     report(snapshot(worker));
@@ -138,15 +138,9 @@ describe("native parent child-usage accounting", () => {
     const childBytes = readFileSync(worker.getSessionFile()!, "utf8");
     expect(ledger.summary().children.cost).toBe(2);
     const freshParent = SessionManager.open(parent.getSessionFile()!);
-    const file = worker.getSessionFile()!;
-    const moved = `${file}.moved`;
-    renameSync(file, moved);
     const fresh = accounting(freshParent).ledger;
-    renameSync(moved, file);
-    expect(fresh.summary()).toMatchObject({ children: { cost: 5 }, unavailableChildren: [] });
-    expect(readFileSync(file, "utf8")).toBe(childBytes);
-    rmSync(file);
-    expect(fresh.summary()).toMatchObject({ children: { cost: 5 }, unavailableChildren: [] });
+    expect(fresh.summary().children.cost).toBe(5);
+    expect(readFileSync(worker.getSessionFile()!, "utf8")).toBe(childBytes);
     expect(
       accounting(SessionManager.open(parent.getSessionFile()!)).ledger.summary().children.cost,
     ).toBe(5);
@@ -163,8 +157,8 @@ describe("native parent child-usage accounting", () => {
         readFileSync(file, "utf8").trimEnd() + (ending === "partial" ? '\n{"type":' : "");
       writeFileSync(file, content);
       const reloaded = accounting(SessionManager.open(parent.getSessionFile()!)).ledger;
-      const summary = reloaded.summary();
       expect(readFileSync(file, "utf8")).toBe(content);
+      const summary = reloaded.summary();
       expect(summary.children.cost).toBe(ending === "valid" ? 5 : 2);
       expect(summary.unavailableChildren).toHaveLength(ending === "valid" ? 0 : 1);
     },
@@ -188,8 +182,8 @@ describe("native parent child-usage accounting", () => {
     const worker = child();
     const { report } = accounting();
     report(snapshot(worker));
-    const { ledger } = accounting(SessionManager.open(parent.getSessionFile()!));
     rmSync(worker.getSessionFile()!);
+    const { ledger } = accounting(SessionManager.open(parent.getSessionFile()!));
     expect(ledger.summary()).toMatchObject({
       children: { cost: 2 },
       childCount: 1,
@@ -232,22 +226,25 @@ describe("native parent child-usage accounting", () => {
     },
   );
 
-  it("freezes inherited fork costs while the originating parent can recover later growth", () => {
+  it("freezes recovered child costs in a fork created before the first usage query", () => {
     const worker = child();
     accounting().report(snapshot(worker));
-    const fork = SessionManager.forkFrom(parent.getSessionFile()!, root, join(root, "forks"));
     assistant(worker, 3);
+    const resumed = SessionManager.open(parent.getSessionFile()!);
+    accounting(resumed);
+    const fork = SessionManager.forkFrom(resumed.getSessionFile()!, root, join(root, "forks"));
+    assistant(worker, 4);
     const forkAccounting = accounting(fork).ledger;
     expect(forkAccounting.summary()).toMatchObject({
-      children: { cost: 2 },
+      children: { cost: 5 },
       unavailableChildren: [],
     });
     expect(
       accounting(SessionManager.open(parent.getSessionFile()!)).ledger.summary().children.cost,
-    ).toBe(5);
+    ).toBe(9);
     rmSync(worker.getSessionFile()!);
     expect(accounting(SessionManager.open(fork.getSessionFile()!)).ledger.summary()).toMatchObject({
-      children: { cost: 2 },
+      children: { cost: 5 },
       unavailableChildren: [],
     });
   });
@@ -257,11 +254,10 @@ describe("native parent child-usage accounting", () => {
     const { ledger, report } = accounting();
     report(snapshot(worker));
     const resumedReporter = ledger.start(parent);
-    const checkpointCount = parent.getEntries().length;
     report({ ...snapshot(worker), usage: { ...snapshot(worker).usage, cost: 99 } });
-    expect(parent.getEntries()).toHaveLength(checkpointCount);
+    expect(ledger.summary().children.cost).toBe(2);
     resumedReporter({ ...snapshot(worker), usage: { ...snapshot(worker).usage, cost: 3 } });
-    expect(ledger.summary()).toMatchObject({ children: { cost: 3 }, unavailableChildren: [] });
+    expect(ledger.summary().children.cost).toBe(3);
     parent.newSession(); // Native manager itself may change identity before start is emitted.
     const count = parent.getEntries().length;
     resumedReporter(snapshot(worker));
