@@ -79,17 +79,24 @@ function batch(commands: string[][]): string[] {
   return commands.flatMap((command, index) => (index ? [";", ...command] : command));
 }
 
-function windowRows(output: string): Map<string, string[]> {
-  const windows = new Map<string, string[]>();
+interface WindowRows {
+  rows: string[];
+  indicator: string;
+  rank: string;
+}
+
+function windowRows(lines: string[]): Map<string, WindowRows> {
+  const windows = new Map<string, WindowRows>();
   const visited = new Set<string>();
-  for (const line of output.trim().split("\n")) {
-    const [pane, window] = line.split("|");
+  for (const line of lines) {
+    const [row, indicator, rank] = line.split("\t");
+    const [pane, window] = row.split("|");
     if (!/^%\d+$/.test(pane) || !/^@\d+$/.test(window) || visited.has(pane)) continue;
     // Linked windows appear once per session in list-panes -a.
     visited.add(pane);
-    const rows = windows.get(window) ?? [];
-    rows.push(line);
-    windows.set(window, rows);
+    const current = windows.get(window) ?? { rows: [], indicator, rank };
+    current.rows.push(row);
+    windows.set(window, current);
   }
   return windows;
 }
@@ -133,7 +140,11 @@ function acknowledge(rows: string[], viewed: boolean): WindowSnapshot {
   return snapshot;
 }
 
-function windowCommand(window: string, snapshot: WindowSnapshot): string[] | undefined {
+function windowCommand(
+  window: string,
+  current: WindowRows,
+  snapshot: WindowSnapshot,
+): string[] | undefined {
   snapshot.panes.sort(
     (a, b) =>
       statusDefinitions[b.state].priority - statusDefinitions[a.state].priority ||
@@ -146,6 +157,7 @@ function windowCommand(window: string, snapshot: WindowSnapshot): string[] | und
     : "";
   // Priority digit then colour, so tmux formats can rank windows without parsing styles.
   const rank = winner ? `${statusDefinitions[winner.state].priority}${winner.color}` : "";
+  if (indicator === current.indicator && rank === current.rank) return undefined;
   // P: iterates pane IDs, whereas list-panes follows layout indices.
   const expected = snapshot.values
     .sort((a, b) => Number.parseInt(a.slice(1), 10) - Number.parseInt(b.slice(1), 10))
@@ -213,45 +225,63 @@ export class TmuxStatus {
       // A coalesced running -> done cycle must rearm attention even if the
       // previous published state was also done.
       const unchanged = state === this.state && revision === this.revision;
-      this.state = state;
-      this.revision = revision;
       // Read acknowledgement at the write boundary: another pane's poll may
       // have marked this pane viewed since our previous update.
       const seen = unchanged ? `#{?#{m:${state}|1|*,#{${paneOption}}},1,0}` : "0";
-      const value = `${state}|0|${color}|0`;
-      const set = `set-option -p -F -t ${this.pane} ${paneOption} '${state}|${seen}|${color}|0'`;
-      const commands = this.claimed
-        ? ["if-shell", "-F", "-t", this.pane, equal(ownerOption, this.owner), set]
-        : batch([
-            ["set-option", "-p", "-t", this.pane, ownerOption, this.owner],
-            ["set-option", "-p", "-t", this.pane, paneOption, value],
-          ]);
-      if ((await this.run(commands)) === undefined) return;
-      this.claimed = true;
-      await this.aggregate();
+      const desired = `${state}|${seen}|${color}|0`;
+      const publish: string[][] = [];
+      if (this.claimed) {
+        publish.push([
+          "if-shell",
+          "-F",
+          "-t",
+          this.pane,
+          `#{&&:${equal(ownerOption, this.owner)},#{!=:#{${paneOption}},${desired}}}`,
+          `set-option -p -F -t ${this.pane} ${paneOption} '${desired}'`,
+        ]);
+      } else {
+        // Confirm the claim separately: a failed snapshot must not trigger a new claim.
+        const claim = batch([
+          ["set-option", "-p", "-t", this.pane, ownerOption, this.owner],
+          ["set-option", "-p", "-t", this.pane, paneOption, `${state}|0|${color}|0`],
+        ]);
+        if ((await this.run(claim)) === undefined) return;
+        this.claimed = true;
+      }
+      if (await this.aggregate(publish)) {
+        this.state = state;
+        this.revision = revision;
+      }
     });
     return this.pending;
   }
 
-  private async aggregate(): Promise<void> {
-    const output = await this.run([
-      "list-panes",
-      "-a",
-      "-F",
-      `#{pane_id}|#{window_id}|#{${ownerOption}}|#{${paneOption}}`,
-    ]);
-    if (output === undefined) return;
-    const clients = await this.run(["list-clients", "-F", "#{window_id}"]);
-    if (clients === undefined) return;
-    const viewed = new Set(clients.trim().split("\n"));
+  private async aggregate(publish: string[][] = []): Promise<boolean> {
+    const output = await this.run(
+      batch([
+        ...publish,
+        [
+          "list-panes",
+          "-a",
+          "-F",
+          `#{pane_id}|#{window_id}|#{${ownerOption}}|#{${paneOption}}\t#{${windowOption}}\t#{${rankOption}}`,
+        ],
+        ["list-clients", "-F", "#{window_id}"],
+      ]),
+    );
+    if (output === undefined) return false;
+    // Client rows are window IDs (@n); pane rows start with %n.
+    const lines = output.split("\n");
+    const viewed = new Set(lines.filter((line) => /^@\d+$/.test(line)));
     const commands: string[][] = [];
-    for (const [window, rows] of windowRows(output)) {
-      const snapshot = acknowledge(rows, viewed.has(window));
+    for (const [window, current] of windowRows(lines)) {
+      const snapshot = acknowledge(current.rows, viewed.has(window));
       commands.push(...snapshot.commands);
-      const command = windowCommand(window, snapshot);
+      const command = windowCommand(window, current, snapshot);
       if (command) commands.push(command);
     }
     if (commands.length) await this.run(batch(commands));
+    return true;
   }
 
   close(): Promise<void> {

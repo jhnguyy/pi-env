@@ -409,8 +409,16 @@ describe("tmux status integration (real isolated server)", () => {
     expect(await f.indicator(), "previous completion is viewed").toBe(indicator("done", true));
     await f.command("switch-client", "-t", "elsewhere");
     // Session polling can coalesce done -> running -> done into one write.
+    // A failed publication must not consume the new revision either.
+    vi.stubEnv("PATH", f.root);
+    try {
+      await transport.update("done", palette.done, 2);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(await f.indicator()).toBe(indicator("done", true));
     await transport.update("done", palette.done, 2);
-    expect(await f.indicator(), "new completion is unseen").toBe(indicator("done"));
+    expect(await f.indicator(), "retried completion is unseen").toBe(indicator("done"));
   });
 
   it("uses native Pi for errors, recovery, cancellation, theme polling and shutdown", async () => {
