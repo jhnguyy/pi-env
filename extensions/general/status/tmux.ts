@@ -157,7 +157,9 @@ function windowCommand(
     : "";
   // Priority digit then colour, so tmux formats can rank windows without parsing styles.
   const rank = winner ? `${statusDefinitions[winner.state].priority}${winner.color}` : "";
-  if (indicator === current.indicator && rank === current.rank) return undefined;
+  // A peer may change the window before our pane writes take effect.
+  if (!snapshot.commands.length && indicator === current.indicator && rank === current.rank)
+    return undefined;
   // P: iterates pane IDs, whereas list-panes follows layout indices.
   const expected = snapshot.values
     .sort((a, b) => Number.parseInt(a.slice(1), 10) - Number.parseInt(b.slice(1), 10))
@@ -229,16 +231,17 @@ export class TmuxStatus {
       // have marked this pane viewed since our previous update.
       const seen = unchanged ? `#{?#{m:${state}|1|*,#{${paneOption}}},1,0}` : "0";
       const desired = `${state}|${seen}|${color}|0`;
-      const publish: string[][] = [];
-      if (this.claimed) {
-        publish.push([
+      const claiming = !this.claimed;
+      if (!claiming) {
+        const publish = [
           "if-shell",
           "-F",
           "-t",
           this.pane,
           `#{&&:${equal(ownerOption, this.owner)},#{!=:#{${paneOption}},${desired}}}`,
           `set-option -p -F -t ${this.pane} ${paneOption} '${desired}'`,
-        ]);
+        ];
+        if (!(await this.aggregate([publish]))) return;
       } else {
         // Confirm the claim separately: a failed snapshot must not trigger a new claim.
         const claim = batch([
@@ -248,10 +251,9 @@ export class TmuxStatus {
         if ((await this.run(claim)) === undefined) return;
         this.claimed = true;
       }
-      if (await this.aggregate(publish)) {
-        this.state = state;
-        this.revision = revision;
-      }
+      this.state = state;
+      this.revision = revision;
+      if (claiming) await this.aggregate();
     });
     return this.pending;
   }
