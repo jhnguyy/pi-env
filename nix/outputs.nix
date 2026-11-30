@@ -6,12 +6,8 @@
 let
   inherit (packages) node pi toolchain;
   selectorEnv.PI_ENV_AGENT_DIR_SCRIPT = "${../setup/agent-dir.sh}";
-  runtimeEnv = {
-    NODE_EXECUTABLE = "${node}/bin/node";
-    PI_ENV_NODE_BIN = "${node}/bin/node";
-    PI_ENV_PI_EXECUTABLE = pkgs.lib.getExe pi;
-    PI_PACKAGE_DIR = "${pi}/lib/pi/node_modules/@earendil-works/pi-coding-agent";
-  };
+  piLauncher = import ./pi-launcher.nix { inherit pkgs packages; };
+  runtimeEnv = piLauncher.runtimeEnvironment;
   setupApp = pkgs.writeShellApplication {
     name = "pi-env-setup";
     runtimeInputs = [
@@ -89,6 +85,7 @@ in
   packages = {
     default = toolchain;
     inherit (packages) atuin hunk pi tmux toolchain tools;
+    pi-launcher = piLauncher;
     build-tools = packages.buildTools;
   }
   // pkgs.lib.optionalAttrs pkgs.stdenv.hostPlatform.isLinux (
