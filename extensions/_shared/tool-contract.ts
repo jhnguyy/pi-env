@@ -12,6 +12,7 @@ export interface DomainToolContext {
 export interface DomainToolResult<Details = unknown> {
   content: (TextContent | ImageContent)[];
   details: Details;
+  isError?: boolean;
 }
 
 export type DomainToolExecutor<Params, Details = unknown> = (

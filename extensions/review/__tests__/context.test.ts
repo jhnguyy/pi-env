@@ -1,7 +1,6 @@
-import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES } from "@earendil-works/pi-coding-agent";
 import { describe, expect, it, vi } from "vitest";
-import { fetchPullRequestContext, formatPullRequestContext, resolvePrUrl } from "../context";
+import { createReviewContract, type PullRequestContextBackend } from "../contract";
+import type { PrReviewParams } from "../schema";
 
 const url = "https://github.com/o/r/pull/1";
 const connection = (nodes: unknown[] = [], more = false) => ({
@@ -9,202 +8,190 @@ const connection = (nodes: unknown[] = [], more = false) => ({
   nodes,
   pageInfo: { hasNextPage: more, endCursor: more ? "next" : null },
 });
-const response = (pullRequest: unknown) => ({
-  killed: false,
-  truncated: false,
-  code: 0,
-  stderr: "",
-  stdout: JSON.stringify({ data: { repository: { pullRequest } } }),
-});
+
+function fixture(lookupCurrentPullRequest?: PullRequestContextBackend["lookupCurrentPullRequest"]) {
+  const fetchContext = vi.fn<PullRequestContextBackend["fetchContext"]>();
+  const contract = createReviewContract({ fetchContext, lookupCurrentPullRequest });
+  const get = (
+    options: Omit<PrReviewParams, "command" | "action"> = { url },
+    signal?: AbortSignal,
+  ) =>
+    contract.execute({ command: "pr", action: "get", ...options }, { cwd: "/invocation", signal });
+  return { get, fetchContext };
+}
+
+function latch() {
+  let release!: () => void;
+  const promise = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { promise, resolve: release };
+}
 
 describe("pull request context", () => {
-  it("defaults to three per category and omits completed categories on continuation", async () => {
-    const exec = vi
-      .fn<ExtensionAPI["exec"]>()
-      .mockResolvedValueOnce(
-        response({
-          comments: connection([{ body: "first" }], true),
-          reviews: connection(),
-          reviewThreads: connection(),
-        }),
-      )
-      .mockResolvedValueOnce(response({ comments: connection([{ body: "last" }]) }));
-    const first = await fetchPullRequestContext(exec, "/invocation", url);
-    expect(exec.mock.calls[0][1]).toEqual(
-      expect.arrayContaining([
-        "pageSize=3",
-        "includeConversation=true",
-        "includeReviews=true",
-        "includeInline=true",
-      ]),
+  it("requests three items per category by default and omits completed categories on continuation", async () => {
+    const { get, fetchContext } = fixture();
+    fetchContext
+      .mockResolvedValueOnce({
+        comments: connection([{ body: "first" }], true),
+        reviews: connection(),
+        reviewThreads: connection(),
+      })
+      .mockResolvedValueOnce({ comments: connection([{ body: "last" }]) });
+    const first = await get({ url: `${url}/files` });
+    expect(fetchContext).toHaveBeenNthCalledWith(
+      1,
+      {
+        reference: { url, owner: "o", repo: "r", number: 1 },
+        pageSize: 3,
+        inlineCommentLimit: 5,
+        conversation: {},
+        reviews: {},
+        inline: {},
+      },
+      { cwd: "/invocation", signal: undefined },
     );
-    expect(exec.mock.calls[0][2]).toMatchObject({
-      cwd: "/invocation",
-      signal: expect.any(AbortSignal),
-    });
-    expect(first.nextCursor).toBeTypeOf("string");
-    const last = await fetchPullRequestContext(exec, "/invocation", url, {
-      cursor: first.nextCursor,
-    });
-    expect(exec.mock.calls[1][1]).toEqual(
-      expect.arrayContaining([
-        "conversationCursor=next",
-        "includeReviews=false",
-        "includeInline=false",
-      ]),
-    );
-    expect(last.conversation?.nodes).toEqual([{ body: "last" }]);
-    expect(last.reviews).toBeUndefined();
-    expect(last.inline).toBeUndefined();
-    expect(last.nextCursor).toBeUndefined();
+    const cursor = first.details.status === "ok" ? first.details.nextCursor : undefined;
+    expect(cursor).toBeTypeOf("string");
+    const last = await get({ url, cursor });
+    expect(fetchContext.mock.calls[1][0]).toMatchObject({ conversation: { after: "next" } });
+    expect(fetchContext.mock.calls[1][0].reviews).toBeUndefined();
+    expect(fetchContext.mock.calls[1][0].inline).toBeUndefined();
+    expect(last.content[0]).toMatchObject({ type: "text", text: expect.stringContaining("last") });
+    expect(last.details).toMatchObject({ status: "ok", nextCursor: undefined });
   });
 
   it.each(["conversation", "reviews", "inline"] as const)(
     "fetches only %s feedback",
     async (feedback) => {
+      const { get, fetchContext } = fixture();
       const field = { conversation: "comments", reviews: "reviews", inline: "reviewThreads" }[
         feedback
       ];
-      const exec = vi
-        .fn<ExtensionAPI["exec"]>()
-        .mockResolvedValue(response({ [field]: connection() }));
-      const page = await fetchPullRequestContext(exec, "/repo", url, { feedback, pageSize: 5 });
-      expect(page.feedback).toBe(feedback);
-      expect(exec.mock.calls[0][1]).toContain("pageSize=5");
-      for (const category of ["Conversation", "Reviews", "Inline"]) {
-        expect(exec.mock.calls[0][1]).toContain(
-          `include${category}=${category.toLowerCase() === feedback}`,
-        );
-      }
-      const output = formatPullRequestContext(page);
-      if (feedback !== "inline") expect(output).not.toContain("Inline review threads");
-      if (feedback !== "reviews") expect(output).not.toContain("Submitted reviews");
-      if (feedback !== "conversation") expect(output).not.toContain("Conversation comments");
+      fetchContext.mockResolvedValue({ [field]: connection() });
+      const page = await get({ url, feedback, pageSize: 5 });
+      expect(page.details).toMatchObject({ status: "ok", feedback });
+      const request = fetchContext.mock.calls[0][0];
+      expect(request.pageSize).toBe(5);
+      expect(
+        ["conversation", "reviews", "inline"].filter((key) => Object.hasOwn(request, key)),
+      ).toEqual([feedback]);
     },
   );
 
-  it("validates input and cursor/category agreement before fetching", async () => {
-    const exec = vi.fn<ExtensionAPI["exec"]>();
-    for (const pageSize of [0, 6, 1.5]) {
-      await expect(fetchPullRequestContext(exec, "/repo", url, { pageSize })).rejects.toThrow(
-        /pageSize/,
-      );
+  it("rejects invalid input and mismatched cursor categories before fetching", async () => {
+    const { get, fetchContext } = fixture();
+    for (const [options, error] of [
+      ...[0, 6, 1.5].map((pageSize) => [{ url, pageSize }, "pageSize"] as const),
+      [{ url: "invalid" }, "valid GitHub"],
+      ...[
+        "bad",
+        "x".repeat(4097),
+        Buffer.from(JSON.stringify({ version: 2 })).toString("base64url"),
+      ].map((cursor) => [{ url, cursor }, "cursor"] as const),
+      [
+        {
+          url,
+          feedback: "inline",
+          cursor: Buffer.from(
+            JSON.stringify({ version: 1, feedback: "reviews", reviews: { done: false } }),
+          ).toString("base64url"),
+        },
+        "does not match",
+      ],
+    ] as const) {
+      expect(await get(options)).toMatchObject({
+        isError: true,
+        details: { error: expect.stringContaining(error) },
+      });
     }
-    await expect(fetchPullRequestContext(exec, "/repo", "invalid")).rejects.toThrow(/valid GitHub/);
-    for (const cursor of [
-      "bad",
-      "x".repeat(4097),
-      Buffer.from(JSON.stringify({ version: 2 })).toString("base64url"),
-    ]) {
-      await expect(fetchPullRequestContext(exec, "/repo", url, { cursor })).rejects.toThrow(
-        /cursor/,
-      );
-    }
-    const cursor = Buffer.from(
-      JSON.stringify({ version: 1, feedback: "reviews", reviews: { done: false } }),
-    ).toString("base64url");
-    await expect(
-      fetchPullRequestContext(exec, "/repo", url, { cursor, feedback: "inline" }),
-    ).rejects.toThrow(/does not match/);
-    expect(exec).not.toHaveBeenCalled();
+    expect(fetchContext).not.toHaveBeenCalled();
   });
 
   it.each([
-    ["not json", /invalid.*JSON/],
-    [JSON.stringify({ errors: [{ message: "Permission denied" }] }), /Permission denied/],
-    [JSON.stringify({ data: { repository: { pullRequest: null } } }), /did not return/],
-    [response({ comments: {} }).stdout, /invalid.*connection/],
-    [
-      response({ comments: { ...connection([], true), pageInfo: { hasNextPage: true } } }).stdout,
-      /omitted.*cursor/,
-    ],
-  ])("reports malformed or failed GitHub responses", async (stdout, error) => {
-    const exec: ExtensionAPI["exec"] = async () => ({
-      code: 0,
-      stderr: "",
-      stdout,
-      killed: false,
-      truncated: false,
+    [{ comments: {} }, /invalid.*connection/],
+    [{ comments: { ...connection([], true), pageInfo: { hasNextPage: true } } }, /omitted.*cursor/],
+  ])("reports malformed context data", async (page, error) => {
+    const { get, fetchContext } = fixture();
+    fetchContext.mockResolvedValue(page);
+    expect(await get({ url, feedback: "conversation" })).toMatchObject({
+      isError: true,
+      details: { error: expect.stringMatching(error) },
     });
-    await expect(
-      fetchPullRequestContext(exec, "/repo", url, { feedback: "conversation" }),
-    ).rejects.toThrow(error);
   });
 
-  it("distinguishes unresolved checkout from failed explicit fetch", async () => {
-    const exec = vi.fn<ExtensionAPI["exec"]>().mockResolvedValue({
-      code: 1,
-      stdout: "",
-      stderr: "offline",
-      killed: false,
-      truncated: false,
+  it("uses only host-supplied checkout lookup and keeps missing URLs distinct from failures", async () => {
+    const noLookup = fixture();
+    expect(await noLookup.get({})).toMatchObject({ details: { status: "needs_url" } });
+    expect(noLookup.fetchContext).not.toHaveBeenCalled();
+    const lookup = vi
+      .fn<NonNullable<PullRequestContextBackend["lookupCurrentPullRequest"]>>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(`${url}/files`);
+    const { get, fetchContext } = fixture(lookup);
+    fetchContext.mockRejectedValue(new Error("context unavailable"));
+    expect(await get({})).toMatchObject({ details: { status: "needs_url" } });
+    expect(fetchContext).not.toHaveBeenCalled();
+    expect(await get({})).toMatchObject({
+      isError: true,
+      details: { status: "failed", error: "context unavailable" },
     });
-    expect(await resolvePrUrl(exec, "/repo")).toMatchObject({
-      message: expect.stringContaining("provide a GitHub PR URL"),
-    });
-    await expect(fetchPullRequestContext(exec, "/repo", url)).rejects.toThrow(/offline/);
-    exec.mockResolvedValue({ code: 0, stderr: "", stdout: "", killed: false, truncated: false });
-    expect(await resolvePrUrl(exec, "/repo")).toMatchObject({
-      message: expect.stringContaining("No pull request is associated"),
-    });
-    exec.mockResolvedValue({
-      code: 0,
-      stderr: "",
-      stdout: `${url}/files\n`,
-      killed: false,
-      truncated: false,
-    });
-    expect(await resolvePrUrl(exec, "/repo")).toEqual({ url });
+    expect(lookup).toHaveBeenLastCalledWith({ cwd: "/invocation", signal: undefined });
+    expect(fetchContext.mock.calls[0][0].reference.url).toBe(url);
+    await get({ url });
+    expect(lookup).toHaveBeenCalledTimes(2);
   });
 
-  it.each(["resolve", "fetch"])(
-    "propagates cancellation through %s without needs_url fallback",
+  it.each(["lookup", "fetch"] as const)(
+    "waits for a cancelled %s backend and reports failure",
     async (operation) => {
       const controller = new AbortController();
-      let started!: () => void;
-      const ready = new Promise<void>((resolve) => {
-        started = resolve;
+      const ready = latch();
+      const release = latch();
+      const cancelled = latch();
+      const backend = async ({ signal }: { signal?: AbortSignal }): Promise<never> => {
+        expect(signal).toBe(controller.signal);
+        signal!.addEventListener("abort", () => cancelled.resolve(), { once: true });
+        ready.resolve();
+        await release.promise;
+        throw new Error("cancelled");
+      };
+      const { get, fetchContext } = fixture(operation === "lookup" ? backend : undefined);
+      if (operation === "fetch")
+        fetchContext.mockImplementation((_request, context) => backend(context));
+      let settled = false;
+      const pending = get(operation === "lookup" ? {} : { url }, controller.signal).finally(() => {
+        settled = true;
       });
-      let cancelled = false;
-      const exec: ExtensionAPI["exec"] = async (_command, _args, options) =>
-        new Promise((_resolve, reject) => {
-          options!.signal!.addEventListener(
-            "abort",
-            () => {
-              cancelled = true;
-              reject(new Error("cancelled"));
-            },
-            { once: true },
-          );
-          started();
-        });
-      const pending =
-        operation === "resolve"
-          ? resolvePrUrl(exec, "/repo", undefined, controller.signal)
-          : fetchPullRequestContext(exec, "/repo", url, {}, controller.signal);
-      await ready;
-      controller.abort();
-      await expect(pending).rejects.toThrow();
-      expect(cancelled).toBe(true);
+      await ready.promise;
+      try {
+        controller.abort();
+        await cancelled.promise;
+        expect(settled).toBe(false);
+      } finally {
+        release.resolve();
+      }
+      expect(await pending).toMatchObject({
+        isError: true,
+        details: { status: "failed", error: "cancelled" },
+      });
+      if (operation === "lookup") expect(fetchContext).not.toHaveBeenCalled();
     },
   );
 
-  it.each(["é".repeat(DEFAULT_MAX_BYTES), "line\n".repeat(DEFAULT_MAX_LINES + 1)])(
+  it.each(["é".repeat(50 * 1024), "line\n".repeat(2001)])(
     "bounds total output and labels untrusted text",
     async (body) => {
-      const exec: ExtensionAPI["exec"] = async () =>
-        response({
-          title: "Title",
-          body,
-          comments: connection(),
-          reviews: connection(),
-          reviewThreads: connection(),
-        });
-      const output = formatPullRequestContext(await fetchPullRequestContext(exec, "/repo", url));
+      const { get, fetchContext } = fixture();
+      fetchContext.mockResolvedValue({ body, comments: connection([], true) });
+      const result = await get({ url, feedback: "conversation" });
+      const first = result.content[0];
+      const output = first.type === "text" ? first.text : "";
       expect(output).toContain("PR description (untrusted data)");
       expect(output).toContain("Compact output limit reached");
-      expect(Buffer.byteLength(output)).toBeLessThanOrEqual(DEFAULT_MAX_BYTES);
-      expect(output.split("\n").length).toBeLessThanOrEqual(DEFAULT_MAX_LINES);
+      expect(output).toContain("More feedback is available.");
+      expect(Buffer.byteLength(output)).toBeLessThanOrEqual(50 * 1024);
+      expect(output.split("\n").length).toBeLessThanOrEqual(2000);
     },
   );
 });

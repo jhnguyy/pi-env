@@ -1,49 +1,34 @@
-import {
-  DEFAULT_MAX_BYTES,
-  DEFAULT_MAX_LINES,
-  truncateHead,
-  type ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
-import { Data, Effect } from "effect";
-import { execEffect } from "../_shared/exec";
-import { parseGitHubPullRequestUrl } from "../_shared/github";
+import { parseGitHubPullRequestUrl, type GitHubPullRequestReference } from "../_shared/github";
 import {
   MAX_CONTEXT_PAGE_SIZE,
   PrReviewFeedback,
   type PrReviewFeedback as PrReviewFeedbackValue,
 } from "./schema";
 
-function bound(value: string, max = 12000): string {
-  return value.length > max
-    ? `${value.slice(0, max)}\n[truncated ${value.length - max} chars]`
-    : value;
-}
+const DEFAULT_CONTEXT_PAGE_SIZE = 3;
+const INLINE_COMMENTS_PER_THREAD = 5;
+const MAX_OUTPUT_BYTES = 50 * 1024;
+const MAX_OUTPUT_LINES = 2000;
 
-function parsePrUrl(url: string) {
+function parsePrUrl(url: string): GitHubPullRequestReference {
   const reference = parseGitHubPullRequestUrl(url);
-  if (!reference) throw contextError("Expected a valid GitHub pull request URL.");
+  if (!reference) throw new Error("Expected a valid GitHub pull request URL.");
   return reference;
 }
 
-export async function resolvePrUrl(
-  exec: ExtensionAPI["exec"],
-  cwd: string,
+export async function resolvePrReference(
+  backend: PullRequestContextBackend,
+  context: ReviewBackendContext,
   requested?: string,
-  signal?: AbortSignal,
-): Promise<{ url?: string; message?: string }> {
-  if (requested) return { url: parsePrUrl(requested).url };
+): Promise<{ reference?: GitHubPullRequestReference; message?: string }> {
+  if (requested) return { reference: parsePrUrl(requested) };
+  if (!backend.lookupCurrentPullRequest) return {};
+  const { signal } = context;
   try {
-    const effect = execEffect(
-      exec,
-      "gh",
-      ["pr", "view", "--json", "url", "--jq", ".url"],
-      contextError,
-      { cwd },
-    );
-    const result = await Effect.runPromise(effect, { signal });
-    const url = result.stdout.trim();
+    const url = await backend.lookupCurrentPullRequest(context);
+    signal?.throwIfAborted();
     return url
-      ? { url: parsePrUrl(url).url }
+      ? { reference: parsePrUrl(url) }
       : {
           message:
             "No pull request is associated with this checkout. Please provide a GitHub PR URL.",
@@ -57,105 +42,34 @@ export async function resolvePrUrl(
   }
 }
 
-const DEFAULT_CONTEXT_PAGE_SIZE = 3;
-const INLINE_COMMENTS_PER_THREAD = 5;
+export type JsonRecord = Record<string, unknown>;
 
-const PULL_REQUEST_CONTEXT_QUERY = `
-query PiPrReviewContext(
-  $owner: String!
-  $repo: String!
-  $number: Int!
-  $pageSize: Int!
-  $inlineCommentLimit: Int!
-  $includeConversation: Boolean!
-  $includeReviews: Boolean!
-  $includeInline: Boolean!
-  $conversationCursor: String
-  $reviewsCursor: String
-  $inlineCursor: String
-) {
-  repository(owner: $owner, name: $repo) {
-    pullRequest(number: $number) {
-      url
-      title
-      body
-      state
-      isDraft
-      createdAt
-      updatedAt
-      author { login }
-      baseRefName
-      baseRefOid
-      headRefName
-      headRefOid
-      comments(first: $pageSize, after: $conversationCursor) @include(if: $includeConversation) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          databaseId
-          author { login }
-          authorAssociation
-          body
-          createdAt
-          updatedAt
-          url
-        }
-      }
-      reviews(first: $pageSize, after: $reviewsCursor) @include(if: $includeReviews) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          databaseId
-          author { login }
-          authorAssociation
-          body
-          state
-          submittedAt
-          url
-          commit { oid }
-        }
-      }
-      reviewThreads(first: $pageSize, after: $inlineCursor) @include(if: $includeInline) {
-        totalCount
-        pageInfo { hasNextPage endCursor }
-        nodes {
-          isResolved
-          isCollapsed
-          path
-          line
-          originalLine
-          startLine
-          originalStartLine
-          diffSide
-          startDiffSide
-          comments(first: $inlineCommentLimit) {
-            totalCount
-            pageInfo { hasNextPage endCursor }
-            nodes {
-              databaseId
-              author { login }
-              authorAssociation
-              body
-              createdAt
-              updatedAt
-              url
-              state
-              outdated
-              path
-              line
-              originalLine
-              replyTo { databaseId }
-              pullRequestReview { databaseId state }
-            }
-          }
-        }
-      }
-    }
-  }
-}`;
+export interface ReviewBackendContext {
+  readonly cwd: string;
+  readonly signal?: AbortSignal;
+}
 
-type Exec = ExtensionAPI["exec"];
-type JsonRecord = Record<string, unknown>;
+export interface PullRequestContextRequest {
+  readonly reference: GitHubPullRequestReference;
+  readonly pageSize: number;
+  readonly inlineCommentLimit: number;
+  readonly conversation?: { readonly after?: string };
+  readonly reviews?: { readonly after?: string };
+  readonly inline?: { readonly after?: string };
+}
+
+export interface PullRequestContextBackend {
+  lookupCurrentPullRequest?(context: ReviewBackendContext): Promise<string | undefined>;
+  /**
+   * Return PR metadata and the requested comments, reviews, and reviewThreads connections
+   * as GitHub-shaped records (totalCount, pageInfo, nodes), honoring the requested page
+   * and inline-comment limits. An absent connection request omits that category.
+   */
+  fetchContext(
+    request: PullRequestContextRequest,
+    context: ReviewBackendContext,
+  ): Promise<JsonRecord>;
+}
 
 interface PageInfo {
   readonly hasNextPage: boolean;
@@ -192,28 +106,25 @@ export interface PullRequestContextPage {
   readonly nextCursor?: string;
 }
 
-export interface PullRequestContextOptions {
+interface PullRequestContextOptions {
   readonly feedback?: PrReviewFeedbackValue;
   readonly cursor?: string;
   readonly pageSize?: number;
 }
 
-export class PullRequestContextError extends Data.TaggedError("PullRequestContextError")<{
-  readonly message: string;
-  readonly cause?: unknown;
-}> {}
-
-function contextError(message: string, cause?: unknown): PullRequestContextError {
-  return new PullRequestContextError({ message, cause });
+export function bound(value: string, max: number): string {
+  return value.length > max
+    ? `${value.slice(0, max)}\n[truncated ${value.length - max} chars]`
+    : value;
 }
 
-function record(value: unknown): JsonRecord | undefined {
+export function record(value: unknown): JsonRecord | undefined {
   return value !== null && typeof value === "object" && !Array.isArray(value)
     ? (value as JsonRecord)
     : undefined;
 }
 
-function text(value: unknown): string | undefined {
+export function text(value: unknown): string | undefined {
   return typeof value === "string" ? value : undefined;
 }
 
@@ -233,7 +144,7 @@ function connection(value: unknown, name: string): ContextConnection {
   const source = record(value);
   const pageInfo = record(source?.pageInfo);
   if (!source || !pageInfo || !Array.isArray(source.nodes)) {
-    throw contextError(`GitHub returned an invalid ${name} connection.`);
+    throw new Error(`GitHub returned an invalid ${name} connection.`);
   }
   return {
     totalCount: Math.max(0, integer(source.totalCount) ?? source.nodes.length),
@@ -266,33 +177,33 @@ function parseConnectionCursor(value: unknown): ConnectionCursor | undefined {
   if (value === undefined) return undefined;
   const parsed = record(value);
   if (!parsed || typeof parsed.done !== "boolean") {
-    throw contextError("The pull request context cursor is invalid.");
+    throw new Error("The pull request context cursor is invalid.");
   }
   const after = text(parsed.after);
   if (parsed.after !== undefined && !after) {
-    throw contextError("The pull request context cursor is invalid.");
+    throw new Error("The pull request context cursor is invalid.");
   }
   return { done: parsed.done, after };
 }
 
 function decodeCursor(value: string): ContextCursor {
-  if (value.length > 4096) throw contextError("The pull request context cursor is too large.");
+  if (value.length > 4096) throw new Error("The pull request context cursor is too large.");
+  let parsed: JsonRecord | undefined;
   try {
-    const parsed = record(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
-    if (!parsed || parsed.version !== 1 || !isFeedback(parsed.feedback)) {
-      throw contextError("The pull request context cursor is invalid.");
-    }
-    return {
-      version: 1,
-      feedback: parsed.feedback,
-      conversation: parseConnectionCursor(parsed.conversation),
-      reviews: parseConnectionCursor(parsed.reviews),
-      inline: parseConnectionCursor(parsed.inline),
-    };
+    parsed = record(JSON.parse(Buffer.from(value, "base64url").toString("utf8")));
   } catch (cause) {
-    if (cause instanceof PullRequestContextError) throw cause;
-    throw contextError("The pull request context cursor is invalid.", cause);
+    throw new Error("The pull request context cursor is invalid.", { cause });
   }
+  if (!parsed || parsed.version !== 1 || !isFeedback(parsed.feedback)) {
+    throw new Error("The pull request context cursor is invalid.");
+  }
+  return {
+    version: 1,
+    feedback: parsed.feedback,
+    conversation: parseConnectionCursor(parsed.conversation),
+    reviews: parseConnectionCursor(parsed.reviews),
+    inline: parseConnectionCursor(parsed.inline),
+  };
 }
 
 function encodeCursor(cursor: ContextCursor): string {
@@ -303,17 +214,13 @@ function included(cursor: ConnectionCursor | undefined): boolean {
   return cursor !== undefined && !cursor.done;
 }
 
-function appendVariable(args: string[], name: string, value: string | undefined): void {
-  if (value) args.push("-F", `${name}=${value}`);
-}
-
 function nextConnection(
   prior: ConnectionCursor | undefined,
   result: ContextConnection | undefined,
 ): ConnectionCursor | undefined {
   if (!prior || prior.done || !result) return prior;
   if (result.pageInfo.hasNextPage && !result.pageInfo.endCursor) {
-    throw contextError("GitHub omitted a required pull request context cursor.");
+    throw new Error("GitHub omitted a required pull request context cursor.");
   }
   return {
     done: !result.pageInfo.hasNextPage,
@@ -327,31 +234,12 @@ function hasMore(cursor: ContextCursor): boolean {
   );
 }
 
-function parseGraphQlPullRequest(raw: string): JsonRecord {
-  let root: JsonRecord;
-  try {
-    root = record(JSON.parse(raw || "{}")) ?? {};
-  } catch (cause) {
-    throw contextError("GitHub returned invalid pull request context JSON.", cause);
-  }
-  if (Array.isArray(root.errors) && root.errors.length > 0) {
-    const first = record(root.errors[0]);
-    throw contextError(
-      `GitHub could not get pull request context: ${bound(text(first?.message) ?? "unknown GraphQL error", 500)}`,
-    );
-  }
-  const pullRequest = record(record(record(root.data)?.repository)?.pullRequest);
-  if (!pullRequest) throw contextError("GitHub did not return the requested pull request.");
-  return pullRequest;
-}
-
-function parseGraphQlPage(
-  raw: string,
-  reference: ReturnType<typeof parsePrUrl>,
+function parseContextPage(
+  pullRequest: JsonRecord,
+  reference: GitHubPullRequestReference,
   cursor: ContextCursor,
   pageSize: number,
 ): PullRequestContextPage {
-  const pullRequest = parseGraphQlPullRequest(raw);
   const conversation = included(cursor.conversation)
     ? connection(pullRequest.comments, "conversation comments")
     : undefined;
@@ -384,83 +272,47 @@ function parseGraphQlPage(
 function contextRequest(options: PullRequestContextOptions) {
   const decoded = options.cursor ? decodeCursor(options.cursor) : undefined;
   const feedback = options.feedback ?? decoded?.feedback ?? PrReviewFeedback.All;
-  if (!isFeedback(feedback)) throw contextError("Unknown feedback category.");
+  if (!isFeedback(feedback)) throw new Error("Unknown feedback category.");
   if (decoded && options.feedback && options.feedback !== decoded.feedback) {
-    throw contextError("The feedback category does not match the pagination cursor.");
+    throw new Error("The feedback category does not match the pagination cursor.");
   }
   const cursor = decoded ?? initialCursor(feedback);
   const pageSize = options.pageSize ?? DEFAULT_CONTEXT_PAGE_SIZE;
   if (!Number.isInteger(pageSize) || pageSize < 1 || pageSize > MAX_CONTEXT_PAGE_SIZE) {
-    throw contextError(`pageSize must be between 1 and ${MAX_CONTEXT_PAGE_SIZE}.`);
+    throw new Error(`pageSize must be between 1 and ${MAX_CONTEXT_PAGE_SIZE}.`);
   }
   return { cursor, pageSize };
 }
 
-function fetchPullRequestContextEffect(
-  exec: Exec,
-  cwd: string,
-  url: string,
-  options: PullRequestContextOptions,
-): Effect.Effect<PullRequestContextPage, PullRequestContextError> {
-  const reference = parsePrUrl(url);
-  const { cursor, pageSize } = contextRequest(options);
-  const args = [
-    "api",
-    "graphql",
-    "-f",
-    `query=${PULL_REQUEST_CONTEXT_QUERY}`,
-    "-F",
-    `owner=${reference.owner}`,
-    "-F",
-    `repo=${reference.repo}`,
-    "-F",
-    `number=${reference.number}`,
-    "-F",
-    `pageSize=${pageSize}`,
-    "-F",
-    `inlineCommentLimit=${INLINE_COMMENTS_PER_THREAD}`,
-    "-F",
-    `includeConversation=${included(cursor.conversation)}`,
-    "-F",
-    `includeReviews=${included(cursor.reviews)}`,
-    "-F",
-    `includeInline=${included(cursor.inline)}`,
-  ];
-  appendVariable(args, "conversationCursor", cursor.conversation?.after);
-  appendVariable(args, "reviewsCursor", cursor.reviews?.after);
-  appendVariable(args, "inlineCursor", cursor.inline?.after);
-
-  return execEffect(exec, "gh", args, contextError, {
-    cwd,
-    failureDetail: "Could not get pull request context from GitHub.",
-  }).pipe(
-    Effect.flatMap((result) =>
-      Effect.try({
-        try: () => parseGraphQlPage(result.stdout, reference, cursor, pageSize),
-        catch: (cause) =>
-          cause instanceof PullRequestContextError
-            ? cause
-            : contextError("Could not parse pull request context.", cause),
-      }),
-    ),
-  );
+function requestedConnection(cursor: ConnectionCursor | undefined) {
+  if (!cursor || cursor.done) return undefined;
+  return cursor.after === undefined ? {} : { after: cursor.after };
 }
 
-export function fetchPullRequestContext(
-  exec: Exec,
-  cwd: string,
-  url: string,
-  options: PullRequestContextOptions = {},
-  signal?: AbortSignal,
+export async function fetchPullRequestContext(
+  backend: PullRequestContextBackend,
+  context: ReviewBackendContext,
+  reference: GitHubPullRequestReference,
+  options: PullRequestContextOptions,
 ): Promise<PullRequestContextPage> {
-  const effect = Effect.try({
-    try: () => fetchPullRequestContextEffect(exec, cwd, url, options),
-    catch: (cause) =>
-      cause instanceof PullRequestContextError
-        ? cause
-        : contextError("Could not prepare pull request context request.", cause),
-  }).pipe(Effect.flatten);
-  return signal ? Effect.runPromise(effect, { signal }) : Effect.runPromise(effect);
+  context.signal?.throwIfAborted();
+  const { cursor, pageSize } = contextRequest(options);
+  const conversation = requestedConnection(cursor.conversation);
+  const reviews = requestedConnection(cursor.reviews);
+  const inline = requestedConnection(cursor.inline);
+  const pullRequest = await backend.fetchContext(
+    {
+      reference,
+      pageSize,
+      inlineCommentLimit: INLINE_COMMENTS_PER_THREAD,
+      ...(conversation && { conversation }),
+      ...(reviews && { reviews }),
+      ...(inline && { inline }),
+    },
+    context,
+  );
+  context.signal?.throwIfAborted();
+  return parseContextPage(pullRequest, reference, cursor, pageSize);
 }
 
 function content(value: unknown): string {
@@ -596,12 +448,20 @@ export function formatPullRequestContext(page: PullRequestContextPage): string {
   const output = sections.join("\n\n");
   const notice =
     "\n\n[Compact output limit reached. Some fetched text was omitted. Use a category-specific get call or the listed GitHub URLs for more detail.]";
-  const contentLimit = DEFAULT_MAX_BYTES - Buffer.byteLength(notice, "utf8");
-  const truncated = truncateHead(output, {
-    maxBytes: contentLimit,
-    maxLines: DEFAULT_MAX_LINES - notice.split("\n").length + 1,
-  });
-  return truncated.truncated ? `${truncated.content}${notice}` : output;
+  const contentLimit = MAX_OUTPUT_BYTES - Buffer.byteLength(notice, "utf8");
+  const lineLimit = MAX_OUTPUT_LINES - notice.split("\n").length + 1;
+  const lines = output.split("\n");
+  if (lines.length <= lineLimit && Buffer.byteLength(output, "utf8") <= contentLimit) {
+    return output;
+  }
+  let bytes = 0;
+  const retained: string[] = [];
+  for (const line of lines.slice(0, lineLimit)) {
+    bytes += Buffer.byteLength(line, "utf8") + (retained.length > 0 ? 1 : 0);
+    if (bytes > contentLimit) break;
+    retained.push(line);
+  }
+  return retained.join("\n") + notice;
 }
 
 export function pullRequestContextDetails(page: PullRequestContextPage) {

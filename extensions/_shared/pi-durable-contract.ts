@@ -15,7 +15,7 @@ export function toDurableTool<Params, Details, Schema extends TSchema>(
     async execute(args, api, context) {
       const agent = await api.agent(context);
       // Durable validates the shared schema; pi-schema does not infer every TypeBox kind.
-      const { content, details } = await contract.execute(args as Params, {
+      const { content, details, isError } = await contract.execute(args as Params, {
         cwd: agent.cwd ?? ".",
         signal: context.abortSignal,
         progress: (message) => api.output(message),
@@ -24,6 +24,7 @@ export function toDurableTool<Params, Details, Schema extends TSchema>(
       const json = JSON.stringify(details);
       return {
         output: content,
+        ...(isError === undefined ? {} : { isError }),
         ...(json === undefined
           ? {}
           : { details: JSON.parse(json) as ToolExecutionResult["details"] }),

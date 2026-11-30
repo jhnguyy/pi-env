@@ -14,8 +14,9 @@ const sourceOnly = (path: string) =>
   !["dist", "__tests__", "node_modules"].includes(basename(path));
 
 const extensions = [
-  { name: "notes", factory: "createNotesContract" },
-  { name: "web-context", factory: "createWebFetchContract" },
+  { name: "notes", factory: "createNotesContract", dependencies: ["effect", "typebox"] },
+  { name: "web-context", factory: "createWebFetchContract", dependencies: ["effect", "typebox"] },
+  { name: "review", factory: "createReviewContract", dependencies: ["typebox"] },
 ];
 
 it("rebundles and loads each built portable tool export without a host runtime", async () => {
@@ -39,14 +40,14 @@ it("rebundles and loads each built portable tool export without a host runtime",
   });
 
   const packages = [
-    ...extensions.map(({ name, factory }) => ({
+    ...extensions.map(({ name, factory, dependencies }) => ({
       name,
       factory,
       source: `extensions/${name}`,
       packageName: `@pi-env/${name}`,
       entry: "dist/contract.js",
       subpath: "contract",
-      dependencies: ["effect", "typebox"],
+      dependencies,
     })),
     {
       name: "pi-durable-contract",
