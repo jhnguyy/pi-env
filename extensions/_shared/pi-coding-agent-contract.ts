@@ -4,13 +4,10 @@ import type { TSchema } from "typebox";
 
 import type { ToolContract } from "./tool-contract";
 
-export type PiToolUi<Schema extends TSchema, Details = unknown> = Pick<
-  ToolDefinition<Schema, Details, any>,
-  "renderCall" | "renderResult"
->;
-export type PublicPiToolUi<Schema extends TSchema, Details = unknown> = Required<
-  PiToolUi<Schema, Details>
->;
+export type PiToolErrorResult<Params, Details> = (
+  cause: unknown,
+  params: Params,
+) => AgentToolResult<Details>;
 
 function progressResult(message: string): AgentToolResult<{ phase: string }> {
   return { content: [{ type: "text", text: message }], details: { phase: message } };
@@ -18,7 +15,7 @@ function progressResult(message: string): AgentToolResult<{ phase: string }> {
 
 export function toPiTool<Params, Details = unknown, Schema extends TSchema = TSchema>(
   contract: ToolContract<Params, Details, Schema>,
-  ui: PiToolUi<Schema, Details> = {},
+  onError?: PiToolErrorResult<Params, Details>,
 ): ToolDefinition<Schema, Details, any> {
   return {
     name: contract.name,
@@ -26,12 +23,16 @@ export function toPiTool<Params, Details = unknown, Schema extends TSchema = TSc
     description: contract.description,
     parameters: contract.parameters,
     async execute(_toolCallId, params, signal, onUpdate, ctx) {
-      return contract.execute(params, {
-        cwd: ctx.cwd,
-        signal,
-        progress: (message) => onUpdate?.(progressResult(message) as AgentToolResult<Details>),
-      });
+      try {
+        return await contract.execute(params, {
+          cwd: ctx.cwd,
+          signal,
+          progress: (message) => onUpdate?.(progressResult(message) as AgentToolResult<Details>),
+        });
+      } catch (cause) {
+        if (!onError) throw cause;
+        return onError(cause, params);
+      }
     },
-    ...ui,
   };
 }

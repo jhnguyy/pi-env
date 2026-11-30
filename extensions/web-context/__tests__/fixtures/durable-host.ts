@@ -15,21 +15,21 @@ import {
   ToolResultEntry,
 } from "@earendil-works/pi-durable";
 import type { toDurableTool as adapt } from "../../../_shared/pi-durable-contract";
-import type { createWebFetchContract as createContract } from "../../contract";
+import type { createWebFetchContract as create } from "../../contract";
 
 const require = createRequire(import.meta.url);
 for (const name of ["pi-coding-agent", "pi-tui"]) {
   assert.throws(() => require.resolve(`@earendil-works/${name}`), { code: "MODULE_NOT_FOUND" });
 }
-const { createWebFetchContract, toDurableTool } = require("./plugin.cjs") as {
-  createWebFetchContract: typeof createContract;
+const { createContract, toDurableTool } = require("./plugin.cjs") as {
+  createContract: typeof create;
   toDurableTool: typeof adapt;
 };
 
 const url = "https://example.test/docs";
 const html = "<nav>skip me</nav><p>Useful <b>text</b>.</p>";
 let requests = 0;
-const tool = createWebFetchContract(async (input, init) => {
+const tool = createContract(async (input, init) => {
   assert.equal(input.href, url);
   assert.ok(init?.signal instanceof AbortSignal);
   requests++;

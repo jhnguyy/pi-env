@@ -14,8 +14,8 @@ import {
   MemoryStorage,
   ToolResultEntry,
 } from "@earendil-works/pi-durable";
-import type * as DurableAdapter from "../../../_shared/pi-durable-contract";
-import type * as NotesContract from "../../contract";
+import type { toDurableTool as adapt } from "../../../_shared/pi-durable-contract";
+import type { createNotesContract as create } from "../../contract";
 import type * as Domain from "../../domain";
 
 const require = createRequire(import.meta.url);
@@ -27,10 +27,10 @@ assert.throws(() => require.resolve("@pi-env/notes/durable"), {
   code: "ERR_PACKAGE_PATH_NOT_EXPORTED",
 });
 
-const contractEntry = "@pi-env/notes/contract";
-const adapterEntry = "pi-env/pi-durable-contract";
-const Notes: typeof NotesContract = await import(contractEntry);
-const Durable: typeof DurableAdapter = await import(adapterEntry);
+const { createContract, toDurableTool } = require("./plugin.cjs") as {
+  createContract: typeof create;
+  toDurableTool: typeof adapt;
+};
 let reads = 0;
 const unexpected = async (): Promise<never> => {
   throw new Error("Unexpected provider operation");
@@ -62,7 +62,7 @@ const registry = createRegistry();
 registry.install(
   defineExtension({
     name: "fixture.notes",
-    tools: [Durable.toDurableTool(Notes.createNotesContract(provider), { replay: "unsafe" })],
+    tools: [toDurableTool(createContract(provider), { replay: "unsafe" })],
   }),
 );
 const context = BACKGROUND_CONTEXT;
@@ -87,4 +87,3 @@ try {
 } finally {
   await harness.close(context);
 }
-console.log("headless contract and adapter: read passed");
