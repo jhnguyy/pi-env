@@ -454,40 +454,102 @@ describe("LspClient", () => {
       }),
     );
 
-    effectIt.effect("closes a timed-out connection without removing the server's socket", () =>
-      Effect.gen(function* () {
-        const firstWritten = yield* Deferred.make<void>();
-        const retryWritten = yield* Deferred.make<void>();
-        const socketClosed = yield* Deferred.make<void>();
-        let writes = 0;
-        yield* Effect.promise(() =>
-          startMockServer((_request, socket) => {
-            writes++;
-            complete(writes === 1 ? firstWritten : retryWritten);
-            socket.once("close", () => {
-              complete(socketClosed);
-            });
-          }),
-        );
-        const client = track(new LspClient(socketPath));
-        const request = yield* client.requestEffect({ action: "status" }).pipe(Effect.forkChild);
-        yield* Deferred.await(firstWritten);
+    effectIt.effect(
+      "reports an unknown rename outcome without replaying or dropping the socket",
+      () =>
+        Effect.gen(function* () {
+          const written = yield* Deferred.make<void>();
+          let renames = 0;
+          yield* Effect.promise(() =>
+            startMockServer((request, socket) => {
+              if (request.action === "rename") {
+                if (++renames === 1)
+                  complete(written); // The daemon receives it but does not reply.
+                else
+                  socket.write(serializeResponse(errorResponse(request.id, "unexpected replay")));
+              } else if (request.action === "status") {
+                socket.write(serializeResponse(okResponse(request.id, statusResult())));
+              }
+            }),
+          );
+          const client = track(new LspClient(socketPath));
+          const rename = yield* client
+            .callEffect({
+              action: "rename",
+              path: join(tmpDir, "file.ts"),
+              line: 1,
+              character: 1,
+              newName: "renamed",
+            })
+            .pipe(Effect.flip, Effect.forkChild);
+          yield* Deferred.await(written);
+          yield* TestClock.adjust(REQUEST_TIMEOUT_MS);
 
-        yield* TestClock.adjust(REQUEST_TIMEOUT_MS);
-        yield* Deferred.await(retryWritten);
-        expect(client.pendingRequestCount).toBe(1);
+          const outcome = yield* Fiber.join(rename);
+          expect(outcome).toMatchObject({
+            _tag: "RequestOutcomeUnknownError",
+            action: "rename",
+            message: expect.stringContaining("outcome is unknown"),
+          });
+          expect(yield* client.callEffect({ action: "status" })).toMatchObject({ running: true });
+          expect(renames).toBe(1);
+          expect(serverConnections).toBe(1);
+        }),
+    );
 
-        yield* TestClock.adjust(REQUEST_TIMEOUT_MS);
-        const error = yield* Fiber.join(request).pipe(Effect.flip);
-        yield* Deferred.await(socketClosed);
+    effectIt.effect(
+      "closing a timed-out connection preserves the pending rename's unknown outcome",
+      () =>
+        Effect.gen(function* () {
+          const firstWritten = yield* Deferred.make<void>();
+          const retryWritten = yield* Deferred.make<void>();
+          const renameWritten = yield* Deferred.make<void>();
+          const socketClosed = yield* Deferred.make<void>();
+          let writes = 0;
+          yield* Effect.promise(() =>
+            startMockServer((request, socket) => {
+              if (request.action === "rename") {
+                complete(renameWritten);
+                return;
+              }
+              writes++;
+              complete(writes === 1 ? firstWritten : retryWritten);
+              socket.once("close", () => {
+                complete(socketClosed);
+              });
+            }),
+          );
+          const client = track(new LspClient(socketPath));
+          const request = yield* client.requestEffect({ action: "status" }).pipe(Effect.forkChild);
+          yield* Deferred.await(firstWritten);
 
-        expect(error).toBeInstanceOf(RequestTimeoutError);
-        expect(error.message).toBe("LSP request timed out: status");
-        expect(client.pendingRequestCount).toBe(0);
-        expect(client.activeRequestTimerCount).toBe(0);
-        expect(serverSockets.size).toBe(0);
-        expect(existsSync(socketPath)).toBe(true);
-      }),
+          yield* TestClock.adjust(REQUEST_TIMEOUT_MS);
+          yield* Deferred.await(retryWritten);
+          yield* TestClock.adjust(1);
+          const rename = yield* client
+            .requestEffect({ action: "rename" })
+            .pipe(Effect.flip, Effect.forkChild);
+          yield* Deferred.await(renameWritten);
+          expect(client.pendingRequestCount).toBe(2);
+
+          yield* TestClock.adjust(REQUEST_TIMEOUT_MS - 1);
+          const error = yield* Fiber.join(request).pipe(Effect.flip);
+          const renameError = yield* Fiber.join(rename);
+          yield* Deferred.await(socketClosed);
+
+          expect(error).toBeInstanceOf(RequestTimeoutError);
+          expect(error.message).toBe("LSP request timed out: status");
+          expect(renameError).toMatchObject({
+            _tag: "RequestOutcomeUnknownError",
+            action: "rename",
+            message: expect.stringMatching(/rename.*outcome is unknown/),
+            cause: error,
+          });
+          expect(client.pendingRequestCount).toBe(0);
+          expect(client.activeRequestTimerCount).toBe(0);
+          expect(serverSockets.size).toBe(0);
+          expect(existsSync(socketPath)).toBe(true);
+        }),
     );
   });
 

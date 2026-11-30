@@ -15,6 +15,7 @@ import { resolve } from "node:path";
 import type { Fiber } from "effect";
 import { Data, Deferred, Duration, Effect, Schedule } from "effect";
 import { resolveNodeCommand } from "../../src/process/platform.js";
+import { getActionContract } from "./action-contract";
 import {
   parseResponse,
   serializeRequest,
@@ -45,6 +46,12 @@ export class RequestTimeoutError extends Data.TaggedError("RequestTimeoutError")
   readonly message: string;
 }> {}
 
+export class RequestOutcomeUnknownError extends Data.TaggedError("RequestOutcomeUnknownError")<{
+  readonly action: DaemonRequest["action"];
+  readonly message: string;
+  readonly cause: RequestTimeoutError;
+}> {}
+
 export class ClientTransportError extends Data.TaggedError("ClientTransportError")<{
   readonly message: string;
   readonly cause?: unknown;
@@ -58,6 +65,7 @@ export type LspClientError =
   | ClientClosedError
   | ConnectionUnavailableError
   | RequestTimeoutError
+  | RequestOutcomeUnknownError
   | ClientTransportError;
 
 export type LspCallError = LspClientError | DaemonCallError;
@@ -98,6 +106,7 @@ function asClientError(cause: unknown): LspClientError {
     cause instanceof ClientClosedError ||
     cause instanceof ConnectionUnavailableError ||
     cause instanceof RequestTimeoutError ||
+    cause instanceof RequestOutcomeUnknownError ||
     cause instanceof ClientTransportError
   ) {
     return cause;
@@ -159,9 +168,24 @@ export class LspClient {
   /** Send a request to the daemon, auto-spawning if needed. */
   requestEffect(req: Omit<DaemonRequest, "id">): Effect.Effect<DaemonResponse, LspClientError> {
     const client = this;
+    const request = this.doRequestEffect(req);
+    if (req.action === "shutdown" || getActionContract(req.action).capability !== "read") {
+      // The daemon can still complete a write after this client's wait ends.
+      return request.pipe(
+        Effect.catchTag("RequestTimeoutError", (cause) =>
+          Effect.fail(
+            new RequestOutcomeUnknownError({
+              action: req.action,
+              message: `No confirmed reply for ${req.action}. The outcome is unknown; check the current state before retrying.`,
+              cause,
+            }),
+          ),
+        ),
+      );
+    }
     // A first timeout retries in isolation. Only a second timeout declares the
     // shared socket stale, because tearing it down sooner would cancel peers.
-    return this.doRequestEffect(req).pipe(
+    return request.pipe(
       Effect.catchTag("RequestTimeoutError", () => client.doRequestEffect(req)),
       Effect.catchTag("RequestTimeoutError", (error) =>
         Effect.sync(() => client.discardStaleSocket(error)).pipe(
