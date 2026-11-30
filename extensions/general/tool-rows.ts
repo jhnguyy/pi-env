@@ -278,7 +278,7 @@ function appendSection(
 export function compactToolRows(
   name: string,
   next: Parameters<ToolRendererResolver>[1],
-  groups?: ToolSummaryGroups,
+  groups: ToolSummaryGroups,
 ): ToolRenderers {
   const native = next();
   const staticCall = native?.renderCall ?? (() => new Container());
@@ -324,12 +324,12 @@ export function compactToolRows(
           theme,
         ),
       );
-      return groups?.row(context.toolCallId, component) ?? component;
+      return groups.row(context.toolCallId, component);
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);
       if (!state.interactive) return staticResult(result, options, theme, context);
-      groups?.setImageBoundary(
+      groups.setImageBoundary(
         context.toolCallId,
         result.content.some((part) => part.type === "image"),
       );

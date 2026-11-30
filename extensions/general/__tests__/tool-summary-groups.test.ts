@@ -1,4 +1,5 @@
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
 import { ToolSummaryGroups } from "../tool-summary-groups";
@@ -33,6 +34,72 @@ it("keeps assistant batches separate when native notices can intervene", async (
   await Promise.resolve();
   notices = true;
   expect(rows.map((row) => row.render(80))).toEqual([["a", "b"], [], ["c"]]);
+});
+
+it("samples notice settings once and draws each member once in a long cross-message run", () => {
+  let settingsReads = 0;
+  let draws = 0;
+  const groups = summaries(() => {
+    settingsReads++;
+    return false;
+  });
+  const ids = Array.from({ length: 512 }, (_, i) => `call-${i}`);
+  const rows = ids.map((id) => {
+    groups.observe(batch(id));
+    return groups.row(id, {
+      render() {
+        draws++;
+        return [id];
+      },
+      invalidate() {},
+    });
+  });
+  expect(rows.flatMap((row) => row.render(80))).toEqual(ids);
+  expect(draws).toBe(ids.length);
+  expect(settingsReads).toBe(1);
+});
+
+it("does not need notice settings for siblings of a single assistant message", () => {
+  const groups = summaries(() => {
+    throw new Error("Unexpected settings lookup.");
+  });
+  groups.observe(batch("a", "b"));
+  const first = groups.row("a", line("a"));
+  const second = groups.row("b", line("b"));
+  expect([first.render(80), second.render(80)]).toEqual([["a", "b"], []]);
+});
+
+it("rebuilds membership from the selected branch without pulling in abandoned calls", () => {
+  const session = SessionManager.inMemory();
+  const root = session.appendMessage(batch("a"));
+  session.appendMessage(batch("old"));
+  const groups = summaries();
+  groups.replay(session);
+  const head = groups.row("a", line("a"));
+  groups.row("old", line("old"));
+  expect(head.render(80)).toEqual(["a", "old"]);
+
+  session.branch(root);
+  session.appendMessage(batch("new"));
+  groups.replay(session);
+  const follower = groups.row("new", line("new"));
+  expect(head.render(80)).toEqual(["a", "new"]);
+  expect(follower.render(80)).toEqual([]);
+});
+
+it.each([true, false])("respects the display flag on a committed custom entry (%s)", (display) => {
+  const session = SessionManager.inMemory();
+  const groups = summaries();
+  groups.replay(session);
+  const first = batch("a");
+  groups.observe(first);
+  session.appendMessage(first);
+  session.appendCustomMessageEntry("fixture", "Turn-boundary notice", display);
+  groups.observeCommittedEntries(session);
+  groups.observe(batch("b"));
+  const a = groups.row("a", line("a"));
+  const b = groups.row("b", line("b"));
+  expect([a.render(80), b.render(80)]).toEqual(display ? [["a"], ["b"]] : [["a", "b"], []]);
 });
 
 it("does not hide or substitute rows when a later batch reuses a call ID", () => {

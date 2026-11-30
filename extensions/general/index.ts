@@ -67,8 +67,7 @@ class SessionStatus {
 export default function (
   pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings">,
 ): void {
-  const groups =
-    process.env.PI_ENV_EXPERIMENTAL_TOOL_GROUPS === "1" ? bindToolSummaryGroups(pi) : undefined;
+  const groups = bindToolSummaryGroups(pi);
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups));
 
   let status: SessionStatus | undefined;
