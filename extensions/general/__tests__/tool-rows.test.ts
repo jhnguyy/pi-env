@@ -109,6 +109,7 @@ describe("compact tool transcript", () => {
     expect(clickRow(row)?.handled).toBe(true);
     expect(text(row)).toContain("native edit call");
     expect(text(row)).toContain("native diff");
+    expect(text(row)).not.toMatch(/└─ [✓✗…] edit/);
     expect(clickRow(row)?.handled).toBe(true);
     row.updateResult({ content: [], isError: false, durationMs: 75 });
     expect(seen).toContain(false);
@@ -117,28 +118,22 @@ describe("compact tool transcript", () => {
   });
 
   it("updates a collapsed Codemode count and shows one aligned tree on expansion", () => {
-    const row = tool(
-      "codemode",
-      { code: "script" },
-      {
-        renderResult(result) {
-          const fallback = result.details?.calls?.length ? "duplicate children" : "script output";
-          return new Text(fallback, 0, 0);
-        },
-      },
-    );
+    const row = tool("codemode", { code: 'text("from script")' });
     const read = { name: "read", args: '{"path":"app.ts"}', status: "running" };
     const bash = {
       name: "bash",
       args: '{"command":"npm test"}',
       status: "error",
-      error: "exit 1",
+      error: "exit 1: test failed because the expected record was unavailable",
       durationMs: 132,
     };
     row.updateResult({ content: [], isError: false, details: { calls: [read] } }, true);
     expect(text(row)).toMatch(/… codemode +1 call$/);
     row.updateResult({
-      content: [],
+      content: [
+        { type: "text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
+        { type: "text", text: "script output" },
+      ],
       isError: false,
       durationMs: 158,
       details: { calls: [{ ...read, status: "cancelled" }, bash] },
@@ -148,9 +143,12 @@ describe("compact tool transcript", () => {
     const expanded = text(row);
     expect(expanded).toMatch(/\n {5}├─ ⊘ read +app\.ts/);
     expect(expanded).toMatch(/\n {5}└─ ✗ bash +npm test +132 ms/);
-    expect(expanded).toContain("exit 1");
-    expect(expanded).toContain("script output");
-    expect(expanded).not.toContain("duplicate children");
+    expect(expanded).toMatch(/└─ ✗ bash[^\n]*\n +exit 1/);
+    expect(expanded).toMatch(
+      /exit 1[\s\S]*\n +Script[^\n]*\n +text\("from script"\)[\s\S]*\n +Output[^\n]*\n +script output/,
+    );
+    expect(expanded).not.toMatch(/Wall time|^\s*codemode\s*$/m);
+    expect(text(row, 42)).toMatch(/\n {10}exit 1[^\n]*\n {10}\S/);
 
     for (const width of [42, defaultWidth, 100]) {
       const lines = text(row, width).split("\n");
@@ -206,7 +204,7 @@ describe("compact tool transcript", () => {
     expect(child).toMatch(/^ {8}├─/);
     expect(child.indexOf("provider/decision")).toBe(parent.indexOf("2 calls"));
     expect(visibleWidth(parent)).toBe(defaultWidth - 3);
-    expect(visibleWidth(child)).toBe(defaultWidth - 3);
+    expect(visibleWidth(child.trimEnd())).toBe(defaultWidth - 3);
     expect(lines.join("\n")).toMatch(/provider\/decision.*\n.*\$0\.01/);
     expect(lines.join("\n")).toMatch(/provider\/image.*\n.*\$0\.02/);
     expect(lines.join("\n")).toContain("Model calls: $0.03");

@@ -1,12 +1,14 @@
-import type {
-  AgentToolResult,
-  CodemodeToolDetails,
-  Theme,
-  ToolRenderers,
-  ToolRendererResolver,
+import {
+  highlightCode,
+  type AgentToolResult,
+  type CodemodeToolDetails,
+  type Theme,
+  type ToolRenderers,
+  type ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
 import {
   Container,
+  Spacer,
   Text,
   getCapabilities,
   imageFallback,
@@ -21,6 +23,7 @@ import {
   shortDescription,
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
+import { DETAIL_INSET, ToolDetailPanel } from "./tool-detail-panel";
 
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
 type RowStatus = ChildCall["status"];
@@ -78,7 +81,7 @@ interface Row {
   durationMs?: number;
 }
 
-function rowLine(row: Row, tree: string, width: number, theme: Theme): string {
+function rowLine(row: Row, tree: string, width: number, theme: Theme, origin = 0): string {
   const [role, icon] = statusStyle[row.status];
   const heading = `${theme.fg("muted", tree)}${theme.fg(role, icon)} `;
   // Anchor the grid to the viewport. Tree indentation consumes tool-name space, not argument space.
@@ -88,12 +91,11 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme): string {
   if (timeStart - toolStart < 2) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
   }
-  const argsStart = Math.min(28, Math.max(15, Math.floor(width / 3) + 4));
+  const argsStart = Math.min(28, Math.max(15, Math.floor((width + origin) / 3) + 4)) - origin;
   const argsWidth = timeStart - argsStart - 1;
   const toolEnd = argsWidth > 0 ? argsStart : timeStart;
   const tool = truncateToWidth(row.name, toolEnd - toolStart - 1, "…", true);
-  const args =
-    argsWidth > 0 ? ` ${theme.fg("muted", truncateToWidth(row.args, argsWidth, "…", true))}` : "";
+  const args = argsWidth > 0 ? ` ${truncateToWidth(row.args, argsWidth, "…", true)}` : "";
   const duration = truncateToWidth(durationText(row.durationMs), timeWidth, "…").padStart(
     timeWidth,
   );
@@ -137,21 +139,18 @@ function isChildCall(call: unknown): call is ChildCall {
   );
 }
 
-function splitCodemodeResult(result: AgentToolResult<unknown>) {
-  const { details } = result;
-  if (!isObject(details) || !Array.isArray(details.calls)) return { calls: [], body: result };
-  // Replace the native child list without changing its script output or timing.
-  return {
-    calls: details.calls.filter(isChildCall),
-    body: { ...result, details: { ...details, calls: [] } },
-  };
+function codemodeCalls(details: unknown): ChildCall[] {
+  return isObject(details) && Array.isArray(details.calls) ? details.calls.filter(isChildCall) : [];
 }
 
-function callSummary(calls: readonly ChildCall[]): string {
-  if (!calls.length) return "script";
+function callSummary(calls: readonly ChildCall[], theme: Theme): string {
+  if (!calls.length) return theme.fg("muted", "script");
   const failed = calls.filter((call) => call.status === "error").length;
   const cancelled = calls.filter((call) => call.status === "cancelled").length;
-  return `${calls.length} ${calls.length === 1 ? "call" : "calls"}${failed ? ` · ${failed} failed` : ""}${cancelled ? ` · ${cancelled} cancelled` : ""}`;
+  const parts = [theme.fg("muted", `${calls.length} ${calls.length === 1 ? "call" : "calls"}`)];
+  if (failed) parts.push(theme.fg("error", `${failed} failed`));
+  if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
+  return parts.join(theme.fg("muted", " · "));
 }
 
 function dollars(cost: number): string {
@@ -190,7 +189,7 @@ function fallbackResult(
 }
 
 function appendChildren(
-  container: Container,
+  container: ToolDetailPanel,
   calls: readonly ChildCall[],
   theme: Theme,
   outputPad: number,
@@ -200,30 +199,79 @@ function appendChildren(
   for (const [index, call] of calls.entries()) {
     const last = index === calls.length - 1;
     const branch = last ? "└─" : "├─";
-    const continuation = last ? "        " : "     │  ";
-    const row = { ...call, name: shortDescription(call.name, oneLine), args: childPreview(call) };
+    const row = {
+      ...call,
+      name: shortDescription(call.name, oneLine),
+      args: theme.fg("muted", childPreview(call)),
+    };
     container.addChild(
-      rowComponent(outputPad, (width) => rowLine(row, `     ${branch} `, width, theme)),
+      rowComponent(outputPad, (width) => rowLine(row, `${branch} `, width, theme, DETAIL_INSET)),
     );
+    const childPad = outputPad + 5;
     if (call.error) {
-      const message = displayLines(call.error).map(
-        (line) => continuation + theme.fg("error", line),
-      );
-      container.addChild(new Text(message.join("\n"), outputPad, 0));
+      const message = displayLines(call.error).map((line) => theme.fg("error", line));
+      container.addChild(new Text(message.join("\n"), childPad, 0));
     }
     if (call.cost && Number.isFinite(call.cost)) {
       priced++;
       total += call.cost;
-      container.addChild(
-        new Text(continuation + theme.fg("muted", dollars(call.cost)), outputPad, 0),
-      );
+      container.addChild(new Text(theme.fg("muted", dollars(call.cost)), childPad, 0));
     }
   }
   if (priced > 1) {
-    container.addChild(
-      new Text(theme.fg("muted", `    Model calls: ${dollars(total)}`), outputPad, 0),
-    );
+    container.addChild(new Text(theme.fg("muted", `Model calls: ${dollars(total)}`), outputPad, 0));
   }
+}
+
+// Codemode returns this envelope as a distinct text block; the compact row already shows its status and time.
+const codemodeHeader = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/u;
+
+function renderCodemodeDetails(
+  calls: readonly ChildCall[],
+  result: AgentToolResult<unknown>,
+  theme: Theme,
+  context: NativeToolRenderContext,
+): ToolDetailPanel {
+  const panel = new ToolDetailPanel(theme, context);
+  appendChildren(panel, calls, theme, context.outputPad);
+  const args: unknown = context.args;
+  const script =
+    isObject(args) && typeof args.code === "string"
+      ? displayLines(args.code).join("\n").trimEnd()
+      : "";
+  if (script)
+    appendSection(
+      panel,
+      "Script",
+      highlightCode(script, "javascript").join("\n"),
+      theme,
+      context.outputPad,
+    );
+  const [first, ...rest] = result.content;
+  const content = first?.type === "text" && codemodeHeader.test(first.text) ? rest : result.content;
+  const output = fallbackOutput({ ...result, content }, context.showImages).trimEnd();
+  if (output)
+    appendSection(
+      panel,
+      "Output",
+      theme.fg(context.isError ? "error" : "toolOutput", output),
+      theme,
+      context.outputPad,
+    );
+  return panel;
+}
+
+function appendSection(
+  panel: ToolDetailPanel,
+  label: string,
+  text: string,
+  theme: Theme,
+  outputPad: number,
+): void {
+  if (panel.children.length) panel.addChild(new Spacer(1));
+  const inset = outputPad + 2;
+  panel.addChild(new Text(theme.fg("toolTitle", theme.bold(label)), inset, 0));
+  panel.addChild(new Text(text, inset, 0));
 }
 
 export const compactToolRows: ToolRendererResolver = (name, next) => {
@@ -241,6 +289,17 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
       state.interactive ??= !context.executionStarted;
       if (!state.interactive) return staticCall(args, theme, context);
 
+      // The native expanded view owns both its heading and any call/result coordination.
+      if (!codemode && context.expanded && native?.renderCall) {
+        const panel = new ToolDetailPanel(theme, context);
+        state.nativeCall = native.renderCall(args, theme, {
+          ...context,
+          lastComponent: state.nativeCall,
+        });
+        panel.addChild(state.nativeCall);
+        return panel;
+      }
+
       const summary = codemode ? undefined : readToolCallSummary(native?.renderCall, args);
       const preview =
         summary === undefined ? argumentPreview(name, args) : shortDescription(summary, oneLine);
@@ -251,7 +310,9 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
           rowLine(
             {
               name: toolName,
-              args: codemode ? (state.summary ?? "script") : preview,
+              args: codemode
+                ? (state.summary ?? theme.fg("muted", "script"))
+                : theme.fg("muted", preview),
               status: context.isPartial ? "running" : context.isError ? "error" : "ok",
               durationMs: context.durationMs,
             },
@@ -261,38 +322,36 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
           ),
         ),
       );
-      if (context.expanded && native?.renderCall) {
-        state.nativeCall = native.renderCall(args, theme, {
-          ...context,
-          lastComponent: state.nativeCall,
-        });
-        result.addChild(state.nativeCall);
-      }
       return result;
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);
       if (!state.interactive) return staticResult(result, options, theme, context);
 
-      const { calls, body } = codemode ? splitCodemodeResult(result) : { calls: [], body: result };
-      state.summary = codemode ? callSummary(calls) : undefined;
-      const container = new Container();
-      if (options.expanded) appendChildren(container, calls, theme, context.outputPad);
+      if (codemode) {
+        const calls = codemodeCalls(result.details);
+        state.summary = callSummary(calls, theme);
+        return options.expanded
+          ? renderCodemodeDetails(calls, result, theme, context)
+          : new Container();
+      }
+
+      const panel = new ToolDetailPanel(theme, context);
 
       // An opened native renderer may have started a timer. Forward completion even if closed.
       if (
         native?.renderResult &&
         (options.expanded || (!options.isPartial && state.nativeResult))
       ) {
-        state.nativeResult = native.renderResult(body, options, theme, {
+        state.nativeResult = native.renderResult(result, options, theme, {
           ...context,
           lastComponent: state.nativeResult,
         });
-        if (options.expanded) container.addChild(state.nativeResult);
+        if (options.expanded) panel.addChild(state.nativeResult);
       } else if (options.expanded) {
-        container.addChild(fallbackResult(result, theme, context));
+        panel.addChild(fallbackResult(result, theme, context));
       }
-      return container;
+      return panel;
     },
   };
   return renderers;
