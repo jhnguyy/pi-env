@@ -8,14 +8,16 @@ import type {
 import {
   Container,
   Text,
+  getCapabilities,
+  imageFallback,
   replaceControlCharacters,
   stripTerminalSequences,
   truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
 import {
+  readToolCallSummary,
   shortDescription,
-  toolResultText,
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
 
@@ -61,6 +63,9 @@ function argumentPreview(name: string, args: unknown): string {
 
 function childPreview(call: ChildCall): string {
   if (!call.args) return "";
+  if (call.name === "models.classify" || call.name === "models.generateImages") {
+    return singleLine(call.args);
+  }
   try {
     const args: unknown = JSON.parse(call.args);
     return argumentPreview(call.name, args);
@@ -106,11 +111,18 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme): string {
   return `${heading}${theme.fg("toolTitle", tool)}${args} ${theme.fg("dim", duration)}`;
 }
 
-function rowComponent(line: (width: number) => string): Component {
-  return { render: (width) => [line(width)], invalidate() {} };
+function rowComponent(outputPad: number, line: (width: number) => string): Component {
+  return {
+    render(width) {
+      const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
+      return [" ".repeat(pad) + line(width - 2 * pad)];
+    },
+    invalidate() {},
+  };
 }
 
 interface RowState {
+  interactive?: boolean;
   summary?: string;
   nativeCall?: Component;
   nativeResult?: Component;
@@ -153,42 +165,99 @@ function callSummary(calls: readonly ChildCall[]): string {
   return `${calls.length} ${calls.length === 1 ? "call" : "calls"}${failed ? ` · ${failed} failed` : ""}${cancelled ? ` · ${cancelled} cancelled` : ""}`;
 }
 
-function appendChildren(container: Container, calls: readonly ChildCall[], theme: Theme): void {
-  let cost = 0;
+function dollars(cost: number): string {
+  return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
+}
+
+function displayLines(text: string): string[] {
+  return stripTerminalSequences(text)
+    .replace(/\r/g, "")
+    .replace(/\t/g, "   ")
+    .split("\n")
+    .map(replaceControlCharacters);
+}
+
+function fallbackOutput(result: AgentToolResult<unknown>, showImages: boolean): string {
+  const imagesVisible = showImages && Boolean(getCapabilities().images);
+  return result.content
+    .flatMap((part) => {
+      if (part.type === "text") return displayLines(part.text);
+      if (part.type === "image" && (!imagesVisible || !part.data || !part.mimeType)) {
+        const mimeType = singleLine(part.mimeType ?? "") || "image/unknown";
+        return [imageFallback(mimeType)];
+      }
+      return [];
+    })
+    .join("\n");
+}
+
+function fallbackResult(
+  result: AgentToolResult<unknown>,
+  theme: Theme,
+  context: NativeToolRenderContext,
+): Component {
+  const text = fallbackOutput(result, context.showImages);
+  return new Text(theme.fg(context.isError ? "error" : "toolOutput", text), context.outputPad, 0);
+}
+
+function appendChildren(
+  container: Container,
+  calls: readonly ChildCall[],
+  theme: Theme,
+  outputPad: number,
+): void {
+  let priced = 0;
+  let total = 0;
   for (const [index, call] of calls.entries()) {
     const last = index === calls.length - 1;
     const branch = last ? "└─" : "├─";
     const continuation = last ? "        " : "     │  ";
-    const args = childPreview(call);
-    const row = { ...call, name: singleLine(call.name), args };
-    container.addChild(rowComponent((width) => rowLine(row, `     ${branch} `, width, theme)));
+    const row = { ...call, name: singleLine(call.name), args: childPreview(call) };
+    container.addChild(
+      rowComponent(outputPad, (width) => rowLine(row, `     ${branch} `, width, theme)),
+    );
     if (call.error) {
-      const message = stripTerminalSequences(call.error).split("\n").map(replaceControlCharacters);
+      const message = displayLines(call.error).map(
+        (line) => continuation + theme.fg("error", line),
+      );
+      container.addChild(new Text(message.join("\n"), outputPad, 0));
+    }
+    if (call.cost && Number.isFinite(call.cost)) {
+      priced++;
+      total += call.cost;
       container.addChild(
-        new Text(message.map((line) => continuation + theme.fg("error", line)).join("\n"), 0, 0),
+        new Text(continuation + theme.fg("muted", dollars(call.cost)), outputPad, 0),
       );
     }
-    if (call.cost) cost += call.cost;
   }
-  if (cost) {
-    const dollars = cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2);
-    container.addChild(new Text(theme.fg("muted", `    Model calls: $${dollars}`), 0, 0));
+  if (priced > 1) {
+    container.addChild(
+      new Text(theme.fg("muted", `    Model calls: ${dollars(total)}`), outputPad, 0),
+    );
   }
 }
 
 export const compactToolRows: ToolRendererResolver = (name, next) => {
   const native = next();
+  const staticCall = native?.renderCall ?? (() => new Container());
+  const staticResult = native?.renderResult ?? (() => new Container());
   const toolName = singleLine(name);
   const codemode = name === "codemode";
   const renderers: ToolRenderers = {
     renderShell: "self",
     renderCall(args, theme, context) {
       const state = rowState(context);
-      const preview = codemode ? "" : argumentPreview(name, args);
+      // Pi creates a TUI row before execution starts, including rows reconstructed on resume.
+      // Static export instead starts with an already-executing context and renders each slot separately.
+      state.interactive ??= !context.executionStarted;
+      if (!state.interactive) return staticCall(args, theme, context);
+
+      const summary = codemode ? undefined : readToolCallSummary(native?.renderCall, args);
+      const preview = summary === undefined ? argumentPreview(name, args) : singleLine(summary);
       const result = new Container();
       // Pi calls renderCall before renderResult. Read the child snapshot at layout time.
       result.addChild(
-        rowComponent((width) =>
+        rowComponent(context.outputPad, (width) =>
           rowLine(
             {
               name: toolName,
@@ -213,10 +282,12 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);
+      if (!state.interactive) return staticResult(result, options, theme, context);
+
       const { calls, body } = codemode ? splitCodemodeResult(result) : { calls: [], body: result };
       state.summary = codemode ? callSummary(calls) : undefined;
       const container = new Container();
-      if (options.expanded) appendChildren(container, calls, theme);
+      if (options.expanded) appendChildren(container, calls, theme, context.outputPad);
 
       // An opened native renderer may have started a timer. Forward completion even if closed.
       if (
@@ -229,11 +300,7 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
         });
         if (options.expanded) container.addChild(state.nativeResult);
       } else if (options.expanded) {
-        const text = toolResultText(result);
-        if (text)
-          container.addChild(
-            new Text(theme.fg(context.isError ? "error" : "toolOutput", text), 0, 0),
-          );
+        container.addChild(fallbackResult(result, theme, context));
       }
       return container;
     },

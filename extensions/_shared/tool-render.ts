@@ -114,6 +114,32 @@ export function renderCompactToolCall(
   return new WidthBoundedText(compact ? `${header} ${theme.fg("muted", compact)}` : header);
 }
 
+// The renderer callback crosses independently bundled extensions; the symbol identifies its capability.
+const toolCallSummary = Symbol.for("pi-env.tool-call-summary");
+
+export function compactToolCallRenderer<Args>(
+  name: string,
+  summarize: (args: Args) => string | undefined,
+): (args: Args, theme: ToolRenderTheme) => Component {
+  return Object.assign(
+    (args: Args, theme: ToolRenderTheme) => renderCompactToolCall(name, summarize(args), theme),
+    { [toolCallSummary]: summarize },
+  );
+}
+
+export function readToolCallSummary(renderer: unknown, args: unknown): string | undefined {
+  if (typeof renderer !== "function" || !(toolCallSummary in renderer)) return undefined;
+  const summarize = renderer[toolCallSummary];
+  if (typeof summarize !== "function") return undefined;
+  try {
+    const summary: unknown = summarize(args);
+    return typeof summary === "string" ? summary : undefined;
+  } catch {
+    // Streamed argument objects can be incomplete before the tool schema validates them.
+    return undefined;
+  }
+}
+
 /** Default text-result renderer for public tools without a domain-specific result view. */
 export function renderTextToolResult(
   name: string,

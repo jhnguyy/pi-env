@@ -8,11 +8,17 @@ import {
 import { Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { componentText } from "../../__tests__/rendering";
+import { compactToolCallRenderer } from "../../_shared/tool-render";
 import general from "../index";
 
 const defaultWidth = 74;
 
-function tool(name: string, args: unknown, native?: ToolRenderers): ToolExecutionComponent {
+function tool(
+  name: string,
+  args: unknown,
+  native?: ToolRenderers,
+  outputPad = 0,
+): ToolExecutionComponent {
   let resolver: ToolRendererResolver | undefined;
   general({
     on() {},
@@ -25,7 +31,7 @@ function tool(name: string, args: unknown, native?: ToolRenderers): ToolExecutio
     name,
     "call-1",
     args,
-    { showImages: false },
+    { showImages: false, outputPad },
     resolver?.(name, () => native),
     tui,
     "/fixture",
@@ -154,6 +160,72 @@ describe("compact tool transcript", () => {
       expect(visibleWidth(parent)).toBe(width);
       expect(visibleWidth(child)).toBe(width);
     }
+  });
+
+  it("uses a registered tool's summary without calling its expanded renderer", () => {
+    const renderCall = compactToolCallRenderer("custom", (args: unknown) =>
+      (args as { checks: string[] }).checks.join(" + "),
+    );
+    const row = tool("custom", { checks: ["types", "dependencies"] }, { renderCall });
+    expect(text(row)).toContain("types + dependencies");
+    row.updateArgs({ checks: null });
+    expect(text(row)).toMatch(/… custom +checks$/);
+  });
+
+  it("keeps model identities and costs aligned with the padded tree", () => {
+    const row = tool("codemode", {}, undefined, 3);
+    row.updateResult({
+      content: [],
+      isError: false,
+      durationMs: 20,
+      details: {
+        calls: [
+          {
+            name: "models.classify",
+            args: "provider/decision",
+            status: "ok",
+            durationMs: 8,
+            cost: 0.01,
+          },
+          {
+            name: "models.generateImages",
+            args: "provider/image",
+            status: "ok",
+            durationMs: 15,
+            cost: 0.02,
+          },
+        ],
+      },
+    });
+    row.setExpanded(true);
+    const lines = text(row).split("\n");
+    const parent = lines.find((line) => line.includes("20 ms"))!;
+    const child = lines.find((line) => line.includes("8 ms"))!;
+    expect(parent).toMatch(/^ {5}└─/);
+    expect(child).toMatch(/^ {8}├─/);
+    expect(child.indexOf("provider/decision")).toBe(parent.indexOf("2 calls"));
+    expect(visibleWidth(parent)).toBe(defaultWidth - 3);
+    expect(visibleWidth(child)).toBe(defaultWidth - 3);
+    expect(lines.join("\n")).toMatch(/provider\/decision.*\n.*\$0\.01/);
+    expect(lines.join("\n")).toMatch(/provider\/image.*\n.*\$0\.02/);
+    expect(lines.join("\n")).toContain("Model calls: $0.03");
+  });
+
+  it("shows an image placeholder and sanitizes control-bearing fallback output", () => {
+    const row = tool("custom", {});
+    row.setExpanded(true);
+    row.updateResult({
+      content: [{ type: "image", mimeType: "image/png\u001b[2J\u0000", data: "aW1hZ2U=" }],
+      isError: false,
+    });
+    expect(text(row)).toMatch(/image\/png/);
+    expect(row.render(defaultWidth).join("\n")).not.toMatch(/[\u0000]|\u001b\[2J/u);
+    row.updateResult({
+      content: [{ type: "text", text: "before\u001b[2J\u0000after" }],
+      isError: false,
+    });
+    expect(text(row)).toContain("before after");
+    expect(row.render(defaultWidth).join("\n")).not.toMatch(/[\u0000]|\u001b\[2J/u);
   });
 
   it("shows a historical or unknown tool without dumping opaque arguments", () => {

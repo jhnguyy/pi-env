@@ -4,7 +4,7 @@ import { truncateHead, type ExtensionAPI } from "@earendil-works/pi-coding-agent
 import { Type, type Static } from "typebox";
 import {
   registerPublicTool,
-  renderCompactToolCall,
+  compactToolCallRenderer,
   renderTextToolResult,
   type PublicPiToolDefinition,
 } from "../_shared/tool-render";
@@ -150,12 +150,11 @@ export function createAnalyzeTool(
       const compact = compactResult(result, params.max_findings ?? 25);
       return { content: [{ type: "text", text: compact.text }], details: compact.details };
     },
-    renderCall: (params, theme) =>
-      renderCompactToolCall(
-        "analyze",
+    renderCall: compactToolCallRenderer<AnalyzeToolInput>(
+      "analyze",
+      (params) =>
         `${params.scope ?? ScopeMode.Diff}: ${(params.checks ?? []).join(", ") || "checks required"}`,
-        theme,
-      ),
+    ),
     renderResult: (result, options, theme, context) =>
       renderTextToolResult("analyze", result, options, theme, context),
   };
