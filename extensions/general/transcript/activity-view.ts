@@ -62,10 +62,10 @@ function countWork(layout: AssistantLayout): WorkCounts {
   return counts;
 }
 
-type View = { active: number; updates: WeakSet<Component>; refresh: () => void };
+type View = { active: number; disclosed: WeakSet<Component>; refresh: () => void };
 
 function compactBlock(
-  { name, text, start, end, child, folded }: NativeBlock,
+  { name, text, start, end, child, thinking }: NativeBlock,
   streaming: boolean | undefined,
   outputPad: number,
   theme: Theme,
@@ -74,7 +74,9 @@ function compactBlock(
   const args = theme.fg("muted", shortDescription(text, { oneLine: true, limit: 300 }));
   const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
   const header = summaryRow(() => ({ status, name, args }), ROOT_BRANCH, outputPad, theme);
-  const open = name === "thinking" ? !folded : view.updates.has(child);
+  // Native thinking may already contain Markdown. Compact disclosure need not change Pi's setting.
+  const key = thinking?.body ?? child;
+  const open = thinking?.nativeDisclosure ? !thinking.folded : view.disclosed.has(key);
   return new MouseRegion(
     {
       render: (width) =>
@@ -83,15 +85,15 @@ function compactBlock(
     },
     (event) => {
       if (event.type !== "click" || event.button !== "left") return;
-      if (name === "thinking") {
+      if (thinking?.nativeDisclosure) {
         return child.handleMouse?.({
           ...event,
           y: Math.max(0, event.y - 1),
           height: Math.max(1, event.height - 1),
         });
       }
-      if (open) view.updates.delete(child);
-      else view.updates.add(child);
+      if (open) view.disclosed.delete(key);
+      else view.disclosed.add(key);
       view.refresh();
       return { handled: true };
     },
@@ -170,7 +172,9 @@ function denseRow(row: Component, paint = (width: number) => row.render(width)):
 }
 
 /** Report ownership only while the host paints an activity projection. */
-export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => boolean {
+export function bindActivityTranscript(
+  pi: Pick<ExtensionAPI, "on" | "getSettings">,
+): () => boolean {
   const widget = "pi-env-activity-transcript";
   type Binding = { host: NonNullable<ReturnType<typeof attachActivityHost>>; view: View };
   let current: Binding | undefined;
@@ -205,7 +209,11 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
     ctx.ui.setWidget(widget, (tui, theme) => {
       const opened = new WeakSet<Component>();
       const denseTools = new WeakMap<Component, Component>();
-      const view: View = { active: -1, updates: new WeakSet(), refresh: () => tui.requestRender() };
+      const view: View = {
+        active: -1,
+        disclosed: new WeakSet(),
+        refresh: () => tui.requestRender(),
+      };
       const showTool = (row: Component) => {
         const existing = denseTools.get(row);
         if (existing) return existing;
@@ -217,6 +225,7 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
         tui,
         () => !ctx.ui.getToolsExpanded(),
         (native) => {
+          const gutter = pi.getSettings().outputPad === 0 ? "" : " ";
           const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
             const type = kind(row);
             const a = assistant(row);
@@ -247,7 +256,7 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
                 render: (width) => [
                   theme.fg(
                     "accent",
-                    truncateToWidth(`   ${open ? "▾" : "▸"} Work · ${slot.summary}`, width),
+                    truncateToWidth(`${gutter}${open ? "▾" : "▸"} Work · ${slot.summary}`, width),
                   ),
                 ],
                 invalidate() {},

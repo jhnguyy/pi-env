@@ -24,6 +24,7 @@ const theme = { fg: (_color: string, text: string) => text } as Theme;
 function transcriptHarness() {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
   const isPainting = bindActivityTranscript({
+    getSettings: () => ({}),
     on(event: string, handler: unknown) {
       listeners.set(event, handler as (...args: unknown[]) => unknown);
       return () => listeners.delete(event);
@@ -79,17 +80,23 @@ it("moves live final-message thinking into completed work without folding the an
   const thought = fauxThinking(`${"Preliminary reasoning. ".repeat(8)}\n\nFinal thought detail.`);
   const answer = fauxText("**Fixture answer** remains native.");
   const complete = fauxAssistantMessage([thought, answer]);
-  const row = new AssistantMessageComponent(undefined, true);
+  const row = new AssistantMessageComponent(undefined, false);
   const live = transcript(row);
   row.updateContent(fauxAssistantMessage(thought), true);
   live.thinkingStarted();
   expect(live.text()).toContain("└─ … thinking");
+  expect(live.text()).not.toContain("Final thought detail.");
   row.updateContent(complete, false);
 
   expect(live.text()).toMatch(/Work · 1 thought[\s\S]*Fixture answer remains native\./);
   expect(live.text()).not.toContain("Final thought detail.");
   live.click("Work · 1 thought");
   expect(live.text()).toContain("✓ thinking");
+  expect(live.text()).not.toContain("Final thought detail.");
+  live.click("✓ thinking");
+  expect(live.text()).toContain("Final thought detail.");
+  live.click("✓ thinking");
+  expect(live.text()).not.toContain("Final thought detail.");
 });
 
 it("does not fold unanswered work into the answer to a skill-only request", () => {
