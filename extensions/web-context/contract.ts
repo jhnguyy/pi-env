@@ -229,6 +229,9 @@ function transformFetchedText(
   mode: WebFetchMode,
 ): string {
   const lowerContentType = contentType?.toLowerCase() ?? "";
+  const mediaType = lowerContentType.split(";", 1)[0].trim();
+  // Formatting through JavaScript numbers can change the response's JSON values.
+  if (mediaType.endsWith("/json") || mediaType.endsWith("+json")) return text;
   switch (mode) {
     case WebFetchMode.Raw:
       return text;
@@ -247,12 +250,11 @@ function transformFetchedBodyText(text: string, lowerContentType: string): strin
     lowerContentType.includes("atom")
   )
     return extractXmlText(text);
-  if (lowerContentType.includes("json")) return compactJsonText(text);
   return normalizeWhitespace(text);
 }
 
 function extractMetadata(text: string, contentType: string): string {
-  if (!contentType.includes("html")) return compactJsonText(text);
+  if (!contentType.includes("html")) return text;
   const title = firstMatch(text, /<title[^>]*>([\s\S]*?)<\/title>/i);
   const description = firstMatch(
     text,
@@ -307,14 +309,6 @@ function extractXmlText(xml: string): string {
         .replace(/<[^>]+>/g, " "),
     ),
   );
-}
-
-function compactJsonText(text: string): string {
-  try {
-    return JSON.stringify(JSON.parse(text), null, 2);
-  } catch {
-    return normalizeWhitespace(text);
-  }
 }
 
 function extractLinks(html: string): Array<{ text: string; href: string }> {
