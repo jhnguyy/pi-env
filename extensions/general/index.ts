@@ -70,8 +70,10 @@ export default function (
   pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings">,
 ): void {
   const live = bindLiveToolTail(pi);
-  const paintingActivity = bindActivityTranscript(pi);
-  const groups = bindToolSummaryGroups(pi, (id) => paintingActivity() || live.ownsRow(id));
+  const groups = bindToolSummaryGroups(pi, {
+    projecting: bindActivityTranscript(pi),
+    separateRow: (id) => live.ownsRow(id),
+  });
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups, live));
 
   let status: SessionStatus | undefined;

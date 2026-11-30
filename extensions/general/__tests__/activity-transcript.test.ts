@@ -101,10 +101,7 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
 it("retries a failed projection with normal tool grouping restored", () => {
   const render = (line: string) => ({ render: () => [line], invalidate() {} });
   let isPainting = () => false;
-  const groups = new ToolSummaryGroups(
-    () => false,
-    () => isPainting(),
-  );
+  const groups = new ToolSummaryGroups(() => false, { projecting: () => isPainting() });
   groups.setExpansionSource(() => false);
   groups.observe(
     fauxAssistantMessage(

@@ -10,6 +10,10 @@ type Message = MessageEndEvent["message"];
 type Membership = { run: string[]; index: number; batch: { start: number; end: number } };
 type Summary = { component: Component; hasImage: boolean };
 type VisibleNotices = () => boolean;
+type RowPlacement = {
+  separateRow?: (id: string) => boolean;
+  projecting?: () => boolean;
+};
 const EMPTY_ROWS: readonly string[] = [];
 type SessionHistory = Pick<
   ExtensionContext["sessionManager"],
@@ -43,7 +47,7 @@ export class ToolSummaryGroups {
 
   constructor(
     private readonly visibleNotices: VisibleNotices,
-    private readonly separateRow: (id: string) => boolean = () => false,
+    private readonly placement: RowPlacement = {},
   ) {}
 
   setExpansionSource(expanded: () => boolean): void {
@@ -122,13 +126,18 @@ export class ToolSummaryGroups {
 
   row(id: string, component: Component): Component {
     this.summaries.set(id, { component, hasImage: this.summaries.get(id)?.hasImage ?? false });
+    let projected = false;
     return new MouseRegion(
       {
-        render: (width) => this.render(id, component, width),
+        render: (width) => {
+          projected = this.placement.projecting?.() === true;
+          return projected ? component.render(width) : this.render(id, component, width);
+        },
         invalidate: () => component.invalidate(),
       },
+      // A projected row represents one call. Let Pi handle clicks after that frame has painted.
       (event) =>
-        !this.expanded() && event.type === "click" && event.button === "left"
+        !projected && !this.expanded() && event.type === "click" && event.button === "left"
           ? { handled: true }
           : undefined,
     );
@@ -165,7 +174,7 @@ export class ToolSummaryGroups {
   }
 
   private groupable(id: string): Summary | undefined {
-    if (this.ambiguousIds.has(id) || this.separateRow(id)) return undefined;
+    if (this.ambiguousIds.has(id) || this.placement.separateRow?.(id)) return undefined;
     const summary = this.summaries.get(id);
     return summary?.hasImage ? undefined : summary;
   }
@@ -173,7 +182,7 @@ export class ToolSummaryGroups {
 
 export function bindToolSummaryGroups(
   pi: Pick<ExtensionAPI, "on" | "getSettings">,
-  separateRow: (id: string) => boolean,
+  placement: RowPlacement,
 ): ToolSummaryGroups {
   const groups = new ToolSummaryGroups(() => {
     const notices = pi.getSettings().notices;
@@ -182,7 +191,7 @@ export function bindToolSummaryGroups(
       notices?.cacheWarming === true ||
       notices?.reasoningDrops === true
     );
-  }, separateRow);
+  }, placement);
   let interactive = false;
   pi.on("session_start", (_event, ctx) => {
     interactive = ctx.mode === "tui";

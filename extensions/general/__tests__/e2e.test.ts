@@ -166,7 +166,7 @@ it("routes native direct and nested tool progress into inline rows and regroups 
   }
 });
 
-it("opens restored thinking independently of the native answer in the bundled fullscreen CLI", async () => {
+it("opens restored thinking and tool rows independently in the bundled fullscreen CLI", async () => {
   const { root, command, waitFor } = isolatedTmux("pi-activity-e2e-");
   const target = "activity";
   const agent = join(root, "agent");
@@ -177,6 +177,23 @@ it("opens restored thinking independently of the native answer in the bundled fu
   );
   const session = SessionManager.create(root, join(root, "sessions"));
   session.appendMessage({ role: "user", content: "Synthetic request", timestamp: Date.now() });
+  const fixtures = ["first", "second"];
+  session.appendMessage(
+    fauxAssistantMessage(
+      fixtures.map((id) => fauxToolCall("bash", { command: `printf '${id} fixture'` }, { id })),
+      { stopReason: "toolUse" },
+    ),
+  );
+  for (const id of fixtures) {
+    session.appendMessage({
+      role: "toolResult",
+      toolCallId: id,
+      toolName: "bash",
+      content: [{ type: "text", text: `Saved output: ${id}.` }],
+      isError: false,
+      timestamp: Date.now(),
+    });
+  }
   session.appendMessage(
     fauxAssistantMessage([
       fauxThinking(`${"A synthetic thought. ".repeat(10)}\n\nRestored thinking detail.`),
@@ -225,12 +242,19 @@ it("opens restored thinking independently of the native answer in the bundled fu
     expect(row).toBeGreaterThan(0);
     command("send-keys", "-t", target, "-l", `\x1b[<0;8;${row}M\x1b[<0;8;${row}m`);
   };
-  const folded = await waitFor(target, (screen) => screen.includes("▸ Work · 1 thought"));
+  const folded = await waitFor(target, (screen) => screen.includes("▸ Work · 2 tools · 1 thought"));
   expect(folded).toContain("The fixture answer stays visible.");
   expect(folded).not.toContain("Restored thinking detail.");
-  click(folded, "Work · 1 thought");
+  click(folded, "Work · 2 tools");
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
   expect(detail).toMatch(/Restored thinking detail\.[\s\S]+The fixture answer stays visible\./);
+  click(detail, "first fixture");
+  const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
+  expect(tool).not.toContain("Saved output: second.");
+  expect(tool).toContain("▾ Work · 2 tools");
+  click(tool, "Saved output: first.");
+  const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
+  expect(closed).toContain("Restored thinking detail.");
 });
