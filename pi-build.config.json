@@ -34,6 +34,13 @@
         "outfile": "dist/cli.js"
       }
     ],
+    "web-context": [
+      {
+        "entry": "contract.ts",
+        "outfile": "dist/contract.js",
+        "banner": false
+      }
+    ],
     "notes": [
       {
         "entry": "contract.ts",

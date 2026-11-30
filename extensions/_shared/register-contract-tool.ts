@@ -9,33 +9,22 @@ interface PiRegistrationHost {
   registerTool(tool: ToolDefinition<any, any, any>): void;
 }
 
-type PiOnlyOptions<Schema extends TSchema, Details> = CodingAgentContract.PublicPiToolUi<
-  Schema,
-  Details
-> & {
-  promptSnippet?: string;
-  promptGuidelines?: string[];
-  exposure?: ToolDefinition["exposure"];
-  namespace?: ToolDefinition["namespace"];
-};
+type PiOnlyOptions<Schema extends TSchema, Details> = Pick<
+  ToolRender.PublicPiToolDefinition<Schema, Details>,
+  "renderCall" | "renderResult" | "promptSnippet" | "promptGuidelines" | "exposure" | "namespace"
+>;
 
 export function registerContractTool<Params, Details = unknown, Schema extends TSchema = TSchema>(
   pi: PiRegistrationHost,
   options: {
     contract: ToolContract<Params, Details, Schema>;
     piOptions: PiOnlyOptions<Schema, Details>;
+    onError?: CodingAgentContract.PiToolErrorResult<Params, Details>;
   },
 ): void {
-  const { contract, piOptions } = options;
-  const piTool: ToolRender.PublicPiToolDefinition<Schema, Details, any> = {
-    ...CodingAgentContract.toPiTool(contract, piOptions),
-    promptSnippet: piOptions.promptSnippet,
-    promptGuidelines: piOptions.promptGuidelines,
-    exposure: piOptions.exposure,
-    namespace: piOptions.namespace,
-    renderCall: piOptions.renderCall,
-    renderResult: piOptions.renderResult,
-  };
-
-  ToolRender.registerPublicTool(pi, piTool);
+  const { contract, piOptions, onError } = options;
+  ToolRender.registerPublicTool(pi, {
+    ...CodingAgentContract.toPiTool(contract, onError),
+    ...piOptions,
+  });
 }
