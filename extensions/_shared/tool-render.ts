@@ -96,6 +96,14 @@ export function registerPublicTool<Schema extends TSchema, Details = unknown, St
   return tool;
 }
 
+export function displayToolTextLines(text: string): string[] {
+  return stripTerminalSequences(text)
+    .replace(/\r/g, "")
+    .replace(/\t/g, "   ")
+    .split("\n")
+    .map(replaceControlCharacters);
+}
+
 export function toolResultText(result: AgentToolResult<unknown>): string {
   return result.content
     .filter((part): part is Extract<typeof part, { type: "text" }> => part.type === "text")

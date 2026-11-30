@@ -7,23 +7,24 @@ import {
   type ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
 import {
-  Container,
   Spacer,
   Text,
   getCapabilities,
   imageFallback,
-  replaceControlCharacters,
-  stripTerminalSequences,
   truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
+import { Schema } from "effect";
 import { isObject } from "../_shared/object";
 import {
+  displayToolTextLines,
   readToolCallSummary,
   shortDescription,
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
+import type { LiveToolTail } from "./live-tool-tail";
 import { DETAIL_INSET, ToolDetailPanel } from "./tool-detail-panel";
+import type { ToolSummaryGroups } from "./tool-summary-groups";
 
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
 type RowStatus = ChildCall["status"];
@@ -36,6 +37,7 @@ const statusStyle = {
 } as const satisfies Record<RowStatus, readonly [string, string]>;
 
 const oneLine = { oneLine: true } as const;
+const empty: Component = { render: () => [], invalidate() {} };
 
 function argumentPreview(name: string, fields: unknown): string {
   if (!isObject(fields)) return "";
@@ -102,11 +104,17 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme, origin = 0
   return `${heading}${theme.fg("toolTitle", tool)}${args} ${theme.fg("dim", duration)}`;
 }
 
-function rowComponent(outputPad: number, line: (width: number) => string): Component {
+function summaryRow(
+  row: () => Row,
+  tree: string,
+  outputPad: number,
+  theme: Theme,
+  inset = 0,
+): Component {
   return {
     render(width) {
       const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
-      return [" ".repeat(pad) + line(width - 2 * pad)];
+      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme, inset)];
     },
     invalidate() {},
   };
@@ -126,18 +134,16 @@ function rowState(context: NativeToolRenderContext): RowState {
   return (state[compactState] ??= {});
 }
 
-function isChildCall(call: unknown): call is ChildCall {
-  return (
-    isObject(call) &&
-    typeof call.name === "string" &&
-    typeof call.args === "string" &&
-    typeof call.status === "string" &&
-    Object.hasOwn(statusStyle, call.status) &&
-    (call.durationMs === undefined || typeof call.durationMs === "number") &&
-    (call.error === undefined || typeof call.error === "string") &&
-    (call.cost === undefined || typeof call.cost === "number")
-  );
-}
+const isChildCall: (call: unknown) => call is ChildCall = Schema.is(
+  Schema.Struct({
+    name: Schema.String,
+    args: Schema.String,
+    status: Schema.Literals(["running", "ok", "error", "cancelled"]),
+    durationMs: Schema.optional(Schema.Number),
+    error: Schema.optional(Schema.String),
+    cost: Schema.optional(Schema.Number),
+  }),
+);
 
 function codemodeCalls(details: unknown): ChildCall[] {
   return isObject(details) && Array.isArray(details.calls) ? details.calls.filter(isChildCall) : [];
@@ -157,19 +163,11 @@ function dollars(cost: number): string {
   return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
 }
 
-function displayLines(text: string): string[] {
-  return stripTerminalSequences(text)
-    .replace(/\r/g, "")
-    .replace(/\t/g, "   ")
-    .split("\n")
-    .map(replaceControlCharacters);
-}
-
 function fallbackOutput(result: AgentToolResult<unknown>, showImages: boolean): string {
   const imagesVisible = showImages && Boolean(getCapabilities().images);
   return result.content
     .flatMap((part) => {
-      if (part.type === "text") return displayLines(part.text);
+      if (part.type === "text") return displayToolTextLines(part.text);
       if (part.type === "image" && (!imagesVisible || !part.data || !part.mimeType)) {
         const mimeType = shortDescription(part.mimeType ?? "", oneLine) || "image/unknown";
         return [imageFallback(mimeType)];
@@ -204,12 +202,10 @@ function appendChildren(
       name: shortDescription(call.name, oneLine),
       args: theme.fg("muted", childPreview(call)),
     };
-    container.addChild(
-      rowComponent(outputPad, (width) => rowLine(row, `${branch} `, width, theme, DETAIL_INSET)),
-    );
+    container.addChild(summaryRow(() => row, `${branch} `, outputPad, theme, DETAIL_INSET));
     const childPad = outputPad + 5;
     if (call.error) {
-      const message = displayLines(call.error).map((line) => theme.fg("error", line));
+      const message = displayToolTextLines(call.error).map((line) => theme.fg("error", line));
       container.addChild(new Text(message.join("\n"), childPad, 0));
     }
     if (call.cost && Number.isFinite(call.cost)) {
@@ -237,47 +233,37 @@ function renderCodemodeDetails(
   const args: unknown = context.args;
   const script =
     isObject(args) && typeof args.code === "string"
-      ? displayLines(args.code).join("\n").trimEnd()
+      ? displayToolTextLines(args.code).join("\n").trimEnd()
       : "";
-  if (script)
-    appendSection(
-      panel,
-      "Script",
-      highlightCode(script, "javascript").join("\n"),
-      theme,
-      context.outputPad,
-    );
   const [first, ...rest] = result.content;
   const content = first?.type === "text" && codemodeHeader.test(first.text) ? rest : result.content;
   const output = fallbackOutput({ ...result, content }, context.showImages).trimEnd();
-  if (output)
-    appendSection(
-      panel,
-      "Output",
-      theme.fg(context.isError ? "error" : "toolOutput", output),
-      theme,
-      context.outputPad,
-    );
+  const sections = [
+    ["Script", script && highlightCode(script, "javascript").join("\n")],
+    ["Output", output && theme.fg(context.isError ? "error" : "toolOutput", output)],
+  ] as const;
+  for (const [label, text] of sections) {
+    if (!text) continue;
+    if (panel.children.length) panel.addChild(new Spacer(1));
+    const heading = theme.fg("toolTitle", theme.bold(label));
+    panel.addChild(new Text(`${heading}\n${text}`, context.outputPad + 2, 0));
+  }
   return panel;
 }
 
-function appendSection(
-  panel: ToolDetailPanel,
-  label: string,
-  text: string,
-  theme: Theme,
-  outputPad: number,
-): void {
-  if (panel.children.length) panel.addChild(new Spacer(1));
-  const inset = outputPad + 2;
-  panel.addChild(new Text(theme.fg("toolTitle", theme.bold(label)), inset, 0));
-  panel.addChild(new Text(text, inset, 0));
+function detailPanel(theme: Theme, context: NativeToolRenderContext, body: Component): Component {
+  const panel = new ToolDetailPanel(theme, context);
+  panel.addChild(body);
+  return panel;
 }
 
-export const compactToolRows: ToolRendererResolver = (name, next) => {
-  const native = next();
-  const staticCall = native?.renderCall ?? (() => new Container());
-  const staticResult = native?.renderResult ?? (() => new Container());
+export function compactToolRows(
+  name: string,
+  next: Parameters<ToolRendererResolver>[1],
+  groups: ToolSummaryGroups,
+  live: LiveToolTail,
+): ToolRenderers {
+  const { renderCall: nativeCall, renderResult: nativeResult } = next() ?? {};
   const toolName = shortDescription(name, oneLine);
   const codemode = name === "codemode";
   const renderers: ToolRenderers = {
@@ -287,72 +273,61 @@ export const compactToolRows: ToolRendererResolver = (name, next) => {
       // Pi creates a TUI row before execution starts, including rows reconstructed on resume.
       // Static export instead starts with an already-executing context and renders each slot separately.
       state.interactive ??= !context.executionStarted;
-      if (!state.interactive) return staticCall(args, theme, context);
+      if (!state.interactive) return nativeCall?.(args, theme, context) ?? empty;
 
       // The native expanded view owns both its heading and any call/result coordination.
-      if (!codemode && context.expanded && native?.renderCall) {
-        const panel = new ToolDetailPanel(theme, context);
-        state.nativeCall = native.renderCall(args, theme, {
-          ...context,
-          lastComponent: state.nativeCall,
-        });
-        panel.addChild(state.nativeCall);
-        return panel;
+      if (!codemode && context.expanded && nativeCall) {
+        state.nativeCall = nativeCall(args, theme, { ...context, lastComponent: state.nativeCall });
+        return detailPanel(theme, context, state.nativeCall);
       }
 
-      const summary = codemode ? undefined : readToolCallSummary(native?.renderCall, args);
+      const summary = codemode ? undefined : readToolCallSummary(nativeCall, args);
       const preview =
         summary === undefined ? argumentPreview(name, args) : shortDescription(summary, oneLine);
-      const result = new Container();
       // Pi calls renderCall before renderResult. Read the child snapshot at layout time.
-      result.addChild(
-        rowComponent(context.outputPad, (width) =>
-          rowLine(
-            {
-              name: toolName,
-              args: codemode
-                ? (state.summary ?? theme.fg("muted", "script"))
-                : theme.fg("muted", preview),
-              status: context.isPartial ? "running" : context.isError ? "error" : "ok",
-              durationMs: context.durationMs,
-            },
-            "  └─ ",
-            width,
-            theme,
-          ),
-        ),
+      const component = summaryRow(
+        () => ({
+          name: toolName,
+          args: codemode
+            ? (state.summary ?? theme.fg("muted", "script"))
+            : theme.fg("muted", preview),
+          status: context.isPartial ? "running" : context.isError ? "error" : "ok",
+          durationMs: context.durationMs,
+        }),
+        "  └─ ",
+        context.outputPad,
+        theme,
       );
-      return result;
+      return groups.row(context.toolCallId, live.row(context, component, theme));
     },
     renderResult(result, options, theme, context) {
       const state = rowState(context);
-      if (!state.interactive) return staticResult(result, options, theme, context);
+      if (!state.interactive) return nativeResult?.(result, options, theme, context) ?? empty;
+      groups.setImageBoundary(
+        context.toolCallId,
+        result.content.some((part) => part.type === "image"),
+      );
 
       if (codemode) {
         const calls = codemodeCalls(result.details);
         state.summary = callSummary(calls, theme);
-        return options.expanded
-          ? renderCodemodeDetails(calls, result, theme, context)
-          : new Container();
+        return options.expanded ? renderCodemodeDetails(calls, result, theme, context) : empty;
       }
 
-      const panel = new ToolDetailPanel(theme, context);
-
       // An opened native renderer may have started a timer. Forward completion even if closed.
-      if (
-        native?.renderResult &&
-        (options.expanded || (!options.isPartial && state.nativeResult))
-      ) {
-        state.nativeResult = native.renderResult(result, options, theme, {
+      if (nativeResult && (options.expanded || (!options.isPartial && state.nativeResult))) {
+        state.nativeResult = nativeResult(result, options, theme, {
           ...context,
           lastComponent: state.nativeResult,
         });
-        if (options.expanded) panel.addChild(state.nativeResult);
-      } else if (options.expanded) {
-        panel.addChild(fallbackResult(result, theme, context));
       }
-      return panel;
+      if (!options.expanded) return empty;
+      return detailPanel(
+        theme,
+        context,
+        state.nativeResult ?? fallbackResult(result, theme, context),
+      );
     },
   };
   return renderers;
-};
+}
