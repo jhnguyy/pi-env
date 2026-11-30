@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { planActivity, type ActivityRow, type WorkCounts } from "../activity-groups";
+import { planActivity, type ActivityRow, type WorkCounts } from "../transcript/activity-plan";
 
 const work = (row: string, counts: WorkCounts): ActivityRow<string> => ({
   kind: "work",

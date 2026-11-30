@@ -1,8 +1,8 @@
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { colorToHex } from "@earendil-works/pi-tui";
 import { Effect, Exit, Queue, Scope, Semaphore } from "effect";
-import { statusDefinitions, type StatusState } from "./status";
-import { TmuxStatus } from "./tmux-status";
+import { statusDefinitions, type StatusState } from "./state";
+import { TmuxStatus } from "./tmux";
 
 const POLL_MS = 1_000;
 

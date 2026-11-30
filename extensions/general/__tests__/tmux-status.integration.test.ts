@@ -17,8 +17,8 @@ import {
   type ExtensionUIContext,
 } from "@earendil-works/pi-coding-agent";
 import general from "../index";
-import type { StatusState } from "../status";
-import { TmuxStatus } from "../tmux-status";
+import type { StatusState } from "../status/state";
+import { TmuxStatus } from "../status/tmux";
 
 const execute = promisify(execFile);
 const palette: Record<StatusState, string> = {

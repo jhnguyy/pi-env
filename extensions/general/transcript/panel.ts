@@ -1,6 +1,6 @@
 import type { Theme, ThemeBg } from "@earendil-works/pi-coding-agent";
 import { Box, type TuiMouseEvent } from "@earendil-works/pi-tui";
-import type { NativeToolRenderContext } from "../_shared/tool-render";
+import type { NativeToolRenderContext } from "../../_shared/tool-render";
 
 export const PANEL_INSET = 5;
 

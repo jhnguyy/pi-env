@@ -15,8 +15,8 @@ import {
 } from "@earendil-works/pi-tui";
 import { expect, it, onTestFinished } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
-import { bindActivityTranscript } from "../activity-transcript";
-import { ToolSummaryGroups } from "../tool-summary-groups";
+import { bindActivityTranscript } from "../transcript/activity-view";
+import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const width = 88;
 const theme = { fg: (_color: string, text: string) => text } as Theme;

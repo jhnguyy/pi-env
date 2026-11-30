@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 
-import { isStatusState, statusDefinitions, type StatusState } from "./status";
+import { isStatusState, statusDefinitions, type StatusState } from "./state";
 
 export interface TmuxStatusOptions {
   socketPath?: string;

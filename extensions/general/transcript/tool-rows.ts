@@ -14,16 +14,16 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { Schema } from "effect";
-import { isObject } from "../_shared/object";
+import { isObject } from "../../_shared/object";
 import {
   displayToolTextLines,
   readToolCallSummary,
   shortDescription,
   type NativeToolRenderContext,
-} from "../_shared/tool-render";
+} from "../../_shared/tool-render";
 import type { LiveToolTail } from "./live-tool-tail";
-import { PANEL_INSET, toolDetailPanel, type TranscriptPanel } from "./transcript-panel";
-import { ROOT_BRANCH, summaryRow } from "./transcript-row";
+import { PANEL_INSET, toolDetailPanel, type TranscriptPanel } from "./panel";
+import { ROOT_BRANCH, summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;

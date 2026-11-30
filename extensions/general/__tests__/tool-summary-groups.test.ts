@@ -3,7 +3,7 @@ import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
 import { leftClickAt } from "../../__tests__/rendering";
-import { ToolSummaryGroups } from "../tool-summary-groups";
+import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const call = (id: string) => fauxToolCall("read", { path: id }, { id });
 const batch = (...ids: string[]) => fauxAssistantMessage(ids.map(call), { stopReason: "toolUse" });

@@ -1,6 +1,6 @@
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
-import { LiveToolTail } from "../live-tool-tail";
+import { LiveToolTail } from "../transcript/live-tool-tail";
 
 const head = { render: () => ["summary"], invalidate() {} };
 const plain = (_color: string, text: string) => text;

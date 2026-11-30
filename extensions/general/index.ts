@@ -1,9 +1,9 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import { bindActivityTranscript } from "./activity-transcript";
-import { bindLiveToolTail } from "./live-tool-tail";
-import { bindSessionStatus } from "./session-status";
-import { compactToolRows } from "./tool-rows";
-import { bindToolSummaryGroups } from "./tool-summary-groups";
+import { bindActivityTranscript } from "./transcript/activity-view";
+import { bindLiveToolTail } from "./transcript/live-tool-tail";
+import { bindSessionStatus } from "./status/session";
+import { compactToolRows } from "./transcript/tool-rows";
+import { bindToolSummaryGroups } from "./transcript/tool-summary-groups";
 
 export default function (
   pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings">,

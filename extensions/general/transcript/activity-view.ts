@@ -6,13 +6,13 @@ import {
   truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
-import { shortDescription } from "../_shared/tool-render";
+import { shortDescription } from "../../_shared/tool-render";
 import {
   planActivity,
   type ActivityKind,
   type ActivityRow,
   type WorkCounts,
-} from "./activity-groups";
+} from "./activity-plan";
 import {
   assistant,
   assistantLayout,
@@ -23,8 +23,8 @@ import {
   type AssistantView,
   type NativeBlock,
   type ToolView,
-} from "./activity-host";
-import { ROOT_BRANCH, summaryRow } from "./transcript-row";
+} from "./pi-host";
+import { ROOT_BRANCH, summaryRow } from "./row";
 
 function hasImages(view: ToolView): boolean {
   return view.result?.content.some((part) => part.type === "image") ?? false;

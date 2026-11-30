@@ -6,13 +6,13 @@ import {
   type ToolExecutionUpdateEvent,
 } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
-import { isObject } from "../_shared/object";
+import { isObject } from "../../_shared/object";
 import {
   displayToolTextLines,
   shortDescription,
   type NativeToolRenderContext,
-} from "../_shared/tool-render";
-import { TranscriptPanel } from "./transcript-panel";
+} from "../../_shared/tool-render";
+import { TranscriptPanel } from "./panel";
 
 const OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;

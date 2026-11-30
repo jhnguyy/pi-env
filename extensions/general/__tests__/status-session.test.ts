@@ -1,7 +1,7 @@
 import { it, expect } from "@effect/vitest";
 import { Deferred, Effect, Exit, Fiber, Queue, Scope } from "effect";
 import { TestClock } from "effect/testing";
-import { makeStatusPublisher } from "../session-status";
+import { makeStatusPublisher } from "../status/session";
 
 it.effect(
   "coalesces transitions without losing a repeated completion, then polls for theme changes",
