@@ -24,9 +24,13 @@ export function bindSessionView(pi: Pick<ExtensionAPI, "on" | "getSettings">): S
     settings = () => pi.getSettings();
   });
   pi.on("session_shutdown", () => {
-    const expanded = toolsExpanded();
-    const snapshot = settings();
+    const live = { toolsExpanded, settings };
+    // Detach before reading, so a failed read leaves defaults rather than stale handles.
+    toolsExpanded = () => false;
+    settings = () => ({});
+    const expanded = live.toolsExpanded();
     toolsExpanded = () => expanded;
+    const snapshot = live.settings();
     settings = () => snapshot;
   });
   return {
