@@ -166,7 +166,7 @@ it("routes native direct and nested tool progress into inline rows and regroups 
   }
 });
 
-it("opens restored thinking and tool rows independently in the bundled fullscreen CLI", async () => {
+it("keeps a restored tool failure in the agent fold with independent native disclosure", async () => {
   const { root, command, waitFor } = isolatedTmux("pi-activity-e2e-");
   const target = "activity";
   const agent = join(root, "agent");
@@ -177,7 +177,7 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
   );
   const session = SessionManager.create(root, join(root, "sessions"));
   session.appendMessage({ role: "user", content: "Synthetic request", timestamp: Date.now() });
-  const fixtures = ["first", "second"];
+  const fixtures = ["first", "failed", "second"];
   session.appendMessage(
     fauxAssistantMessage(
       fixtures.map((id) => fauxToolCall("bash", { command: `printf '${id} fixture'` }, { id })),
@@ -190,7 +190,7 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
       toolCallId: id,
       toolName: "bash",
       content: [{ type: "text", text: `Saved output: ${id}.` }],
-      isError: false,
+      isError: id === "failed",
       timestamp: Date.now(),
     });
   }
@@ -242,34 +242,45 @@ it("opens restored thinking and tool rows independently in the bundled fullscree
     expect(row).toBeGreaterThan(0);
     command("send-keys", "-t", target, "-l", `\x1b[<0;8;${row}M\x1b[<0;8;${row}m`);
   };
-  const folded = await waitFor(target, (screen) => screen.includes("▸ Work · 2 tools · 1 thought"));
-  expect(folded).toMatch(/^ ▸ Work · 2 tools · 1 thought/m);
+  const folded = await waitFor(target, (screen) =>
+    screen.includes("▸ agent · 3 tools · 1 failed · 1 thought"),
+  );
+  expect(folded).toMatch(/^ ▸ agent · 3 tools · 1 failed · 1 thought/m);
   expect(folded).toContain("The fixture answer stays visible.");
   expect(folded).not.toContain("Restored thinking detail.");
-  click(folded, "Work · 2 tools");
+  expect(folded).not.toContain("✗ bash");
+  click(folded, "agent · 3 tools");
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
   expect(open).not.toContain("Restored thinking detail.");
+  expect(open).toMatch(
+    /✓ bash[^\n]*first fixture[^\n]*\n[^\n]*✗ bash[^\n]*failed fixture[^\n]*\n[^\n]*✓ bash[^\n]*second fixture/,
+  );
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
   expect(detail).toMatch(/Restored thinking detail\.[\s\S]+The fixture answer stays visible\./);
   click(detail, "first fixture");
   const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
   expect(tool).not.toContain("Saved output: second.");
-  expect(tool).toContain("▾ Work · 2 tools");
+  expect(tool).toContain("▾ agent · 3 tools · 1 failed");
   click(tool, "Saved output: first.");
   const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
   expect(closed).toContain("Restored thinking detail.");
+  click(closed, "failed fixture");
+  const failure = await waitFor(target, (screen) => screen.includes("Saved output: failed."));
+  expect(failure).not.toContain("Saved output: first.");
+  expect(failure).not.toContain("Saved output: second.");
   command("send-keys", "-t", target, "C-o");
   const native = await waitFor(
     target,
-    (screen) => screen.includes("Saved output: second.") && !screen.includes("Work ·"),
+    (screen) => screen.includes("Saved output: second.") && !screen.includes("agent ·"),
   );
   expect(native).toContain("The fixture answer stays visible.");
   expect(native).toContain("Restored thinking detail.");
   command("send-keys", "-t", target, "C-o");
   const compact = await waitFor(
     target,
-    (screen) => screen.includes("Work · 2 tools") && !screen.includes("Saved output: second."),
+    (screen) =>
+      screen.includes("agent · 3 tools · 1 failed") && !screen.includes("Saved output: second."),
   );
   expect(compact).toContain("The fixture answer stays visible.");
 });

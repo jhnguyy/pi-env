@@ -12,7 +12,8 @@ it("plans contiguous folds without moving work across a visible notice", () => {
     planActivity([
       { kind: "user", row: "request" },
       work("thought and update", { thoughts: 1, updates: 1 }),
-      work("bash", { tools: 1 }),
+      work("failed bash", { tools: 1, failed: 1 }),
+      work("retry", { tools: 1 }),
       { kind: "boundary", row: "cache notice" },
       work("codemode", { tools: 1 }),
       work("final-message thought", { thoughts: 1 }),
@@ -22,8 +23,8 @@ it("plans contiguous folds without moving work across a visible notice", () => {
     { kind: "row", row: "request" },
     {
       kind: "fold",
-      summary: "1 tool · 1 update · 1 thought",
-      rows: ["thought and update", "bash"],
+      summary: "2 tools · 1 failed · 1 update · 1 thought",
+      rows: ["thought and update", "failed bash", "retry"],
     },
     { kind: "row", row: "cache notice" },
     { kind: "fold", summary: "1 tool · 1 thought", rows: ["codemode", "final-message thought"] },
