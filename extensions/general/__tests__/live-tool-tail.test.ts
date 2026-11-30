@@ -3,7 +3,8 @@ import { expect, it } from "vitest";
 import { LiveToolTail } from "../live-tool-tail";
 
 const head = { render: () => ["summary"], invalidate() {} };
-const theme = { fg: (_color: string, text: string) => text };
+const plain = (_color: string, text: string) => text;
+const theme = { fg: plain, bg: plain };
 const active = { isPartial: true, executionStarted: true, outputPad: 0, invalidate() {} };
 const output = (toolCallId: string, text: string) => ({
   toolCallId,
@@ -11,14 +12,19 @@ const output = (toolCallId: string, text: string) => ({
   partialResult: { content: [{ type: "text", text }] },
 });
 
-it("shows a green running label and at most ten wrapped, sanitized output lines", () => {
+it("tints only the live panel, with a green label and at most ten wrapped, sanitized lines", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
   live.start({ toolCallId: "call" });
   const colors: string[] = [];
+  const backgrounds: string[] = [];
   const row = live.row({ ...active, toolCallId: "call" }, head, {
     fg(color, text) {
       colors.push(color);
+      return text;
+    },
+    bg(color, text) {
+      backgrounds.push(color);
       return text;
     },
   });
@@ -29,6 +35,8 @@ it("shows a green running label and at most ten wrapped, sanitized output lines"
   expect(lines).toHaveLength(12);
   expect(lines[1]?.trim()).toBe("Running");
   expect(colors).toEqual(["success"]);
+  expect(backgrounds).toEqual(Array<string>(11).fill("toolPendingBg"));
+  expect(lines[0]).toBe("summary");
   expect(lines.join("\n")).not.toMatch(/earlier|\u0000|\u001b\[2J/u);
   expect(lines.join("\n")).toContain("last");
   expect(lines.every((line) => visibleWidth(line) <= 20)).toBe(true);
@@ -43,6 +51,24 @@ it("shows a green running label and at most ten wrapped, sanitized output lines"
   }
   live.end("call");
   expect(row.render(20)).toEqual(["summary"]);
+});
+
+it("shows the last ten lines even when output arrives in separate text blocks", () => {
+  const live = new LiveToolTail();
+  live.setView(() => false);
+  live.start({ toolCallId: "call" });
+  const row = live.row({ ...active, toolCallId: "call" }, head, theme);
+  const lines = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`);
+  live.update({
+    toolCallId: "call",
+    toolName: "fixture",
+    partialResult: { content: lines.map((text) => ({ type: "text", text })) },
+  });
+  expect(row.render(40).map((line) => line.trim())).toEqual([
+    "summary",
+    "Running",
+    ...lines.slice(-10),
+  ]);
 });
 
 it("pins the tail to its owning call until it ends, including nested calls", async () => {

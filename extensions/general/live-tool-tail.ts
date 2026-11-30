@@ -12,10 +12,11 @@ import {
   shortDescription,
   type NativeToolRenderContext,
 } from "../_shared/tool-render";
+import { DETAIL_INSET } from "./tool-detail-panel";
 
 const OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
-const BLOCK_LIMIT = 8;
+const BLOCK_LIMIT = 32;
 
 type RunningCall = { rootId: string; invalidate?: () => void };
 type Preview = { callId: string; rootId: string; label: string; text: string };
@@ -117,7 +118,7 @@ export class LiveToolTail {
     });
   }
 
-  row(context: RowContext, component: Component, theme: Pick<Theme, "fg">): Component {
+  row(context: RowContext, component: Component, theme: Pick<Theme, "fg" | "bg">): Component {
     const { toolCallId, invalidate, outputPad } = context;
     const call = this.calls.get(toolCallId);
     if (!context.executionStarted || !context.isPartial || call?.rootId !== toolCallId) {
@@ -132,16 +133,27 @@ export class LiveToolTail {
         if (!preview || width < 1) return header;
         if (cache?.preview !== preview || cache.width !== width) {
           const pad = Math.min(outputPad + 5, Math.max(0, Math.floor((width - 2) / 2)));
-          const label = truncateToWidth(theme.fg("success", preview.label), width - pad * 2);
+          const inset = Math.min(DETAIL_INSET, pad);
+          const panelWidth = width - inset;
+          const padding = pad - inset;
+          const gutter = " ".repeat(inset);
+          const label = truncateToWidth(
+            theme.fg("success", preview.label),
+            panelWidth - padding * 2,
+          );
+          const { visualLines } = truncateToVisualLines(
+            preview.text,
+            OUTPUT_LINES,
+            panelWidth,
+            padding,
+          );
           cache = {
             width,
             preview,
-            lines: [
-              " ".repeat(pad) + label,
-              ...truncateToVisualLines(preview.text, OUTPUT_LINES, width, pad).visualLines.map(
-                (line) => truncateToWidth(line, width, ""),
-              ),
-            ],
+            lines: [" ".repeat(padding) + label, ...visualLines].map(
+              (line) =>
+                gutter + theme.bg("toolPendingBg", truncateToWidth(line, panelWidth, "", true)),
+            ),
           };
         }
         return [...header, ...cache.lines];

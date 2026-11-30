@@ -104,13 +104,25 @@ function kind(row: Component): ActivityKind {
   return "boundary";
 }
 
-function workLabel(rows: readonly Component[]): string {
+type ActivityRow = {
+  kind: ActivityKind;
+  key: Component;
+  display: Component;
+  /** A slice of an answer contributes only its own thinking blocks. */
+  thoughts?: number;
+};
+
+function workLabel(rows: readonly ActivityRow[]): string {
   let tools = 0;
   let updates = 0;
   let thoughts = 0;
   for (const row of rows) {
-    if (tool(row)) tools++;
-    for (const block of messageRows(assistant(row)?.lastMessage)) {
+    if (row.thoughts !== undefined) {
+      thoughts += row.thoughts;
+      continue;
+    }
+    if (tool(row.key)) tools++;
+    for (const block of messageRows(assistant(row.key)?.lastMessage)) {
       if (block.name === "update") updates++;
       else thoughts++;
     }
@@ -126,17 +138,10 @@ function workLabel(rows: readonly Component[]): string {
 
 type View = { active: number; updates: WeakSet<Component>; refresh: () => void };
 
-function renderAssistant(
-  row: Component,
-  a: AssistantView,
-  width: number,
-  theme: Theme,
-  view: View,
-) {
+function assistantLayout(a: AssistantView) {
   const { contentContainer: container, lastMessage: message, outputPad } = a;
-  if (!isHost(container, Container) || typeof outputPad !== "number") return row.render(width);
-  const original = container.children;
-  const children = original.filter((child) => !isHost(child, Spacer));
+  if (!isHost(container, Container) || typeof outputPad !== "number") return;
+  const children = container.children.filter((child) => !isHost(child, Spacer));
   const blocks = messageRows(message);
   if (
     children.length !== blocks.length ||
@@ -144,47 +149,114 @@ function renderAssistant(
       blocks[i].name === "thinking" ? isHost(child, MouseRegion) : isHost(child, Markdown),
     )
   )
-    return row.render(width);
-  // A live text block may be the final answer. Keep it native until Pi knows it leads to tools.
-  const hasCalls = message?.content.some((part) => part.type === "toolCall");
-  container.children = children.map((child, i) => {
-    const { name, text, start, end } = blocks[i];
-    if (name === "update" && a.isStreaming && !hasCalls) return child;
-    const args = theme.fg("muted", shortDescription(text, { oneLine: true, limit: 300 }));
-    const status = a.isStreaming && view.active >= start && view.active <= end ? "running" : "ok";
-    const header = summaryRow(() => ({ status, name, args }), "  └─ ", outputPad, theme).render(
-      width,
-    )[0];
-    const nativeThinking = isHost(child, MouseRegion);
-    const nativeBody = nativeThinking ? hostShape<{ child?: Component }>(child).child : undefined;
-    if (nativeThinking && !nativeBody) return child;
-    const open = nativeThinking ? !isHost(nativeBody, Text) : view.updates.has(child);
-    return new MouseRegion(
-      {
-        render: () => (open ? [header, ...child.render(width)] : [header]),
-        invalidate: () => child.invalidate(),
-      },
-      (event) => {
-        if (event.type !== "click" || event.button !== "left") return;
-        if (nativeThinking) {
-          return child.handleMouse({
-            ...event,
-            y: Math.max(0, event.y - 1),
-            height: Math.max(1, event.height - 1),
-          });
-        }
-        if (open) view.updates.delete(child);
-        else view.updates.add(child);
-        view.refresh();
-        return { handled: true };
-      },
-    );
-  });
+    return;
+  return {
+    container,
+    outputPad,
+    blocks: blocks.map((block, i) => ({ ...block, child: children[i] })),
+  };
+}
+
+type NativeBlock = Block & { child: Component };
+
+function compactBlock(
+  { name, text, start, end, child }: NativeBlock,
+  streaming: boolean | undefined,
+  outputPad: number,
+  theme: Theme,
+  view: View,
+): Component {
+  const args = theme.fg("muted", shortDescription(text, { oneLine: true, limit: 300 }));
+  const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
+  const header = summaryRow(() => ({ status, name, args }), "  └─ ", outputPad, theme);
+  const nativeThinking = isHost(child, MouseRegion);
+  const nativeBody = nativeThinking ? hostShape<{ child?: Component }>(child).child : undefined;
+  if (nativeThinking && !nativeBody) return child;
+  const open = nativeThinking ? !isHost(nativeBody, Text) : view.updates.has(child);
+  return new MouseRegion(
+    {
+      render: (width) =>
+        open ? [...header.render(width), ...child.render(width)] : header.render(width),
+      invalidate: () => child.invalidate(),
+    },
+    (event) => {
+      if (event.type !== "click" || event.button !== "left") return;
+      if (nativeThinking) {
+        return child.handleMouse({
+          ...event,
+          y: Math.max(0, event.y - 1),
+          height: Math.max(1, event.height - 1),
+        });
+      }
+      if (open) view.updates.delete(child);
+      else view.updates.add(child);
+      view.refresh();
+      return { handled: true };
+    },
+  );
+}
+
+function renderProjection(
+  row: Component,
+  container: Container,
+  children: Component[],
+  width: number,
+) {
+  const original = container.children;
+  container.children = children;
   try {
     return row.render(width);
   } finally {
     container.children = original;
   }
+}
+
+function renderAssistant(
+  row: Component,
+  a: AssistantView,
+  width: number,
+  theme: Theme,
+  view: View,
+) {
+  const layout = assistantLayout(a);
+  if (!layout) return row.render(width);
+  // A live text block may be the final answer. Keep it native until Pi knows it leads to tools.
+  const hasCalls = a.lastMessage?.content.some((part) => part.type === "toolCall");
+  const children = layout.blocks.map((block) =>
+    block.name === "update" && a.isStreaming && !hasCalls
+      ? block.child
+      : compactBlock(block, a.isStreaming, layout.outputPad, theme, view),
+  );
+  return renderProjection(row, layout.container, children, width);
+}
+
+function splitAnswer(row: Component, theme: Theme, view: View): ActivityRow[] | undefined {
+  const a = assistant(row);
+  const layout = a && assistantLayout(a);
+  if (!layout) return;
+  const { blocks, container, outputPad } = layout;
+  const firstProse = blocks.findIndex((block) => block.name === "update");
+  // Do not move later thinking ahead of visible prose in an interleaved answer.
+  if (firstProse < 1 || blocks.slice(firstProse).some((block) => block.name === "thinking")) return;
+  const thoughts = new Container();
+  for (const block of blocks.slice(0, firstProse)) {
+    thoughts.addChild(compactBlock(block, false, outputPad, theme, view));
+  }
+  const start = container.children.indexOf(blocks[firstProse].child);
+  const withSpacer = isHost(container.children[start - 1], Spacer) ? start - 1 : start;
+  const prose = container.children.slice(withSpacer);
+  return [
+    { kind: "work", key: row, display: thoughts, thoughts: firstProse },
+    {
+      kind: "answer",
+      key: row,
+      display: {
+        render: (width) => renderProjection(row, container, prose, width),
+        invalidate: () => row.invalidate(),
+        handleMouse: (event) => row.handleMouse?.(event),
+      },
+    },
+  ];
 }
 
 function denseRow(row: Component, theme: Theme, view: View): Component {
@@ -275,13 +347,22 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
           return nativeRender.call(chat, width);
         const native = chat.children;
         try {
+          const activity = native.flatMap((row): ActivityRow[] => {
+            const type = kind(row);
+            return (
+              (type === "answer" ? splitAnswer(row, theme, view) : undefined) ?? [
+                { kind: type, key: row, display: show(row) },
+              ]
+            );
+          });
+          const display = (row: ActivityRow) => row.display;
           chat.children = projectActivity(
-            native,
-            kind,
+            activity,
+            (row) => row.kind,
             (rows) => {
               const label = workLabel(rows);
-              if (!label) return rows.map(show);
-              const key = rows[0];
+              if (!label) return rows.map(display);
+              const key = rows[0].key;
               const open = opened.has(key);
               const toggle = new MouseRegion(
                 {
@@ -301,9 +382,9 @@ export function bindActivityTranscript(pi: Pick<ExtensionAPI, "on">): () => bool
                   return { handled: true };
                 },
               );
-              return open ? [toggle, ...rows.map(show)] : [toggle];
+              return open ? [toggle, ...rows.map(display)] : [toggle];
             },
-            show,
+            display,
           );
           return nativeRender.call(chat, width);
         } catch {

@@ -2,12 +2,12 @@ import { expect, it } from "vitest";
 import { projectActivity, type ActivityKind } from "../activity-groups";
 
 function transcript(...rows: [ActivityKind, string][]): string[] {
-  return projectActivity<[ActivityKind, string]>(
+  return projectActivity(
     rows,
     ([kind]) => kind,
-    (work) => [["work", `Work: ${work.map(([, label]) => label).join(", ")}`]],
-    (row) => row,
-  ).map(([, label]) => label);
+    (work) => [`Work: ${work.map(([, label]) => label).join(", ")}`],
+    ([, label]) => label,
+  );
 }
 
 it("folds uninterrupted work but leaves a visible notice between the two runs", () => {
