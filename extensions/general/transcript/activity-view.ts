@@ -64,15 +64,28 @@ function countWork(layout: AssistantLayout): WorkCounts {
 
 type View = { active: number; disclosed: WeakSet<Component>; refresh: () => void };
 
+// A rebuilt native layout has new block identities. Theme and viewport width stay out of the cache.
+const settledPreviews = new WeakMap<NativeBlock, string>();
+
+function blockPreview(block: NativeBlock, streaming: boolean | undefined): string {
+  const cached = settledPreviews.get(block);
+  if (cached !== undefined) return cached;
+  const { name, text } = block;
+  const plain = name === "thinking" ? text.replace(/\*\*([^*\r\n]+)\*\*/gu, "$1") : text;
+  const preview = shortDescription(plain, { oneLine: true, limit: 300 });
+  if (!streaming) settledPreviews.set(block, preview);
+  return preview;
+}
+
 function compactBlock(
-  { name, text, start, end, child, thinking }: NativeBlock,
+  block: NativeBlock,
   streaming: boolean | undefined,
   outputPad: number,
   theme: Theme,
   view: View,
 ): Component {
-  const preview = name === "thinking" ? text.replace(/\*\*([^*\r\n]+)\*\*/gu, "$1") : text;
-  const args = theme.fg("muted", shortDescription(preview, { oneLine: true, limit: 300 }));
+  const { name, start, end, child, thinking } = block;
+  const args = theme.fg("muted", blockPreview(block, streaming));
   const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
   const header = summaryRow(() => ({ status, name, args }), ROOT_BRANCH, outputPad, theme);
   // Native thinking may already contain Markdown. Compact disclosure need not change Pi's setting.

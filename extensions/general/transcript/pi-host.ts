@@ -102,15 +102,46 @@ function thinkingView(child: Component, hideThinkingBlock?: boolean, override?: 
   };
 }
 
-export function assistantLayout({
-  contentContainer: container,
-  lastMessage,
-  outputPad,
-  hideThinkingBlock,
-  hiddenThinkingLabel,
-  thinkingVisibilityOverrides,
-}: AssistantView) {
+type AssistantLayout = { container: Container; outputPad: number; blocks: NativeBlock[] };
+const settledLayouts = new WeakMap<
+  Container,
+  {
+    children: Component[];
+    message: Assistant | undefined;
+    layout: AssistantLayout;
+  }
+>();
+
+export function assistantLayout(assistant: AssistantView): AssistantLayout | undefined {
+  const { contentContainer: container, lastMessage, outputPad, isStreaming } = assistant;
   if (!isHost(container, Container) || typeof outputPad !== "number") return;
+  if (isStreaming) return readAssistantLayout(container, outputPad, assistant);
+
+  // Pi replaces the native child list on message, visibility, and layout changes.
+  const children = container.children;
+  const cached = settledLayouts.get(container);
+  if (
+    cached?.children === children &&
+    cached.message === lastMessage &&
+    cached.layout.outputPad === outputPad
+  ) {
+    return cached.layout;
+  }
+  const layout = readAssistantLayout(container, outputPad, assistant);
+  if (layout) settledLayouts.set(container, { children, message: lastMessage, layout });
+  return layout;
+}
+
+function readAssistantLayout(
+  container: Container,
+  outputPad: number,
+  {
+    lastMessage,
+    hideThinkingBlock,
+    hiddenThinkingLabel,
+    thinkingVisibilityOverrides,
+  }: AssistantView,
+): AssistantLayout | undefined {
   const source = messageRows(lastMessage);
   // Pi creates no child for a collapsed thinking run with a blank label.
   const visible =
