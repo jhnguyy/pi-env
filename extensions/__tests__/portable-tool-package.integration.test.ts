@@ -17,6 +17,7 @@ const extensions = [
   { name: "notes", factory: "createNotesContract", dependencies: ["effect", "typebox"] },
   { name: "web-context", factory: "createWebFetchContract", dependencies: ["effect", "typebox"] },
   { name: "review", factory: "createReviewContract", dependencies: ["typebox"] },
+  { name: "dev-tools", factory: "createHoverContract", dependencies: ["effect", "typebox"] },
 ];
 
 it("rebundles and loads each built portable tool export without a host runtime", async () => {

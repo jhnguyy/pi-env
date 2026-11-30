@@ -3,14 +3,22 @@
   "private": true,
   "license": "MIT",
   "type": "module",
+  "exports": {
+    ".": "./dist/index.js",
+    "./contract": "./dist/contract.js"
+  },
   "scripts": {
     "test": "vitest run",
     "test:e2e": "nub run --workspace-root test:e2e extensions/dev-tools/__tests__/e2e.test.ts"
   },
   "dependencies": {
     "bash-language-server": "^5.6.0",
+    "effect": "4.1.2",
     "typescript": "^5.7.3",
     "typescript-language-server": "^4.3.4"
+  },
+  "peerDependencies": {
+    "typebox": "*"
   },
   "pi": {
     "extensions": [

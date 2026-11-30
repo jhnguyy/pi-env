@@ -133,6 +133,12 @@ importers:
       bash-language-server:
         specifier: ^5.6.0
         version: 5.8.1(patch_hash=c84c3b3a1606c09f3a954b88fc4b95fa98fb9f462ee53e9eb820954313b61d19)
+      effect:
+        specifier: 4.1.2
+        version: 4.1.2
+      typebox:
+        specifier: '*'
+        version: 1.3.27
       typescript:
         specifier: ^5.7.3
         version: 5.9.3

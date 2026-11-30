@@ -1,13 +1,22 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { connect, Server, Socket } from "node:net";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync, rmSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  readFileSync,
+  realpathSync,
+  symlinkSync,
+  writeFileSync,
+  rmSync,
+} from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
 import * as TempDir from "../../../src/testing/temp-dir";
 import { noopToolingTelemetryRuntime } from "../../../src/telemetry/tooling";
 import { LspDaemon } from "../daemon";
 import { LspClient } from "../client";
+import { createHoverContract } from "../contract";
 import { parseResponse, serializeRequest, type DaemonResponse } from "../protocol";
 import { ControlledBackend } from "./controlled-backend";
 import { pathToUri } from "../utils";
@@ -61,6 +70,15 @@ describe("daemon socket lifecycle", () => {
   let disposalFailure: Error | undefined;
   let onDispose: (() => Promise<void>) | undefined;
   const sockets: Socket[] = [];
+  let hoverClient: LspClient | undefined;
+
+  function connectHoverClient() {
+    return (hoverClient = new LspClient(socketPath, undefined, {
+      spawnDaemon: () => {
+        throw new Error("Hover must use the fixture-owned daemon");
+      },
+    }));
+  }
 
   beforeEach(() => {
     root = TempDir.forTestSync("daemon-socket-");
@@ -91,6 +109,8 @@ describe("daemon socket lifecycle", () => {
 
   afterEach(async () => {
     releaseCleanup?.();
+    hoverClient?.close();
+    hoverClient = undefined;
     for (const socket of sockets.splice(0)) socket.destroy();
     const failures: unknown[] = [];
     try {
@@ -109,6 +129,84 @@ describe("daemon socket lifecycle", () => {
     await once(socket, "connect");
     return socket;
   }
+
+  it("sends only workspace hover targets to the daemon, independent of caller cwd", async () => {
+    const workspace = join(realpathSync(root), "workspace");
+    const neighbor = `${workspace}-other`;
+    mkdirSync(workspace);
+    mkdirSync(neighbor);
+    const directory = join(workspace, "not-a-file.ts");
+    mkdirSync(directory);
+    const allowed = join(workspace, "allowed.ts");
+    const outside = join(neighbor, "outside.ts");
+    const escape = join(workspace, "escape.ts");
+    const alias = join(workspace, "alias.ts");
+    writeFileSync(allowed, "export const allowed = 1;\n");
+    writeFileSync(outside, "export const outside = 1;\n");
+    symlinkSync(outside, escape);
+    symlinkSync(allowed, alias);
+    backend.responses.set("textDocument/hover", { contents: "const allowed: 1" });
+    await daemon.start();
+    const client = connectHoverClient();
+    const call = vi.fn(client.call.bind(client));
+    const tool = createHoverContract({ canonicalRoot: workspace, call });
+    const hover = (path: string) =>
+      tool.execute({ path, line: 1, character: 14 }, { cwd: neighbor });
+
+    expect(await hover(alias)).toMatchObject({
+      content: [{ type: "text", text: "const allowed: 1" }],
+      details: { action: "hover", path: allowed },
+    });
+    expect(call).toHaveBeenCalledTimes(1);
+    for (const path of [outside, escape, directory, "allowed.ts"]) {
+      expect(await hover(path)).toMatchObject({ isError: true, details: null });
+    }
+    expect(call).toHaveBeenCalledTimes(1);
+    expect(backend.opened).toEqual([allowed]);
+  });
+
+  it("cancels one hover wait without closing the shared client or daemon", async () => {
+    const entered = gate();
+    const work = gate();
+    releaseCleanup = work.release;
+    let arrivals = 0;
+    backend.lspRequestEffect = () =>
+      Effect.promise(async () => {
+        if (++arrivals === 2) entered.release();
+        await work.promise;
+        return { jsonrpc: "2.0", id: 1, result: { contents: "still running" } };
+      });
+    const workspace = realpathSync(root);
+    const path = join(workspace, "file.ts");
+    writeFileSync(path, "export const example = 1;\n");
+    await daemon.start();
+    const client = connectHoverClient();
+    const service = { canonicalRoot: workspace, call: client.call.bind(client) };
+    const abort = new AbortController();
+    const params = { path, line: 1, character: 14 };
+    const cancelled = createHoverContract(service).execute(params, {
+      cwd: workspace,
+      signal: abort.signal,
+    });
+    const peer = createHoverContract(service).execute(params, { cwd: workspace });
+    const results = Promise.allSettled([cancelled, peer]);
+
+    await entered.promise;
+    expect(client.pendingRequestCount).toBe(2);
+    const reason = new Error("caller cancelled");
+    abort.abort(reason);
+    await expect(cancelled).rejects.toBe(reason);
+    expect(client.pendingRequestCount).toBe(1);
+    work.release();
+    expect(await results).toEqual([
+      { status: "rejected", reason },
+      {
+        status: "fulfilled",
+        value: expect.objectContaining({ content: [{ type: "text", text: "still running" }] }),
+      },
+    ]);
+    expect(backend.shutdownCalls).toBe(0);
+  });
 
   it("refuses an existing listener that does not use lifetime locking", async () => {
     const existing = new Server((socket) => socket.end());
