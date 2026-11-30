@@ -1,6 +1,6 @@
 import { Type, type TSchema } from "typebox";
 import { Errors } from "typebox/value";
-import type * as ToolTypes from "../_shared/tool-types";
+import type * as ToolTypes from "../_shared/tool-contract";
 import {
   DEFAULT_COLLECTION_LIMIT,
   MAX_COLLECTION_LIMIT,

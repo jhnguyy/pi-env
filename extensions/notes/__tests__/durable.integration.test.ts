@@ -17,7 +17,7 @@ import {
 import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite/node";
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import * as Notes from "../durable";
-import type * as Domain from "../domain";
+import { NotesProviderError, type NotesProvider } from "../domain";
 import * as TempDir from "../../../src/testing/temp-dir";
 
 function deferred<T>() {
@@ -33,7 +33,7 @@ const done = fauxAssistantMessage("done");
 const call = (args: Parameters<typeof fauxToolCall>[1]) =>
   fauxAssistantMessage(fauxToolCall("notes", args), { stopReason: "toolUse" });
 
-function provider(): Domain.NotesProvider {
+function provider(): NotesProvider {
   const unexpected = async (): Promise<never> => {
     throw new Error("Unexpected provider operation");
   };
@@ -49,7 +49,7 @@ function provider(): Domain.NotesProvider {
 }
 
 async function open(
-  source: Domain.NotesProvider,
+  source: NotesProvider,
   responses: FauxResponseStep[],
   storage: Storage = new MemoryStorage(),
 ) {
@@ -68,6 +68,29 @@ async function open(
 }
 
 describe("durable notes lifecycle", () => {
+  it("preserves a provider denial as a Durable tool error", async () => {
+    const { root } = await open(
+      {
+        ...provider(),
+        async read() {
+          throw new NotesProviderError({ code: "io", message: "Vault access denied" });
+        },
+      },
+      [call({ action: "read", path: "wiki/topic.md" }), done],
+    );
+    const submission = await root.submit({ type: "input", content: "read the note" }, context);
+    expect(await submission.wait(context)).toMatchObject({ status: "done" });
+    const { items } = await root.entries({}, 100, undefined, context);
+    expect(items.find(ToolResultEntry.is)).toMatchObject({
+      model: [{ isError: true }],
+      data: {
+        diagnostics: expect.arrayContaining([
+          { code: "tool_error", severity: "error", message: "Vault access denied" },
+        ]),
+      },
+    });
+  });
+
   it("does not repeat an interrupted mutation after reopening durable storage", async () => {
     const directory = await TempDir.forTest("pi-env-notes-durable-");
     const source = provider();

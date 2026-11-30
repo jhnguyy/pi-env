@@ -79,13 +79,17 @@ Pi validates tool arguments as JSON Schema, not through TypeBox-specific refinem
 
 Declare `parameters` as one top-level object. Some provider adapters, including Pi's Anthropic adapter, send only top-level `properties` and `required`, so a top-level union reaches the model as an empty object. Check per-action combinations at execution, as the [notes contract](../../extensions/notes/contract.ts) does.
 
-The helper registers one native tool. It does not publish a second AgentTool or maintain a process-wide tool catalog. [toPiTool](../../extensions/_shared/tool-contract.ts) adapts contracts into native definitions. Native execution supplies each invocation's cwd, signal, and progress callback.
+The helper registers one native tool. It does not publish a second AgentTool or maintain a process-wide tool catalog. [toPiTool](../../extensions/_shared/pi-coding-agent-contract.ts) adapts contracts into native definitions. Native execution supplies each invocation's cwd, signal, and progress callback.
 
 Pass run-private definitions through `ResolvedSubagentRun.customTools` at the [native execution entrypoint](../../extensions/subagent/execute.ts). Select their names with `toolNames`; an explicit empty selection enables no tools. Do not publish run-bound callbacks globally. Native child sessions load ordinary extensions and receive only their run's supplied definitions.
 
 Use the [tool adapter tests](../../extensions/__tests__/tool-contract.test.ts) for invocation context, cancellation, and progress, and representative native tool tests, such as [closeout](../../extensions/dev-tools/__tests__/closeout.integration.test.ts), for execution behavior. State side effects and operational limits in safety-sensitive descriptions.
 
 [Child creation context](../../extensions/_shared/child-context.ts) identifies target cwd and agentDir across native loading and independently bundled extensions. Root orchestration factories return early in that scope. Do not change process cwd or environment variables to identify a child.
+
+## Tools shared with Durable
+
+Keep the [tool contract](../../extensions/_shared/tool-contract.ts) independent of both hosts. A tool owns its parameter schema and execution; each entrypoint supplies its own providers and configuration. Use [toDurableTool](../../extensions/_shared/pi-durable-contract.ts) from a separate Durable entrypoint to map invocation context, progress, and JSON-compatible details. Choose replay policy per tool: a tool that can leave an uncertain external mutation must not automatically run again. [Notes](../../extensions/notes/durable.ts) is the reference; its Durable entrypoint does not load Coding Agent or TUI code.
 
 ## Cross-extension singletons
 
