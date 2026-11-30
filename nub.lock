@@ -154,7 +154,11 @@ importers:
         specifier: '*'
         version: 1.3.27
 
-  extensions/review: {}
+  extensions/review:
+    dependencies:
+      typebox:
+        specifier: '*'
+        version: 1.3.27
 
   extensions/session-manager:
     dependencies:

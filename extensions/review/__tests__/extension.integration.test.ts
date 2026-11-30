@@ -99,7 +99,8 @@ function fixture() {
   };
   // Unused host context services are intentionally absent from this read-only fixture.
   const ctx = context as ExtensionCommandContext & Parameters<ToolDefinition["execute"]>[4];
-  const execute = (params: unknown) => tool.execute("get", params, undefined, undefined, ctx);
+  const execute = (params: unknown, signal?: AbortSignal) =>
+    tool.execute("get", params, signal, undefined, ctx);
   return { tool, command, exec, on, appendEntry, ctx, notify, execute };
 }
 
@@ -109,6 +110,11 @@ it("registers only get and rejects other actions before IO even for direct calle
   expect(Check(f.tool.parameters, { command: "pr", action: "post" })).toBe(false);
   expect(await f.execute({ command: "pr", action: "post" })).toMatchObject({ isError: true });
   await f.command.handler("pr post", f.ctx);
+  const aborted = AbortSignal.abort(new Error("cancelled"));
+  expect(await f.execute({ command: "pr", action: "get", url }, aborted)).toMatchObject({
+    isError: true,
+    details: { status: "failed" },
+  });
   expect(f.exec).not.toHaveBeenCalled();
   expect(f.appendEntry).not.toHaveBeenCalled();
   expect(f.on).not.toHaveBeenCalled();
@@ -173,6 +179,98 @@ it("supports only get [url] in the slash command and reports needs_url separatel
   await f.command.handler("pr get invalid", f.ctx);
   expect(f.notify).toHaveBeenLastCalledWith(expect.stringContaining("valid GitHub"), "error");
 });
+
+it("passes a cursor literally to the fixed read-only gh query after native checkout lookup", async () => {
+  const f = fixture();
+  f.exec.mockResolvedValueOnce({
+    code: 0,
+    killed: false,
+    truncated: false,
+    stderr: "",
+    stdout: `${url}/files\n`,
+  });
+  const cursor = Buffer.from(
+    JSON.stringify({
+      version: 1,
+      feedback: "conversation",
+      conversation: { done: false, after: "@cursor" },
+    }),
+  ).toString("base64url");
+
+  expect(await f.execute({ command: "pr", action: "get", cursor })).toMatchObject({
+    details: { status: "ok", url },
+  });
+  expect(f.exec.mock.calls[0]).toMatchObject([
+    "gh",
+    ["pr", "view", "--json", "url", "--jq", ".url"],
+    { cwd: "/invocation" },
+  ]);
+  const args = f.exec.mock.calls[1][1];
+  expect(args.slice(0, 3)).toEqual(["api", "graphql", "-f"]);
+  expect(args[3]).toMatch(/^query=\s*query PiPrReviewContext/);
+  expect(args).toEqual(
+    expect.arrayContaining([
+      "owner=o",
+      "repo=r",
+      "number=1",
+      "pageSize=3",
+      "inlineCommentLimit=5",
+      "includeConversation=true",
+      "includeReviews=false",
+      "includeInline=false",
+    ]),
+  );
+  expect(args.slice(-2)).toEqual(["-f", "conversationCursor=@cursor"]);
+});
+
+it.each([
+  ["not json", /invalid.*JSON/],
+  [JSON.stringify({ errors: [{ message: "Permission denied" }] }), /Permission denied/],
+  [JSON.stringify({ data: { repository: { pullRequest: null } } }), /did not return/],
+])("reports invalid or failed native GraphQL responses", async (stdout, error) => {
+  const f = fixture();
+  f.exec.mockResolvedValue({ code: 0, killed: false, truncated: false, stdout, stderr: "" });
+  expect(await f.execute({ command: "pr", action: "get", url })).toMatchObject({
+    isError: true,
+    details: { status: "failed", error: expect.stringMatching(error) },
+  });
+});
+
+it.each([undefined, url])(
+  "aborts in-flight native gh calls without a needs_url fallback",
+  async (url) => {
+    const f = fixture();
+    const controller = new AbortController();
+    let markStarted!: () => void;
+    let markStopped!: () => void;
+    const started = new Promise<void>((resolve) => {
+      markStarted = resolve;
+    });
+    const stopped = new Promise<void>((resolve) => {
+      markStopped = resolve;
+    });
+    f.exec.mockImplementation(
+      async (_command, _args, options) =>
+        new Promise((_resolve, reject) => {
+          options!.signal!.addEventListener(
+            "abort",
+            () => {
+              markStopped();
+              reject(new Error("cancelled"));
+            },
+            { once: true },
+          );
+          markStarted();
+        }),
+    );
+    const pending = f.execute({ command: "pr", action: "get", url }, controller.signal);
+    await started;
+    controller.abort();
+    expect(await pending).toMatchObject({ isError: true, details: { status: "failed" } });
+    await stopped;
+    expect(f.exec).toHaveBeenCalledTimes(1);
+  },
+);
 
 it("leaves isolated historical artifacts and session entries inert", async () => {
   const root = await TempDir.forTest("review-retirement-");

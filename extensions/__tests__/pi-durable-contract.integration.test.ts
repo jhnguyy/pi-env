@@ -17,7 +17,7 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { toDurableTool } from "../_shared/pi-durable-contract";
 import type { ToolContract } from "../_shared/tool-contract";
 
-it("uses conversation cwd and exposes progress separately from the persisted result", async () => {
+it("maps progress and preserves the structured error result", async () => {
   let release!: () => void;
   const complete = new Promise<void>((resolve) => {
     release = resolve;
@@ -38,6 +38,7 @@ it("uses conversation cwd and exposes progress separately from the persisted res
       return {
         content: [{ type: "text", text: value }],
         details: { cwd, omitted: undefined },
+        isError: true,
       };
     },
   };
@@ -76,7 +77,7 @@ it("uses conversation cwd and exposes progress separately from the persisted res
     const result = items.find(ToolResultEntry.is)?.model?.[0];
     expect(result).toMatchObject({
       role: "toolResult",
-      isError: false,
+      isError: true,
       content: [{ type: "text", text: "result" }],
     });
     expect(result?.role === "toolResult" && result.details).toStrictEqual({

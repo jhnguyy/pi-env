@@ -19,7 +19,7 @@ export const PrReviewParamsSchema = Type.Object(
     url: Type.Optional(
       Type.String({
         description:
-          "GitHub pull request URL. Omit to resolve the current checkout with gh pr view.",
+          "GitHub pull request URL. Omit to use the current checkout's PR if the host supports lookup.",
       }),
     ),
     feedback: Type.Optional(
