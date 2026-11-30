@@ -115,6 +115,10 @@ export class ToolSummaryGroups {
     this.observedLeafId = leafId;
   }
 
+  removeSummary(id: string): void {
+    this.summaries.delete(id);
+  }
+
   setImageBoundary(id: string, hasImage: boolean): void {
     const summary = this.summaries.get(id);
     if (summary) summary.hasImage = hasImage;

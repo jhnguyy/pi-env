@@ -226,6 +226,8 @@ export function bindActivityTranscript(
     ctx.ui.setWidget(widget, (tui, theme) => {
       // One native assistant message can now own two folds with an update between them.
       const opened = new WeakMap<Component, Set<number | undefined>>();
+      let closedWhenExpanded = new WeakMap<Component, Set<number | undefined>>();
+      let wasExpanded = false;
       const denseTools = new WeakMap<Component, Component>();
       const view: View = {
         active: -1,
@@ -239,81 +241,82 @@ export function bindActivityTranscript(
         denseTools.set(row, dense);
         return dense;
       };
-      const host = attachActivityHost(
-        tui,
-        () => !sessionView.toolsExpanded(),
-        (native) => {
-          const gutter = sessionView.settings().outputPad === 0 ? "" : " ";
-          const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
-            const entry = { key: row, display: () => row };
-            if (startsRequest(row)) return [{ kind: "user", row: entry }];
-            const a = assistant(row);
-            if (a) {
-              const type = assistantKind(a);
-              if (type === "interrupted" && !a.isStreaming) return [{ kind: type, row: entry }];
-              const layout = assistantLayout(a);
-              if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
-              if (type === "answer")
-                return splitAnswer(row, layout, theme, view) ?? [{ kind: type, row: entry }];
-              return assistantWork(row, layout, a.isStreaming, theme, view);
-            }
-            const t = tool(row);
-            if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
-            entry.display = () => showTool(row, t);
-            return t.result && !t.isPartial
-              ? [
-                  {
-                    kind: "work",
-                    row: entry,
-                    counts: { tools: 1, failed: Number(t.result.isError === true) },
-                  },
-                ]
-              : [{ kind: "boundary", row: entry }];
-          });
-          return planActivity(activity).flatMap((slot, index, slots) => {
-            const previous = slots[index - 1]?.kind;
-            if (slot.kind !== "fold") {
-              const row = slot.row.display();
-              const gap =
-                previous &&
-                slot.kind !== "user" &&
-                (previous === "user" || previous === "fold" || slot.kind === "update");
-              return [gap ? withLeadingGap(row) : row];
-            }
-            const { key, blockIndex } = slot.rows[0];
-            const open = opened.get(key)?.has(blockIndex) ?? false;
-            const toggle = new MouseRegion(
-              {
-                render: (width) => [
-                  theme.fg(
-                    "accent",
-                    truncateToWidth(`${gutter}${open ? "▾" : "▸"} agent · ${slot.summary}`, width),
-                  ),
-                ],
-                invalidate() {},
-              },
-              (event) => {
-                if (event.type !== "click" || event.button !== "left") return;
-                const blocks = opened.get(key) ?? new Set();
-                if (open) blocks.delete(blockIndex);
-                else blocks.add(blockIndex);
-                opened.set(key, blocks);
-                view.refresh();
-                return { handled: true };
-              },
-            );
-            const header = previous ? withLeadingGap(toggle) : toggle;
-            return open
-              ? [
-                  header,
-                  ...slot.rows.map((row, i) =>
-                    i === 0 ? withLeadingGap(row.display()) : row.display(),
-                  ),
-                ]
-              : [header];
-          });
-        },
-      );
+      const host = attachActivityHost(tui, (native) => {
+        const expanded = sessionView.toolsExpanded();
+        if (wasExpanded && !expanded) closedWhenExpanded = new WeakMap();
+        wasExpanded = expanded;
+        const overrides = expanded ? closedWhenExpanded : opened;
+        const gutter = sessionView.settings().outputPad === 0 ? "" : " ";
+        const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
+          const entry = { key: row, display: () => row };
+          if (startsRequest(row)) return [{ kind: "user", row: entry }];
+          const a = assistant(row);
+          if (a) {
+            const type = assistantKind(a);
+            if (type === "interrupted" && !a.isStreaming) return [{ kind: type, row: entry }];
+            const layout = assistantLayout(a);
+            if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
+            if (type === "answer")
+              return splitAnswer(row, layout, theme, view) ?? [{ kind: type, row: entry }];
+            return assistantWork(row, layout, a.isStreaming, theme, view);
+          }
+          const t = tool(row);
+          if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
+          entry.display = () => showTool(row, t);
+          return t.result && !t.isPartial
+            ? [
+                {
+                  kind: "work",
+                  row: entry,
+                  counts: { tools: 1, failed: Number(t.result.isError === true) },
+                },
+              ]
+            : [{ kind: "boundary", row: entry }];
+        });
+        return planActivity(activity).flatMap((slot, index, slots) => {
+          const previous = slots[index - 1]?.kind;
+          if (slot.kind !== "fold") {
+            const row = slot.row.display();
+            const gap =
+              previous &&
+              slot.kind !== "user" &&
+              (previous === "user" || previous === "fold" || slot.kind === "update");
+            return [gap ? withLeadingGap(row) : row];
+          }
+          const { key, blockIndex } = slot.rows[0];
+          const overridden = overrides.get(key)?.has(blockIndex) ?? false;
+          const open = expanded !== overridden;
+          const toggle = new MouseRegion(
+            {
+              render: (width) => [
+                theme.fg(
+                  "accent",
+                  truncateToWidth(`${gutter}${open ? "▾" : "▸"} agent · ${slot.summary}`, width),
+                ),
+              ],
+              invalidate() {},
+            },
+            (event) => {
+              if (event.type !== "click" || event.button !== "left") return;
+              const blocks = overrides.get(key) ?? new Set<number | undefined>();
+              if (overridden) blocks.delete(blockIndex);
+              else blocks.add(blockIndex);
+              overrides.set(key, blocks);
+              view.refresh();
+              return { handled: true };
+            },
+          );
+          const header = previous ? withLeadingGap(toggle) : toggle;
+          return open
+            ? [
+                header,
+                ...slot.rows.map((row, i) =>
+                  i === 0 ? withLeadingGap(row.display()) : row.display(),
+                ),
+              ]
+            : [header];
+        });
+      });
       if (!host) return new Container();
       const binding = { host, view };
       current = binding;

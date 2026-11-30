@@ -26,7 +26,7 @@ function durationText(ms: number | undefined): string {
   return `${(ms / 3_600_000).toFixed(1)} h`;
 }
 
-function rowLine(row: Row, tree: string, width: number, theme: Theme): string {
+function rowLine(row: Row, tree: string, width: number, theme: Theme, inset: number): string {
   const [role, icon] = statusStyle[row.status];
   const prefix = row.disclosure
     ? theme.fg("accent", row.disclosure.padEnd(tree.length))
@@ -39,7 +39,7 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme): string {
   if (timeStart - nameStart < 2) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
   }
-  const argsStart = Math.min(28, Math.max(15, Math.floor(width / 3) + 4));
+  const argsStart = Math.min(28, Math.max(15, Math.floor((width + inset) / 3) + 4)) - inset;
   const argsWidth = timeStart - argsStart - 1;
   const nameEnd = argsWidth > 0 ? argsStart : timeStart;
   const name = truncateToWidth(row.name, nameEnd - nameStart - 1, "…", true);
@@ -55,11 +55,12 @@ export function summaryRow(
   tree: string,
   outputPad: number,
   theme: Theme,
+  inset = 0,
 ): Component {
   return {
     render(width) {
       const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
-      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme)];
+      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme, inset)];
     },
     invalidate() {},
   };

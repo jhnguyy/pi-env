@@ -29,7 +29,7 @@ it("tints only the live panel, with a green label and at most ten wrapped, sanit
   });
   live.update({ ...output("call", ""), partialResult: { details: { progress: 50 } } });
   expect(row.render(20)).toEqual(["summary"]);
-  live.update(output("call", `earlier\n${"A".repeat(145)}\x1b[2J\u0000last`));
+  live.update(output("call", `earlier\n${"A".repeat(176)}\x1b[2J\u0000last`));
   const lines = row.render(20);
   expect(lines).toHaveLength(12);
   expect(stripTerminalSequences(lines[1]).trim()).toBe("Running");

@@ -1,30 +1,28 @@
-import type { Theme, ThemeBg } from "@earendil-works/pi-coding-agent";
-import { Box, Container, type TuiMouseEvent } from "@earendil-works/pi-tui";
+import type { Theme } from "@earendil-works/pi-coding-agent";
+import { Box, Container, type Component } from "@earendil-works/pi-tui";
 import type { NativeToolRenderContext } from "../../_shared/tool-render";
 
-export const PANEL_INSET = 5;
+export const PANEL_INSET = 3;
 
 function insetForWidth(width: number): number {
   return width > PANEL_INSET * 2 ? PANEL_INSET : 0;
 }
 
-/** Offset the native Box, leaving an uncolored gutter. Keep mouse coordinates local to the box. */
-export class TranscriptPanel extends Box {
-  constructor(theme: Pick<Theme, "bg">, background: ThemeBg) {
-    super(0, 0, (line) => theme.bg(background, line));
-  }
-
-  override render(width: number): string[] {
-    const inset = insetForWidth(width);
-    const gutter = " ".repeat(inset);
-    return super.render(width - inset).map((line) => gutter + line);
-  }
-
-  override handleMouse(event: TuiMouseEvent) {
-    const inset = insetForWidth(event.width);
-    if (event.x < inset) return undefined;
-    return super.handleMouse({ ...event, x: event.x - inset, width: event.width - inset });
-  }
+/** Leave an uncolored gutter outside the body without changing its background or padding. */
+export function insetPanel(body: Component): Component {
+  return {
+    render(width) {
+      const inset = insetForWidth(width);
+      const gutter = " ".repeat(inset);
+      return body.render(width - inset).map((line) => gutter + line);
+    },
+    handleMouse(event) {
+      const inset = insetForWidth(event.width);
+      if (event.x < inset) return;
+      return body.handleMouse?.({ ...event, x: event.x - inset, width: event.width - inset });
+    },
+    invalidate: () => body.invalidate(),
+  };
 }
 
 export function toolDetailPanel(

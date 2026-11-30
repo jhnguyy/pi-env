@@ -23,7 +23,7 @@ import {
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
 import type { LiveToolTail } from "./live-tool-tail";
-import { toolDetailPanel } from "./panel";
+import { PANEL_INSET, insetPanel, toolDetailPanel } from "./panel";
 import { ROOT_BRANCH, summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
@@ -152,7 +152,7 @@ function appendChildren(
       args: theme.fg("muted", childPreview(call)),
     };
     const tree = `  ${branch} `;
-    container.addChild(summaryRow(() => row, tree, 0, theme));
+    container.addChild(summaryRow(() => row, tree, 0, theme, PANEL_INSET));
     const childPad = tree.length + 2;
     if (call.error) {
       const message = displayToolTextLines(call.error).map((line) => theme.fg("error", line));
@@ -261,16 +261,25 @@ export function compactToolRows(
 
       // Pi calls renderCall before renderResult. Keep both native components in one shell,
       // rather than framing each slot separately, and leave self-framed renderers alone.
+      groups.removeSummary(context.toolCallId);
       const detail = toolDetailPanel(theme, context, !codemode && renderShell === "self");
       if (!codemode && nativeCall) {
-        state.nativeCall = nativeCall(args, theme, { ...context, lastComponent: state.nativeCall });
-        detail.addChild(state.nativeCall);
+        try {
+          state.nativeCall = nativeCall(args, theme, {
+            ...context,
+            lastComponent: state.nativeCall,
+          });
+          detail.addChild(state.nativeCall);
+        } catch {
+          // Keep the disclosure and let the result renderer supply the detail.
+          state.nativeCall = undefined;
+        }
       }
       state.detail = detail;
       return anchoredCall(
         component,
-        detail,
-        () => codemode || !nativeCall || groups.isProjecting(),
+        insetPanel(detail),
+        () => codemode || !state.nativeCall || groups.isProjecting(),
       );
     },
     renderResult(result, options, theme, context) {
@@ -291,10 +300,15 @@ export function compactToolRows(
 
       // An opened native renderer may have started a timer. Forward completion even if closed.
       if (nativeResult && (options.expanded || (!options.isPartial && state.nativeResult))) {
-        state.nativeResult = nativeResult(result, options, theme, {
-          ...context,
-          lastComponent: state.nativeResult,
-        });
+        try {
+          state.nativeResult = nativeResult(result, options, theme, {
+            ...context,
+            lastComponent: state.nativeResult,
+          });
+        } catch {
+          // Fall back to the result text without discarding the shared frame.
+          state.nativeResult = undefined;
+        }
       }
       if (!options.expanded) return empty;
       const detail = state.nativeResult ?? fallbackResult(result, theme, context);
