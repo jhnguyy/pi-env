@@ -7,12 +7,7 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { shortDescription } from "../../_shared/tool-render";
-import {
-  planActivity,
-  type ActivityKind,
-  type ActivityRow,
-  type WorkCounts,
-} from "./activity-plan";
+import { planActivity, type ActivityKind, type ActivityRow } from "./activity-plan";
 import {
   assistant,
   assistantLayout,
@@ -44,17 +39,8 @@ function assistantKind(a: AssistantView): ActivityKind {
   return "interrupted";
 }
 
-type NativeRow = { key: Component; display: () => Component };
+type NativeRow = { key: Component; blockIndex?: number; display: () => Component };
 type AssistantLayout = NonNullable<ReturnType<typeof assistantLayout>>;
-
-function countWork(layout: AssistantLayout): WorkCounts {
-  const counts = { updates: 0, thoughts: 0 };
-  for (const block of layout.blocks) {
-    if (block.name === "update") counts.updates++;
-    else counts.thoughts++;
-  }
-  return counts;
-}
 
 type View = { active: number; disclosed: WeakSet<Component>; refresh: () => void };
 
@@ -64,14 +50,13 @@ const settledPreviews = new WeakMap<NativeBlock, string>();
 function blockPreview(block: NativeBlock, streaming: boolean | undefined): string {
   const cached = settledPreviews.get(block);
   if (cached !== undefined) return cached;
-  const { name, text } = block;
-  const plain = name === "thinking" ? text.replace(/\*\*([^*\r\n]+)\*\*/gu, "$1") : text;
+  const plain = block.text.replace(/\*\*([^*\r\n]+)\*\*/gu, "$1");
   const preview = shortDescription(plain, { oneLine: true, limit: 300 });
   if (!streaming) settledPreviews.set(block, preview);
   return preview;
 }
 
-function compactBlock(
+function compactThinking(
   block: NativeBlock,
   streaming: boolean | undefined,
   outputPad: number,
@@ -108,22 +93,25 @@ function compactBlock(
   );
 }
 
-function renderAssistant(
+function assistantWork(
   row: Component,
-  a: AssistantView,
   layout: AssistantLayout,
-  width: number,
+  streaming: boolean | undefined,
   theme: Theme,
   view: View,
-) {
-  // A live text block may be the final answer. Keep it native until Pi knows it leads to tools.
-  const hasCalls = a.lastMessage?.content.some((part) => part.type === "toolCall");
-  const children = layout.blocks.map((block) =>
-    block.name === "update" && a.isStreaming && !hasCalls
-      ? block.child
-      : compactBlock(block, a.isStreaming, layout.outputPad, theme, view),
-  );
-  return renderWithChildren(layout.container, children, () => row.render(width));
+): ActivityRow<NativeRow>[] {
+  return layout.blocks.map((block) => {
+    if (block.name === "update")
+      return { kind: "update", row: { key: row, display: () => block.child } };
+    const thought = {
+      key: row,
+      blockIndex: block.start,
+      display: () => compactThinking(block, streaming, layout.outputPad, theme, view),
+    };
+    return streaming
+      ? { kind: "interrupted", row: thought }
+      : { kind: "work", row: thought, counts: { thoughts: 1 } };
+  });
 }
 
 function splitAnswer(
@@ -139,13 +127,17 @@ function splitAnswer(
   const displayThoughts = () => {
     const thoughts = new Container();
     for (const block of blocks.slice(0, firstProse)) {
-      thoughts.addChild(compactBlock(block, false, outputPad, theme, view));
+      thoughts.addChild(compactThinking(block, false, outputPad, theme, view));
     }
     return thoughts;
   };
   const prose = container.children.slice(blocks[firstProse].slot);
   return [
-    { kind: "work", row: { key: row, display: displayThoughts }, counts: { thoughts: firstProse } },
+    {
+      kind: "work",
+      row: { key: row, blockIndex: blocks[0].start, display: displayThoughts },
+      counts: { thoughts: firstProse },
+    },
     {
       kind: "answer",
       row: {
@@ -160,22 +152,40 @@ function splitAnswer(
   ];
 }
 
-function denseRow(row: Component, paint = (width: number) => row.render(width)): Component {
+const blank = (line: string) => !stripTerminalSequences(line).trim();
+
+function denseRow(row: Component): Component {
   let top = 0;
   let height = 0;
   return {
     render(width) {
-      const lines = paint(width);
+      const lines = row.render(width);
       height = lines.length;
       top = 0;
       let end = height;
-      const blank = (line: string) => !stripTerminalSequences(line).trim();
       while (top < end && blank(lines[top])) top++;
       while (end > top && blank(lines[end - 1])) end--;
       return lines.slice(top, end);
     },
     invalidate: () => row.invalidate(),
     handleMouse: (event) => row.handleMouse?.({ ...event, y: event.y + top, height }),
+  };
+}
+
+// Reuse a native leading spacer (for example, Pi's answer spacer) and keep the gap outside the click target.
+function withLeadingGap(row: Component): Component {
+  let offset = 0;
+  return {
+    render(width) {
+      const lines = row.render(width);
+      offset = Number(lines.length > 0 && !blank(lines[0]));
+      return offset ? ["", ...lines] : lines;
+    },
+    invalidate: () => row.invalidate(),
+    handleMouse: (event) => {
+      if (event.y < offset) return;
+      return row.handleMouse?.({ ...event, y: event.y - offset, height: event.height - offset });
+    },
   };
 }
 
@@ -202,12 +212,9 @@ export function bindActivityTranscript(
     switch (event.type) {
       case "thinking_start":
       case "thinking_delta":
-      case "text_start":
-      case "text_delta":
         current.view.active = event.contentIndex;
         break;
       case "thinking_end":
-      case "text_end":
         reset();
         break;
     }
@@ -216,7 +223,8 @@ export function bindActivityTranscript(
     release();
     if (ctx.mode !== "tui") return;
     ctx.ui.setWidget(widget, (tui, theme) => {
-      const opened = new WeakSet<Component>();
+      // One native assistant message can now own two folds with an update between them.
+      const opened = new WeakMap<Component, Set<number | undefined>>();
       const denseTools = new WeakMap<Component, Component>();
       const view: View = {
         active: -1,
@@ -246,11 +254,7 @@ export function bindActivityTranscript(
               if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
               if (type === "answer")
                 return splitAnswer(row, layout, theme, view) ?? [{ kind: type, row: entry }];
-              entry.display = () =>
-                denseRow(row, (width) => renderAssistant(row, a, layout, width, theme, view));
-              return type === "work"
-                ? [{ kind: type, row: entry, counts: countWork(layout) }]
-                : [{ kind: type, row: entry }];
+              return assistantWork(row, layout, a.isStreaming, theme, view);
             }
             const t = tool(row);
             if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
@@ -265,10 +269,18 @@ export function bindActivityTranscript(
                 ]
               : [{ kind: "boundary", row: entry }];
           });
-          return planActivity(activity).flatMap((slot) => {
-            if (slot.kind === "row") return [slot.row.display()];
-            const key = slot.rows[0].key;
-            const open = opened.has(key);
+          return planActivity(activity).flatMap((slot, index, slots) => {
+            const previous = slots[index - 1]?.kind;
+            if (slot.kind !== "fold") {
+              const row = slot.row.display();
+              const gap =
+                previous &&
+                slot.kind !== "user" &&
+                (previous === "user" || previous === "fold" || slot.kind === "update");
+              return [gap ? withLeadingGap(row) : row];
+            }
+            const { key, blockIndex } = slot.rows[0];
+            const open = opened.get(key)?.has(blockIndex) ?? false;
             const toggle = new MouseRegion(
               {
                 render: (width) => [
@@ -281,13 +293,23 @@ export function bindActivityTranscript(
               },
               (event) => {
                 if (event.type !== "click" || event.button !== "left") return;
-                if (open) opened.delete(key);
-                else opened.add(key);
+                const blocks = opened.get(key) ?? new Set();
+                if (open) blocks.delete(blockIndex);
+                else blocks.add(blockIndex);
+                opened.set(key, blocks);
                 view.refresh();
                 return { handled: true };
               },
             );
-            return open ? [toggle, ...slot.rows.map((row) => row.display())] : [toggle];
+            const header = previous ? withLeadingGap(toggle) : toggle;
+            return open
+              ? [
+                  header,
+                  ...slot.rows.map((row, i) =>
+                    i === 0 ? withLeadingGap(row.display()) : row.display(),
+                  ),
+                ]
+              : [header];
           });
         },
       );

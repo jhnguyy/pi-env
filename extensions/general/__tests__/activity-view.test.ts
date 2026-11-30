@@ -3,6 +3,7 @@ import {
   AssistantMessageComponent,
   SkillInvocationMessageComponent,
   ToolExecutionComponent,
+  UserMessageComponent,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
@@ -140,7 +141,7 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).not.toContain("agent ·");
 });
 
-it("folds adjacent tools and visible updates across thinking that Pi omits", () => {
+it("keeps updates visible between tool folds and leaves one line around the controls", () => {
   const turn = (id: string, progress: string) => {
     const call = fauxToolCall("bash", {}, { id });
     const assistant = new AssistantMessageComponent(
@@ -167,16 +168,80 @@ it("folds adjacent tools and visible updates across thinking that Pi omits", () 
     return [assistant, tool];
   };
   const answer = new AssistantMessageComponent(fauxAssistantMessage("The final answer."));
-  const view = transcript(...turn("first", ""), ...turn("second", "Visible progress."), answer);
-  const folded = view.text();
-  expect(folded).toMatch(/▸ agent · 2 tools · 1 update[^\S\n]*\n/);
-  expect(folded).not.toContain("Visible progress.");
-  view.click("agent · 2 tools");
-  expect(view.text()).toContain("Finished tool first.");
-  expect(view.text()).toContain("Finished tool second.");
-  expect(view.text()).toContain("Visible progress.");
-  expect(view.text()).toContain("The final answer.");
-  expect(view.text()).not.toContain("Omitted thought.");
+  const prompt = new UserMessageComponent("Run both checks.");
+  const view = transcript(
+    prompt,
+    ...turn("first", ""),
+    ...turn("second", "Visible progress."),
+    answer,
+  );
+  const lines = () =>
+    view
+      .text()
+      .trim()
+      .split("\n")
+      .map((line) => line.trim());
+  expect(lines()).toEqual([
+    "Run both checks.",
+    "", // Native user panel padding.
+    "", // Uncolored gap outside the panel.
+    "▸ agent · 1 tool",
+    "",
+    "Visible progress.",
+    "",
+    "▸ agent · 1 tool",
+    "",
+    "The final answer.",
+  ]);
+  view.click("▸ agent · 1 tool");
+  const expanded = lines();
+  const control = expanded.indexOf("▾ agent · 1 tool");
+  expect(expanded.slice(control - 1, control + 3)).toEqual(["", "▾ agent · 1 tool", "", "bash"]);
+  expect(expanded).toContain("Finished tool first.");
+  expect(expanded).not.toContain("Finished tool second.");
+  expect(expanded.slice(expanded.indexOf("Visible progress.") - 1)).toEqual([
+    "",
+    "Visible progress.",
+    "",
+    "▸ agent · 1 tool",
+    "",
+    "The final answer.",
+  ]);
+  view.click("▾ agent · 1 tool");
+  expect(view.text()).not.toContain("Finished tool first.");
+});
+
+it("preserves update paragraphs and independent thinking folds within one assistant message", () => {
+  const message = fauxAssistantMessage(
+    [
+      fauxThinking("First thought."),
+      fauxText("An ordinary progress update.\n\nIt keeps its second paragraph."),
+      fauxThinking("Second thought."),
+      fauxToolCall("bash", {}),
+    ],
+    { stopReason: "toolUse" },
+  );
+  const work = new AssistantMessageComponent(fauxAssistantMessage(fauxThinking("Live thought.")));
+  const view = transcript(new UserMessageComponent("Check the output."), work);
+  work.updateContent(message, true);
+  expect(view.text()).toMatch(
+    /Check the output\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*\n[^\S\n]*└─ ✓ thinking/,
+  );
+  expect(view.text()).toMatch(
+    /First thought\.[\s\S]*progress update\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*It keeps its second paragraph\.[\s\S]*Second thought\./,
+  );
+  expect(view.text()).not.toMatch(/└─ .*update/);
+
+  work.updateContent(message, false);
+  const settled = transcript(work, new AssistantMessageComponent(fauxAssistantMessage("Done.")));
+  expect(settled.text()).toMatch(
+    /▸ agent · 1 thought[\s\S]*progress update\.[\s\S]*▸ agent · 1 thought/,
+  );
+  settled.click("agent · 1 thought");
+  expect(settled.text()).toContain("First thought.");
+  expect(settled.text()).not.toContain("Second thought.");
+  settled.click("✓ thinking");
+  expect(settled.text()).toContain("▾ agent · 1 thought");
 });
 
 it("moves the projection on rebind even if the old widget is disposed later", () => {

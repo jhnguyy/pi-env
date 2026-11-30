@@ -11,7 +11,7 @@ it("plans contiguous folds without moving work across a visible notice", () => {
   expect(
     planActivity([
       { kind: "user", row: "request" },
-      work("thought and update", { thoughts: 1, updates: 1 }),
+      work("first thought", { thoughts: 1 }),
       work("failed bash", { tools: 1, failed: 1 }),
       work("retry", { tools: 1 }),
       { kind: "boundary", row: "cache notice" },
@@ -20,34 +20,34 @@ it("plans contiguous folds without moving work across a visible notice", () => {
       { kind: "answer", row: "answer" },
     ]),
   ).toEqual([
-    { kind: "row", row: "request" },
+    { kind: "user", row: "request" },
     {
       kind: "fold",
-      summary: "2 tools · 1 failed · 1 update · 1 thought",
-      rows: ["thought and update", "failed bash", "retry"],
+      summary: "2 tools · 1 failed · 1 thought",
+      rows: ["first thought", "failed bash", "retry"],
     },
-    { kind: "row", row: "cache notice" },
+    { kind: "boundary", row: "cache notice" },
     { kind: "fold", summary: "1 tool · 1 thought", rows: ["codemode", "final-message thought"] },
-    { kind: "row", row: "answer" },
+    { kind: "answer", row: "answer" },
   ]);
 });
 
 it.each(["user", "interrupted"] as const)("keeps unanswered work across a %s boundary", (kind) => {
   expect(
     planActivity([
-      work("first update", { updates: 1 }),
+      work("first tool", { tools: 1 }),
       { kind, row: "turn boundary" },
-      work("second update", { updates: 1 }),
+      work("second tool", { tools: 1 }),
       { kind: "answer", row: "answer" },
       { kind: "user", row: "third request" },
-      work("live update", { updates: 1 }),
+      work("live thought", { thoughts: 1 }),
     ]),
   ).toEqual([
-    { kind: "row", row: "first update" },
-    { kind: "row", row: "turn boundary" },
-    { kind: "fold", summary: "1 update", rows: ["second update"] },
-    { kind: "row", row: "answer" },
-    { kind: "row", row: "third request" },
-    { kind: "row", row: "live update" },
+    work("first tool", { tools: 1 }),
+    { kind, row: "turn boundary" },
+    { kind: "fold", summary: "1 tool", rows: ["second tool"] },
+    { kind: "answer", row: "answer" },
+    { kind: "user", row: "third request" },
+    work("live thought", { thoughts: 1 }),
   ]);
 });
