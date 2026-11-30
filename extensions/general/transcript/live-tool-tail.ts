@@ -13,6 +13,7 @@ import {
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
 import { TranscriptPanel } from "./panel";
+import type { SessionView } from "./session-view";
 
 const OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
@@ -164,11 +165,9 @@ export class LiveToolTail {
   }
 }
 
-export function bindLiveToolTail(pi: Pick<ExtensionAPI, "on">): LiveToolTail {
+export function bindLiveToolTail(pi: Pick<ExtensionAPI, "on">, view: SessionView): LiveToolTail {
   const live = new LiveToolTail();
-  pi.on("session_start", (_event, ctx) =>
-    live.setView(ctx.mode === "tui" ? () => ctx.ui.getToolsExpanded() : undefined),
-  );
+  pi.on("session_start", () => live.setView(view.interactive ? view.toolsExpanded : undefined));
   pi.on("session_shutdown", () => live.setView());
   pi.on("agent_end", () => live.clear());
   pi.on("tool_execution_start", (event) => live.start(event));

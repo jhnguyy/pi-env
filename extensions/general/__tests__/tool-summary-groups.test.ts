@@ -10,9 +10,7 @@ const batch = (...ids: string[]) => fauxAssistantMessage(ids.map(call), { stopRe
 const line = (text: string): Component => ({ render: () => [text], invalidate() {} });
 
 function summaries(notices: () => boolean = () => false) {
-  const groups = new ToolSummaryGroups(notices);
-  groups.setExpansionSource(() => false);
-  return groups;
+  return new ToolSummaryGroups({ expanded: () => false, noticesVisible: notices });
 }
 
 it("starts a fresh summary run below prose and joins subsequent tool-only messages", () => {
@@ -119,8 +117,11 @@ it("does not hide or substitute rows when a later batch reuses a call ID", () =>
 
 it("keeps the sibling below a live tail in place until the run can regroup", () => {
   let live = true;
-  const groups = new ToolSummaryGroups(() => false, { separateRow: (id) => live && id === "b" });
-  groups.setExpansionSource(() => false);
+  const groups = new ToolSummaryGroups({
+    expanded: () => false,
+    noticesVisible: () => false,
+    separateRow: (id) => live && id === "b",
+  });
   groups.observe(batch("a", "b", "c"));
   const rows = ["a", "b", "c"].map((id) => groups.row(id, line(id)));
   expect(rows.map((row) => row.render(80))).toEqual([["a"], ["b"], ["c"]]);
@@ -130,8 +131,11 @@ it("keeps the sibling below a live tail in place until the run can regroup", () 
 
 it("only forwards clicks after a row was painted independently by the projection", () => {
   let projecting = false;
-  const groups = new ToolSummaryGroups(() => false, { projecting: () => projecting });
-  groups.setExpansionSource(() => false);
+  const groups = new ToolSummaryGroups({
+    expanded: () => false,
+    noticesVisible: () => false,
+    projecting: () => projecting,
+  });
   groups.observe(batch("a", "b"));
   const a = groups.row("a", line("a"));
   groups.row("b", line("b"));
@@ -146,11 +150,12 @@ it("only forwards clicks after a row was painted independently by the projection
 });
 
 it("keeps an image-bearing row in place and shows the native row order in detail mode", () => {
-  const groups = summaries();
+  let expanded = false;
+  const groups = new ToolSummaryGroups({ expanded: () => expanded, noticesVisible: () => false });
   groups.observe(batch("a", "b", "c", "d"));
   const rows = ["a", "b", "c", "d"].map((id) => groups.row(id, line(id)));
   groups.setImageBoundary("b", true);
   expect(rows.map((row) => row.render(80))).toEqual([["a"], ["b"], ["c", "d"], []]);
-  groups.setExpansionSource(() => true);
+  expanded = true;
   expect(rows.map((row) => row.render(80))).toEqual([["a"], ["b"], ["c"], ["d"]]);
 });

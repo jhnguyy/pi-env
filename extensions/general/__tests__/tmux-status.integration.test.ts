@@ -180,6 +180,34 @@ function theme(accent = "#123456"): Theme {
   );
 }
 
+const UNEXPECTED_UI = [
+  "addAutocompleteProvider",
+  "confirm",
+  "custom",
+  "editor",
+  "getAllThemes",
+  "getEditorComponent",
+  "getEditorText",
+  "getTheme",
+  "input",
+  "notify",
+  "onTerminalInput",
+  "pasteToEditor",
+  "select",
+  "setEditorComponent",
+  "setEditorText",
+  "setFooter",
+  "setHeader",
+  "setHiddenThinkingLabel",
+  "setStatus",
+  "setTheme",
+  "setTitle",
+  "setToolsExpanded",
+  "setWorkingIndicator",
+  "setWorkingMessage",
+  "setWorkingVisible",
+] as const;
+
 async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tui", retry = false) {
   vi.stubEnv("TMUX", `${f.socket},0,0`);
   vi.stubEnv("TMUX_PANE", f.pane);
@@ -227,19 +255,21 @@ async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tu
   // The adapter is the external UI seam, not a substitute ExtensionAPI or event runner.
   const liveTheme = theme();
   Object.defineProperty(liveTheme, "colors", { get: () => currentTheme.colors });
-  const uiBoundary: Pick<ExtensionUIContext, "theme" | "setWidget"> = {
+  const reject = (operation: string) => () => {
+    uiCalls.push(operation);
+    throw new Error(`Unexpected UI operation ${operation}`);
+  };
+  // Pi copies the context's own properties, so a catch-all Proxy would not see these calls.
+  // Typing the copy as ExtensionUIContext keeps this list complete as Pi adds operations.
+  const rejected = Object.fromEntries(
+    UNEXPECTED_UI.map((operation) => [operation, reject(operation)]),
+  ) as Record<(typeof UNEXPECTED_UI)[number], () => never>;
+  const ui: ExtensionUIContext = {
+    ...rejected,
     theme: liveTheme,
     setWidget() {}, // This status fixture has no transcript to mount.
+    getToolsExpanded: () => false,
   };
-  const ui = new Proxy(uiBoundary as ExtensionUIContext, {
-    get(target, property) {
-      if (property === "theme" || property === "setWidget") return target[property];
-      return () => {
-        uiCalls.push(String(property));
-        throw new Error(`Unexpected UI operation ${String(property)}`);
-      };
-    },
-  });
   const errors: unknown[] = [];
   await session.bindExtensions({
     mode,

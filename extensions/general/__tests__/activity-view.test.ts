@@ -23,13 +23,15 @@ const theme = { fg: (_color: string, text: string) => text } as Theme;
 
 function transcriptHarness() {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
-  const isPainting = bindActivityTranscript({
-    getSettings: () => ({}),
-    on(event: string, handler: unknown) {
-      listeners.set(event, handler as (...args: unknown[]) => unknown);
-      return () => listeners.delete(event);
+  const isPainting = bindActivityTranscript(
+    {
+      on(event: string, handler: unknown) {
+        listeners.set(event, handler as (...args: unknown[]) => unknown);
+        return () => listeners.delete(event);
+      },
     },
-  });
+    { interactive: true, toolsExpanded: () => false, settings: () => ({}) },
+  );
   onTestFinished(() => {
     listeners.get("session_shutdown")?.();
   });
@@ -48,7 +50,6 @@ function transcriptHarness() {
       {
         mode: "tui",
         ui: {
-          getToolsExpanded: () => false,
           setWidget: (_key: string, create: (view: TuiAltScreen, theme: Theme) => Component) =>
             (widget = create(tui, theme)),
         },
@@ -198,8 +199,11 @@ it("moves the projection on rebind even if the old widget is disposed later", ()
 it("retries a failed projection with normal tool grouping restored", () => {
   const render = (line: string) => ({ render: () => [line], invalidate() {} });
   let isPainting = () => false;
-  const groups = new ToolSummaryGroups(() => false, { projecting: () => isPainting() });
-  groups.setExpansionSource(() => false);
+  const groups = new ToolSummaryGroups({
+    expanded: () => false,
+    noticesVisible: () => false,
+    projecting: () => isPainting(),
+  });
   groups.observe(
     fauxAssistantMessage(
       [fauxToolCall("bash", {}, { id: "first" }), fauxToolCall("bash", {}, { id: "second" })],

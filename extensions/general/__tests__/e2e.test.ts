@@ -151,13 +151,18 @@ it("routes native direct and nested tool progress into inline rows and regroups 
       expect(view.previews[1]).toMatch(
         /codemode[^\n]*\n +Running · fixture_stream\s*\n +synthetic live snapshot/,
       );
-      const settled = [...view.rows.values()]
-        .flatMap((row) => row.render(width))
-        .map(stripTerminalSequences);
+      const paint = () =>
+        [...view.rows.values()].flatMap((row) => row.render(width)).map(stripTerminalSequences);
+      const settled = paint();
       const first = settled.findIndex((line) => line.includes("✓ fixture_stream"));
       expect(first).toBeGreaterThanOrEqual(0);
       expect(settled[first + 1]).toContain("✓ codemode");
       expect(settled.join("\n")).not.toMatch(/Running|synthetic live snapshot/);
+
+      // Pi can repaint retained rows after quitting or replacing the session.
+      await session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
+      session.dispose();
+      expect(paint()).toEqual(settled);
     } finally {
       view.unsubscribe();
     }
