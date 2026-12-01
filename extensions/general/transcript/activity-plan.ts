@@ -1,5 +1,5 @@
-export type ActivityKind = "boundary" | "user" | "answer" | "interrupted" | "work";
-export type WorkCounts = Partial<Record<"tools" | "failed" | "updates" | "thoughts", number>>;
+export type ActivityKind = "boundary" | "user" | "update" | "answer" | "interrupted" | "work";
+export type WorkCounts = Partial<Record<"tools" | "failed" | "thoughts", number>>;
 
 export type ActivityRow<Row> = { row: Row } & (
   | { kind: Exclude<ActivityKind, "work"> }
@@ -7,7 +7,7 @@ export type ActivityRow<Row> = { row: Row } & (
 );
 
 export type ActivitySlot<Row> =
-  | { kind: "row"; row: Row }
+  | ActivityRow<Row>
   | { kind: "fold"; summary: string; rows: readonly Row[] };
 
 type Work<Row> = Extract<ActivityRow<Row>, { kind: "work" }>;
@@ -15,18 +15,15 @@ type Work<Row> = Extract<ActivityRow<Row>, { kind: "work" }>;
 function summarize(rows: readonly Work<unknown>[]): string {
   let tools = 0;
   let failed = 0;
-  let updates = 0;
   let thoughts = 0;
   for (const { counts } of rows) {
     tools += counts.tools ?? 0;
     failed += counts.failed ?? 0;
-    updates += counts.updates ?? 0;
     thoughts += counts.thoughts ?? 0;
   }
   return [
     tools ? `${tools} ${tools === 1 ? "tool" : "tools"}` : "",
     failed ? `${failed} failed` : "",
-    updates ? `${updates} ${updates === 1 ? "update" : "updates"}` : "",
     thoughts ? `${thoughts} ${thoughts === 1 ? "thought" : "thoughts"}` : "",
   ]
     .filter(Boolean)
@@ -43,7 +40,7 @@ export function planActivity<Row>(rows: readonly ActivityRow<Row>[]): ActivitySl
     const summary = summarize(pending);
     if (summary)
       reversed.push({ kind: "fold", summary, rows: pending.reverse().map(({ row }) => row) });
-    else for (const { row } of pending) reversed.push({ kind: "row", row });
+    else for (const work of pending) reversed.push(work);
     pending = [];
   };
   for (let i = rows.length - 1; i >= 0; i--) {
@@ -53,7 +50,7 @@ export function planActivity<Row>(rows: readonly ActivityRow<Row>[]): ActivitySl
       continue;
     }
     flush();
-    reversed.push({ kind: "row", row: entry.row });
+    reversed.push(entry);
     if (entry.kind === "answer") answered = true;
     else if (entry.kind === "user" || entry.kind === "interrupted") answered = false;
   }

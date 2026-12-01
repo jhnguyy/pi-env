@@ -4,11 +4,14 @@ import {
   type ToolRendererResolver,
   type ToolRenderers,
 } from "@earendil-works/pi-coding-agent";
-import { Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
+import { Box, Text, visibleWidth, type TUI } from "@earendil-works/pi-tui";
 import { describe, expect, it } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { compactToolCallRenderer } from "../../_shared/tool-render";
 import general from "../index";
+import { LiveToolTail } from "../transcript/live-tool-tail";
+import { compactToolRows } from "../transcript/tool-rows";
+import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const defaultWidth = 74;
 
@@ -17,6 +20,7 @@ function tool(
   args: unknown,
   native?: ToolRenderers,
   outputPad = 0,
+  projecting = false,
 ): ToolExecutionComponent {
   let resolver: ToolRendererResolver | undefined;
   general({
@@ -34,7 +38,18 @@ function tool(
     "call-1",
     args,
     { showImages: false, outputPad },
-    resolver?.(name, () => native),
+    projecting
+      ? compactToolRows(
+          name,
+          () => native,
+          new ToolSummaryGroups({
+            projecting: () => true,
+            expanded: () => false,
+            noticesVisible: () => false,
+          }),
+          new LiveToolTail(),
+        )
+      : resolver?.(name, () => native),
     tui,
     "/fixture",
   );
@@ -86,8 +101,9 @@ describe("compact tool transcript", () => {
           ctx.state.hasCall = true;
           return new Text("native edit call", 0, 0);
         },
-        renderResult(_result, { isPartial }, _theme, ctx) {
+        renderResult(result, { isPartial }, _theme, ctx) {
           seen.push(isPartial);
+          if (isPartial && result.content.length) throw new Error("Partial renderer failed");
           return new Text(ctx.state.hasCall ? "native diff" : "missing call", 0, 0);
         },
       },
@@ -99,11 +115,76 @@ describe("compact tool transcript", () => {
     expect(text(row)).toContain("native edit call");
     expect(text(row)).toContain("native diff");
     expect(text(row)).not.toMatch(/└─ [✓✗…] edit/);
+    row.updateResult(
+      { content: [{ type: "text", text: "Partial fallback" }], isError: false },
+      true,
+    );
+    expect(text(row)).toContain("Partial fallback");
     expect(clickRow(row)?.handled).toBe(true);
     row.updateResult({ content: [], isError: false, durationMs: 75 });
-    expect(seen).toContain(false);
+    expect(seen).toEqual([true, true, false]);
     expect(text(row)).not.toContain("native diff");
     expect(text(row)).toContain("75 ms");
+  });
+
+  it.each(["read", "edit", "codemode"])(
+    "keeps the %s disclosure anchored while the tool renders its details",
+    (name) => {
+      const selfFramed = name === "edit";
+      const row = tool(
+        name,
+        name === "codemode" ? { code: "text(1)" } : {},
+        {
+          renderShell: selfFramed ? "self" : "default",
+          renderCall(_args, _theme, ctx) {
+            const header = new Text("Native heading", 0, 0);
+            if (!selfFramed) return header;
+            const box = new Box(ctx.outputPad, 1);
+            box.addChild(header);
+            return box;
+          },
+          renderResult() {
+            return new Text("Native result", selfFramed ? 2 : 0, 0);
+          },
+        },
+        2,
+        true,
+      );
+      row.updateResult({ content: [{ type: "text", text: "Codemode output" }], isError: false });
+      const collapsed = text(row).split("\n")[1];
+      expect(collapsed).toMatch(new RegExp(`^  ▸ +✓ ${name}`));
+      expect(clickRow(row)?.handled).toBe(true);
+      const lines = text(row).split("\n");
+      expect(lines[1].trimEnd()).toBe(collapsed.replace("▸", "▾"));
+      expect(lines[2].trim()).toBe("");
+      expect(lines[3].trimEnd()).toBe(name === "codemode" ? "     Script" : "     Native heading");
+      if (!selfFramed) {
+        expect(lines[4].trimEnd()).toBe(
+          name === "codemode" ? "     text(1)" : "     Native result",
+        );
+      } else {
+        // The self-framed renderer owns the heading box and the spacing before its result.
+        expect(lines[4].trim()).toBe("");
+        expect(lines[5].trimEnd()).toBe("     Native result");
+      }
+      expect(clickRow(row)?.handled).toBe(true);
+      expect(text(row).split("\n").slice(1)).toEqual([collapsed.trimEnd()]);
+    },
+  );
+
+  it("preserves the header and frames fallback text when tool renderers fail", () => {
+    const broken = () => {
+      throw new Error("Renderer failed");
+    };
+    const row = tool("custom", {}, { renderCall: broken, renderResult: broken }, 1, true);
+    row.updateResult({ content: [{ type: "text", text: "Saved output" }], isError: false });
+    expect(clickRow(row)?.handled).toBe(true);
+    expect(text(row)).toMatch(/▾  ✓ custom[^\n]*\n[^\n]*\n {4}Saved output/);
+    const [, , padding] = row.render(defaultWidth);
+    expect(padding).toMatch(/^ {3}\x1b\[48[;:]/);
+    expect(clickRow(row)?.handled).toBe(true);
+    expect(text(row)).toContain("▸  ✓ custom");
+    expect(text(row)).not.toContain("Saved output");
   });
 
   it("counts Codemode calls by tool and shows one aligned tree on expansion", () => {
@@ -139,7 +220,7 @@ describe("compact tool transcript", () => {
     expect(expanded).toMatch(/\n {5}└─ ✗ bash +npm test +132 ms/);
     expect(expanded).toMatch(/└─ ✗ bash[^\n]*\n +exit 1/);
     expect(expanded).toMatch(
-      /exit 1[\s\S]*\n +Script[^\n]*\n +text\("from script"\)[\s\S]*\n +Output[^\n]*\n +script output/,
+      /exit 1[\s\S]*\n {3}Script[^\n]*\n {3}text\("from script"\)[\s\S]*\n {3}Output[^\n]*\n {3}script output/,
     );
     expect(expanded).not.toMatch(/Wall time|^\s*codemode\s*$|invalid/m);
     expect(text(row, 42)).toMatch(/\n {10}exit 1[^\n]*\n {10}\S/);
@@ -152,6 +233,25 @@ describe("compact tool transcript", () => {
       expect(child.indexOf("npm test")).toBe(parent.indexOf("read: 2"));
       expect(visibleWidth(parent)).toBe(width);
       expect(visibleWidth(child)).toBe(width);
+    }
+  });
+
+  it.each([0, 1])("keeps a Codemode child error under its row at narrow widths (pad %s)", (pad) => {
+    const row = tool("codemode", {}, undefined, pad);
+    row.updateResult({
+      content: [],
+      isError: false,
+      details: { calls: [{ name: "bash", args: "{}", status: "error", error: "E" }] },
+    });
+    row.setExpanded(true);
+    for (const width of [6, 7, 8, 12]) {
+      const lines = text(row, width)
+        .split("\n")
+        .filter((line) => line.trim());
+      const [, child, error] = lines;
+      expect(error.trim()).toBe("E");
+      expect(error.indexOf("E")).toBeGreaterThanOrEqual(child.search(/\S/u));
+      expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
     }
   });
 

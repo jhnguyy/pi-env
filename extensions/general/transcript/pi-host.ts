@@ -30,6 +30,7 @@ export type AssistantView = {
 export type ToolView = {
   result?: { isError?: boolean; content: readonly { type: string }[] };
   isPartial?: boolean;
+  expanded?: boolean;
 };
 
 type Block = { text: string; start: number; end: number } & (
@@ -199,8 +200,8 @@ function chatContainer(tui: TUI): Container | undefined {
 
 export function attachActivityHost(
   tui: TUI,
-  projected: () => boolean,
   project: (rows: readonly Component[]) => Component[],
+  leaveFullscreen: () => void,
 ) {
   const chat = chatContainer(tui);
   if (!chat) return;
@@ -213,7 +214,11 @@ export function attachActivityHost(
   };
   const render: Container["render"] = (width) => {
     const paint = () => nativeRender.call(chat, width);
-    if (!attached || tui.mode !== "fullscreen" || !projected()) return paint();
+    if (!attached) return paint();
+    if (tui.mode !== "fullscreen") {
+      leaveFullscreen();
+      return paint();
+    }
     try {
       const rows = project(chat.children);
       painting = true;

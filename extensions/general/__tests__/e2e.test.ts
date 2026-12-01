@@ -220,7 +220,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
     "-x",
     "110",
     "-y",
-    "36",
+    "55",
     "-c",
     root,
     "env",
@@ -258,7 +258,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
   expect(open).not.toContain("Restored thinking detail.");
   expect(open).toMatch(
-    /^ └─ ✓ bash[^\n]*first fixture[^\n]*\n └─ ✗ bash[^\n]*failed fixture[^\n]*\n └─ ✓ bash[^\n]*second fixture/m,
+    /^ ▾ agent[^\n]*\n   ▸  ✓ bash[^\n]*first fixture[^\n]*\n   ▸  ✗ bash[^\n]*failed fixture[^\n]*\n   ▸  ✓ bash[^\n]*second fixture/m,
   );
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
@@ -267,28 +267,60 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
   expect(tool).not.toContain("Saved output: second.");
   expect(tool).toContain("▾ agent · 3 tools · 1 failed");
-  expect(tool).toMatch(/└─ ✓ bash +printf 'first fixture'[^\n]*\n[^\n]*\$ printf 'first fixture'/);
+  expect(tool).toMatch(
+    /^   ▾  ✓ bash +printf 'first fixture'[^\n]*\n[^\S\n]*\n {6}\$ printf 'first fixture'/m,
+  );
   // Use a different cell on the same header so Pi does not treat it as a double-click selection.
-  click(tool, "└─ ✓ bash", 4);
-  const closed = await waitFor(target, (screen) => !screen.includes("Saved output: first."));
+  click(tool, "▾  ✓ bash", 4);
+  const closed = await waitFor(
+    target,
+    (screen) => screen.includes("▸  ✓ bash") && !screen.includes("Saved output: first."),
+  );
+  expect(closed).toMatch(/▸  ✓ bash[^\n]*first fixture/);
+  expect(closed).toMatch(/▸  ✓ bash[^\n]*second fixture/);
   expect(closed).toContain("Restored thinking detail.");
   click(closed, "failed fixture");
   const failure = await waitFor(target, (screen) => screen.includes("Saved output: failed."));
   expect(failure).not.toContain("Saved output: first.");
   expect(failure).not.toContain("Saved output: second.");
-  command("send-keys", "-t", target, "C-o");
-  const native = await waitFor(
+  click(failure, "✓ thinking", 6);
+  const thoughtClosed = await waitFor(
     target,
-    (screen) => screen.includes("Saved output: second.") && !screen.includes("agent ·"),
+    (screen) => !screen.includes("Restored thinking detail."),
   );
-  expect(native).toContain("The fixture answer stays visible.");
-  expect(native).toContain("Restored thinking detail.");
-  expect(native).not.toMatch(/└─ [✓✗] bash/);
+  click(thoughtClosed, "▾ agent");
+  await waitFor(
+    target,
+    (screen) => screen.includes("▸ agent") && !screen.includes("Saved output:"),
+  );
+  command("send-keys", "-t", target, "C-o");
+  const expanded = await waitFor(
+    target,
+    (screen) => screen.includes("Saved output: second.") && screen.includes("▾ agent"),
+  );
+  expect(expanded).toContain("The fixture answer stays visible.");
+  expect(expanded).toContain("✓ thinking");
+  expect(expanded).not.toContain("Restored thinking detail.");
+  expect(expanded).toMatch(/▾  ✓ bash[^\n]*first fixture/);
+  expect(expanded).toMatch(/▾  ✗ bash[^\n]*failed fixture/);
+  expect(expanded).toMatch(/▾  ✓ bash[^\n]*second fixture/);
+  click(expanded, "second fixture", 4);
+  const individual = await waitFor(
+    target,
+    (screen) =>
+      /▸  ✓ bash[^\n]*second fixture/.test(screen) && !screen.includes("Saved output: second."),
+  );
+  expect(individual).toContain("Saved output: first.");
+  click(individual, "▾ agent", 3);
+  const hidden = await waitFor(target, (screen) => screen.includes("▸ agent"));
+  expect(hidden).not.toContain("Saved output:");
   command("send-keys", "-t", target, "C-o");
   const compact = await waitFor(
     target,
-    (screen) =>
-      screen.includes("agent · 3 tools · 1 failed") && !screen.includes("Saved output: second."),
+    (screen) => screen.includes("Tool output: collapsed") && screen.includes("▸ agent"),
   );
-  expect(compact).toContain("The fixture answer stays visible.");
+  click(compact, "▸ agent", 5);
+  const reopened = await waitFor(target, (screen) => screen.includes("▸  ✗ bash"));
+  expect(reopened).not.toContain("Saved output:");
+  expect(reopened).toContain("The fixture answer stays visible.");
 });

@@ -3,6 +3,7 @@ import {
   AssistantMessageComponent,
   SkillInvocationMessageComponent,
   ToolExecutionComponent,
+  UserMessageComponent,
   type Theme,
 } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@earendil-works/pi-ai";
@@ -16,6 +17,8 @@ import {
 import { expect, it, onTestFinished } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { bindActivityTranscript } from "../transcript/activity-view";
+import { LiveToolTail } from "../transcript/live-tool-tail";
+import { compactToolRows } from "../transcript/tool-rows";
 import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const width = 88;
@@ -23,6 +26,7 @@ const theme = { fg: (_color: string, text: string) => text } as Theme;
 
 function transcriptHarness() {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
+  let toolsExpanded = false;
   const isPainting = bindActivityTranscript(
     {
       on(event: string, handler: unknown) {
@@ -30,7 +34,7 @@ function transcriptHarness() {
         return () => listeners.delete(event);
       },
     },
-    { interactive: true, toolsExpanded: () => false, settings: () => ({}) },
+    { interactive: true, toolsExpanded: () => toolsExpanded, settings: () => ({}) },
   );
   onTestFinished(() => {
     listeners.get("session_shutdown")?.();
@@ -57,17 +61,25 @@ function transcriptHarness() {
     );
     return {
       isPainting,
+      setToolsExpanded: (expanded: boolean) => {
+        toolsExpanded = expanded;
+      },
+      setMode: (mode: TUI["mode"]) => {
+        // Pi keeps this document when it remounts the transcript in the other mode.
+        Object.defineProperty(tui, "mode", { value: mode, configurable: true });
+      },
       dispose: () => widget?.dispose?.(),
+      render: (columns = width) => chat.render(columns),
       text: () => componentText(chat, width),
       thinkingStarted: () =>
         listeners.get("message_update")?.({
           assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
         }),
-      click(label: string) {
-        const lines = componentText(chat, width).split("\n");
+      click(label: string, columns = width) {
+        const lines = componentText(chat, columns).split("\n");
         const y = lines.findIndex((line) => line.includes(label));
         expect(y).toBeGreaterThanOrEqual(0);
-        expect(chat.handleMouse(leftClickAt(y, width, lines.length))).toMatchObject({
+        expect(chat.handleMouse(leftClickAt(y, columns, lines.length))).toMatchObject({
           handled: true,
         });
       },
@@ -140,7 +152,7 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).not.toContain("agent ·");
 });
 
-it("folds adjacent tools and visible updates across thinking that Pi omits", () => {
+it("separates updates from folds without a gap between an open control and its first row", () => {
   const turn = (id: string, progress: string) => {
     const call = fauxToolCall("bash", {}, { id });
     const assistant = new AssistantMessageComponent(
@@ -167,16 +179,152 @@ it("folds adjacent tools and visible updates across thinking that Pi omits", () 
     return [assistant, tool];
   };
   const answer = new AssistantMessageComponent(fauxAssistantMessage("The final answer."));
-  const view = transcript(...turn("first", ""), ...turn("second", "Visible progress."), answer);
-  const folded = view.text();
-  expect(folded).toMatch(/▸ agent · 2 tools · 1 update[^\S\n]*\n/);
-  expect(folded).not.toContain("Visible progress.");
-  view.click("agent · 2 tools");
-  expect(view.text()).toContain("Finished tool first.");
-  expect(view.text()).toContain("Finished tool second.");
-  expect(view.text()).toContain("Visible progress.");
-  expect(view.text()).toContain("The final answer.");
-  expect(view.text()).not.toContain("Omitted thought.");
+  const prompt = new UserMessageComponent("Run both checks.");
+  const view = transcript(
+    prompt,
+    ...turn("first", ""),
+    ...turn("second", "Visible progress."),
+    answer,
+  );
+  const lines = () =>
+    view
+      .text()
+      .trim()
+      .split("\n")
+      .map((line) => line.trim());
+  expect(lines()).toEqual([
+    "Run both checks.",
+    "", // Native user panel padding.
+    "", // Uncolored gap outside the panel.
+    "▸ agent · 1 tool",
+    "",
+    "Visible progress.",
+    "",
+    "▸ agent · 1 tool",
+    "",
+    "The final answer.",
+  ]);
+  view.click("▸ agent · 1 tool");
+  const expanded = lines();
+  const control = expanded.indexOf("▾ agent · 1 tool");
+  expect(expanded.slice(control - 1, control + 2)).toEqual(["", "▾ agent · 1 tool", "bash"]);
+  expect(expanded).toContain("Finished tool first.");
+  expect(expanded).not.toContain("Finished tool second.");
+  expect(expanded.slice(expanded.indexOf("Visible progress.") - 1)).toEqual([
+    "",
+    "Visible progress.",
+    "",
+    "▸ agent · 1 tool",
+    "",
+    "The final answer.",
+  ]);
+  view.click("▾ agent · 1 tool");
+  expect(view.text()).not.toContain("Finished tool first.");
+});
+
+it("preserves update paragraphs and independent thinking folds within one assistant message", () => {
+  const message = fauxAssistantMessage(
+    [
+      fauxThinking("First thought."),
+      fauxText("An ordinary progress update.\n\nIt keeps its second paragraph."),
+      fauxThinking("Second thought."),
+      fauxToolCall("bash", {}),
+    ],
+    { stopReason: "toolUse" },
+  );
+  const work = new AssistantMessageComponent(fauxAssistantMessage(fauxThinking("Live thought.")));
+  const view = transcript(new UserMessageComponent("Check the output."), work);
+  work.updateContent(message, true);
+  expect(view.text()).toMatch(
+    /Check the output\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*\n[^\S\n]*└─ ✓ thinking/,
+  );
+  expect(view.text()).toMatch(
+    /First thought\.[\s\S]*progress update\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*It keeps its second paragraph\.[\s\S]*Second thought\./,
+  );
+  expect(view.text()).not.toMatch(/└─ .*update/);
+
+  work.updateContent(message, false);
+  const settled = transcript(work, new AssistantMessageComponent(fauxAssistantMessage("Done.")));
+  expect(settled.text()).toMatch(
+    /▸ agent · 1 thought[\s\S]*progress update\.[\s\S]*▸ agent · 1 thought/,
+  );
+  settled.click("agent · 1 thought");
+  expect(settled.text()).toContain("First thought.");
+  expect(settled.text()).not.toContain("Second thought.");
+  settled.click("✓ thinking");
+  expect(settled.text()).toContain("▾ agent · 1 thought");
+});
+
+it("does not carry a global fold override across a return from regular mode", () => {
+  const row = new AssistantMessageComponent(
+    fauxAssistantMessage([fauxThinking("Private thought."), fauxText("Answer.")]),
+  );
+  const view = transcript(row);
+  view.click("▸ agent");
+  view.setToolsExpanded(true);
+  view.click("▾ agent");
+  expect(view.text()).toContain("▸ agent");
+  view.setMode("regular");
+  view.setToolsExpanded(false);
+  expect(view.text()).not.toContain("agent ·");
+  view.setToolsExpanded(true);
+  expect(view.text()).not.toContain("agent ·");
+  view.setMode("fullscreen");
+  expect(view.text()).toContain("▾ agent");
+  view.setToolsExpanded(false);
+  expect(view.text()).toContain("▾ agent"); // The earlier local choice survives.
+});
+
+it("reuses a settled expanded frame without keeping stale output or hit targets", () => {
+  const harness = transcriptHarness();
+  const groups = new ToolSummaryGroups({
+    expanded: () => false,
+    noticesVisible: () => false,
+    projecting: harness.isPainting,
+  });
+  const tool = new ToolExecutionComponent(
+    "read",
+    "test-read",
+    { path: "output.txt" },
+    {},
+    compactToolRows("read", () => undefined, groups, new LiveToolTail()),
+    { requestRender() {} } as TUI,
+    "/fixture",
+  );
+  const updateResult = (text: string) =>
+    tool.updateResult({ content: [{ type: "text", text }], isError: false });
+  updateResult("Saved result line\n".repeat(4096) + "Last line");
+  const view = harness.mount(
+    new UserMessageComponent("Check the output."),
+    new AssistantMessageComponent(
+      fauxAssistantMessage(fauxText("Reading the file."), { stopReason: "toolUse" }),
+    ),
+    tool,
+    new AssistantMessageComponent(
+      fauxAssistantMessage([fauxThinking("Thought.\n\nPrivate detail."), fauxText("Done.")]),
+    ),
+  );
+  view.click("▸ agent");
+  view.click("▸  ✓ read");
+  const first = view.render();
+  expect(first.length).toBeGreaterThan(4096);
+  expect(view.render()).toBe(first);
+
+  const narrower = view.render(28);
+  expect(narrower).not.toBe(first);
+  expect(view.render(28)).toBe(narrower);
+  view.click("✓ thinking", 28);
+  const withThinking = view.render(28);
+  expect(withThinking.join("\n")).toContain("Private detail.");
+  expect(view.render(28)).toBe(withThinking);
+  view.click("▾  ✓ read", 28);
+  expect(view.text()).not.toContain("Last line");
+  view.click("▸  ✓ read");
+  updateResult("Fresh result line");
+  const refreshed = view.render();
+  expect(refreshed.join("\n")).toContain("Fresh result line");
+  expect(refreshed.join("\n")).not.toContain("Last line");
+  expect(view.render()).toBe(refreshed);
 });
 
 it("moves the projection on rebind even if the old widget is disposed later", () => {

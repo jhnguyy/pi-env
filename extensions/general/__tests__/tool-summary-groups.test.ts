@@ -23,6 +23,18 @@ it("starts a fresh summary run below prose and joins subsequent tool-only messag
   expect(rows.map((row) => row.render(80))).toEqual([["a", "b"], [], ["c", "d"], []]);
 });
 
+it("leaves a sibling in its own slot when the leading row stops contributing a summary", () => {
+  const groups = summaries();
+  groups.observe(batch("a", "b"));
+  const a = groups.row("a", line("a"));
+  const b = groups.row("b", line("b"));
+  expect([a.render(80), b.render(80)]).toEqual([["a", "b"], []]);
+  groups.removeSummary("a");
+  expect(b.render(80)).toEqual(["b"]);
+  const collapsed = groups.row("a", line("a"));
+  expect([collapsed.render(80), b.render(80)]).toEqual([["a", "b"], []]);
+});
+
 it("keeps assistant batches separate when native notices can intervene", async () => {
   let notices = false;
   const groups = summaries(() => notices);

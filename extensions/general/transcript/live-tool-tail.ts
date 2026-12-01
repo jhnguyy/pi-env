@@ -5,14 +5,14 @@ import {
   type ToolExecutionStartEvent,
   type ToolExecutionUpdateEvent,
 } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { Box, truncateToWidth, type Component } from "@earendil-works/pi-tui";
 import { isObject } from "../../_shared/object";
 import {
   displayToolTextLines,
   shortDescription,
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
-import { TranscriptPanel } from "./panel";
+import { PANEL_INSET, insetComponent } from "./panel";
 import type { SessionView } from "./session-view";
 
 const OUTPUT_LINES = 10;
@@ -127,8 +127,8 @@ export class LiveToolTail {
     }
     call.invalidate = invalidate;
     let cache: { width: number; preview: Preview; lines: readonly string[] } | undefined;
-    const panel = new TranscriptPanel(theme, "toolPendingBg");
-    panel.addChild({
+    const box = new Box(0, 0, (line) => theme.bg("toolPendingBg", line));
+    box.addChild({
       render: (width) => {
         const preview = this.visiblePreview(toolCallId);
         if (!preview) return [];
@@ -151,6 +151,7 @@ export class LiveToolTail {
         cache = undefined;
       },
     });
+    const panel = insetComponent(box, PANEL_INSET);
     return {
       render(width) {
         const header = component.render(width);
