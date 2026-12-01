@@ -7,7 +7,12 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { shortDescription } from "../../_shared/tool-render";
-import { planActivity, type ActivityKind, type ActivityRow } from "./activity-plan";
+import {
+  planActivity,
+  type ActivityKind,
+  type ActivityRow,
+  type ActivitySlot,
+} from "./activity-plan";
 import { insetComponent } from "./panel";
 import {
   assistant,
@@ -20,7 +25,7 @@ import {
   type NativeBlock,
   type ToolView,
 } from "./pi-host";
-import { ROOT_BRANCH, summaryRow } from "./row";
+import { ROOT_BRANCH, disclosureMarker, summaryRow } from "./row";
 import type { SessionView } from "./session-view";
 
 function hasImages(view: ToolView): boolean {
@@ -76,13 +81,18 @@ function compactThinking(
   const { name, start, end, child, thinking } = block;
   const args = theme.fg("muted", blockPreview(block, streaming));
   const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
-  const header = summaryRow(() => ({ status, name, args }), ROOT_BRANCH, outputPad, theme);
+  let open = false;
+  const header = summaryRow(
+    () => ({ status, name, args, expanded: open }),
+    ROOT_BRANCH,
+    outputPad,
+    theme,
+  );
   // Native thinking may already contain Markdown. Compact disclosure need not change Pi's setting.
   const key = thinking?.body ?? child;
   const layout = new Container();
   const collapsed = [header];
   const expanded = [header, child];
-  let open = false;
   return new MouseRegion(
     {
       render(width) {
@@ -155,6 +165,16 @@ function splitAnswer(
 
 const blank = (line: string) => !stripTerminalSequences(line).trim();
 
+type SlotKind = ActivitySlot<NativeRow>["kind"];
+
+function gapBefore(previous: SlotKind | undefined, next: SlotKind) {
+  if (!previous || next === "user") return;
+  if (previous === "user" || previous === "fold" || next === "fold" || next === "update") {
+    return "section";
+  }
+  if (previous === "update") return "after-update";
+}
+
 function denseTool(row: Component, toolView: ToolView): Component {
   let top = 0;
   let height = 0;
@@ -184,13 +204,13 @@ function denseTool(row: Component, toolView: ToolView): Component {
 }
 
 // Reuse a native leading spacer (for example, Pi's answer spacer) and keep the gap outside the click target.
-function withLeadingGap(row: Component): Component {
+function withLeadingGap(row: Component, shouldAdd: () => boolean): Component {
   let offset = 0;
   let cached: { source: readonly string[]; lines: readonly string[] } | undefined;
   return {
     render(width) {
       const lines = row.render(width);
-      offset = Number(lines.length > 0 && !blank(lines[0]));
+      offset = Number(shouldAdd() && lines.length > 0 && !blank(lines[0]));
       if (!offset) {
         cached = undefined;
         return lines;
@@ -275,10 +295,27 @@ export function bindActivityTranscript(
         Component,
         Map<number | undefined, { label: string; overrides: typeof opened; toggle: Component }>
       >();
-      const withGap = retainForPaint(withLeadingGap);
+      const precedingUpdate = new WeakMap<Component, Component>();
+      const updateEndsInText = new WeakMap<Component, boolean>();
+      const observedUpdate = retainForPaint((row: Component) => ({
+        render(width) {
+          const lines = row.render(width);
+          updateEndsInText.set(row, lines.length > 0 && !blank(lines[lines.length - 1]));
+          return lines;
+        },
+        invalidate: () => row.invalidate(),
+        handleMouse: (event) => row.handleMouse?.(event),
+      }));
+      const withGap = retainForPaint((row: Component) =>
+        withLeadingGap(row, () => {
+          const update = precedingUpdate.get(row);
+          // Pi paints the preceding Markdown row before deciding whether this row needs a spacer.
+          return !update || updateEndsInText.get(update) === true;
+        }),
+      );
       const insetFoldRow = retainForPaint((row: Component) => insetComponent(row, 2));
       const thoughts = retainForPaint(compactThinking);
-      const wrappers = [denseTools, withGap, insetFoldRow, thoughts];
+      const wrappers = [denseTools, observedUpdate, withGap, insetFoldRow, thoughts];
       const view: View = {
         active: -1,
         disclosed: new WeakSet(),
@@ -360,21 +397,22 @@ export function bindActivityTranscript(
             : [{ kind: "boundary", row: entry }];
         });
         const rows = planActivity(activity).flatMap((slot, index, slots) => {
-          const previous = slots[index - 1]?.kind;
+          const previous = slots[index - 1];
+          const gap = gapBefore(previous?.kind, slot.kind);
           if (slot.kind !== "fold") {
-            const row = slot.row.display();
-            const gap =
-              previous &&
-              slot.kind !== "user" &&
-              (previous === "user" || previous === "fold" || slot.kind === "update");
+            const nativeRow = slot.row.display();
+            const row = slot.kind === "update" ? observedUpdate.get(nativeRow) : nativeRow;
+            if (gap === "after-update" && previous?.kind === "update") {
+              precedingUpdate.set(row, previous.row.display());
+            } else precedingUpdate.delete(row);
             return [gap ? withGap.get(row) : row];
           }
           const { key, blockIndex } = slot.rows[0];
           const overridden = overrides.get(key)?.has(blockIndex) ?? false;
           const open = expanded !== overridden;
-          const label = `${gutter}${open ? "▾" : "▸"} agent · ${slot.summary}`;
+          const label = `${gutter}${disclosureMarker(open)} agent · ${slot.summary}`;
           const toggle = foldToggle(overrides, slot.rows[0], label, overridden);
-          const header = previous ? withGap.get(toggle) : toggle;
+          const header = gap ? withGap.get(toggle) : toggle;
           return open
             ? [header, ...slot.rows.map((row) => insetFoldRow.get(row.display()))]
             : [header];
