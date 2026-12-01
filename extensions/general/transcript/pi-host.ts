@@ -9,6 +9,7 @@ import {
   Container,
   Markdown,
   MouseRegion,
+  ScrollView,
   Spacer,
   Text,
   type Component,
@@ -31,6 +32,7 @@ export type ToolView = {
   result?: { isError?: boolean; content: readonly { type: string }[] };
   isPartial?: boolean;
   expanded?: boolean;
+  toolCallId?: string;
 };
 
 type Block = { text: string; start: number; end: number } & (
@@ -198,10 +200,29 @@ function chatContainer(tui: TUI): Container | undefined {
   if (isHost(chat, Container)) return chat;
 }
 
+function transcriptScrollView(tui: TUI): ScrollView | undefined {
+  const view = hostShape<{ getPrimaryScrollView?: () => unknown }>(tui).getPrimaryScrollView?.();
+  return isHost(view, ScrollView) ? view : undefined;
+}
+
+export function pinTranscriptViewport(tui: TUI): void {
+  if (tui.mode !== "fullscreen") return;
+  const scroll = transcriptScrollView(tui);
+  scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
+}
+
+export type TranscriptViewport = { following: boolean; height: number };
+
 export function attachActivityHost(
   tui: TUI,
-  project: (rows: readonly Component[]) => Component[],
+  project: (rows: readonly Component[], viewport: TranscriptViewport) => Component[],
   leaveFullscreen: () => void,
+  paintTail: (
+    width: number,
+    lines: readonly string[],
+    viewport: TranscriptViewport,
+  ) => readonly string[],
+  keepsProseAnchor: () => boolean,
 ) {
   const chat = chatContainer(tui);
   if (!chat) return;
@@ -220,9 +241,29 @@ export function attachActivityHost(
       return paint();
     }
     try {
-      const rows = project(chat.children);
+      const scroll = transcriptScrollView(tui);
+      const viewport = {
+        following: scroll?.isFollowingEnd ?? true,
+        height: scroll?.viewportHeight || Infinity,
+      };
+      const rows = project(chat.children, viewport);
       painting = true;
-      return renderWithChildren(chat, rows, paint);
+      const lines = renderWithChildren(chat, rows, paint);
+      if (viewport.following && keepsProseAnchor()) {
+        // Pi measures the scroll view after painting its document. Reflow once if the dock took more room.
+        queueMicrotask(() => {
+          if (!attached || tui.mode !== "fullscreen") return;
+          const next = transcriptScrollView(tui);
+          if (
+            next?.isFollowingEnd &&
+            next.viewportHeight > 0 &&
+            next.viewportHeight < viewport.height
+          ) {
+            tui.requestRender();
+          }
+        });
+      }
+      return paintTail(width, lines, viewport);
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;

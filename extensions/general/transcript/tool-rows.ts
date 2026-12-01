@@ -256,7 +256,10 @@ export function compactToolRows(
         theme,
       );
       if (!context.expanded) {
-        return groups.row(context.toolCallId, live.row(context, component, theme));
+        return groups.row(
+          context.toolCallId,
+          live.row(context, component, theme, () => !groups.isProjecting()),
+        );
       }
 
       // Pi calls renderCall before renderResult. Keep both native components in one shell,

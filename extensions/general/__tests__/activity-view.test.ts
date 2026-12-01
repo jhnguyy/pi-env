@@ -22,9 +22,10 @@ import { compactToolRows } from "../transcript/tool-rows";
 import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const width = 88;
-const theme = { fg: (_color: string, text: string) => text } as Theme;
+const passText = (_color: string, text: string) => text;
+const theme = { fg: passText, bg: passText } as Theme;
 
-function transcriptHarness() {
+function transcriptHarness(live = new LiveToolTail()) {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
   let toolsExpanded = false;
   const isPainting = bindActivityTranscript(
@@ -35,6 +36,7 @@ function transcriptHarness() {
       },
     },
     { interactive: true, toolsExpanded: () => toolsExpanded, settings: () => ({}) },
+    live,
   );
   onTestFinished(() => {
     listeners.get("session_shutdown")?.();
@@ -69,6 +71,10 @@ function transcriptHarness() {
         Object.defineProperty(tui, "mode", { value: mode, configurable: true });
       },
       dispose: () => widget?.dispose?.(),
+      startTurn: () => listeners.get("agent_start")?.(),
+      compacted: () => listeners.get("session_compact")?.(),
+      textStarted: () =>
+        listeners.get("message_update")?.({ assistantMessageEvent: { type: "text_start" } }),
       append: (row: Component) => chat.addChild(row),
       render: (columns = width) => chat.render(columns),
       text: () => componentText(chat, width),
@@ -93,6 +99,84 @@ function transcriptHarness() {
 }
 
 const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
+
+it("keeps a live preview until a lower tool has output, then lets prose fill the held rows", () => {
+  const live = new LiveToolTail();
+  live.setView(() => false);
+  const publish = (id: string) => {
+    live.start({ toolCallId: id });
+    live.update({
+      toolCallId: id,
+      toolName: "bash",
+      partialResult: { content: [{ type: "text", text: `${id} live output` }] },
+    });
+  };
+  const rows = ["first", "last"].map((id) => {
+    return new ToolExecutionComponent(
+      "bash",
+      id,
+      {},
+      {},
+      undefined,
+      { requestRender() {} } as TUI,
+      "/fixture",
+    );
+  });
+  const view = transcriptHarness(live).mount(...rows);
+  view.startTurn();
+  publish("first");
+  expect(view.text()).toContain("first live output");
+  publish("last");
+  expect(view.text()).toContain("last live output");
+  expect(view.text()).not.toContain("first live output");
+  const liveHeight = view.render().length;
+  for (const row of rows) row.updateResult({ content: [], isError: false });
+  const settled = view.render();
+  expect(settled).toHaveLength(liveHeight);
+  const prose = new AssistantMessageComponent(undefined, false);
+  view.append(prose);
+  view.textStarted();
+  prose.updateContent(fauxAssistantMessage(fauxText("First line of the answer.")), true);
+  expect(view.text()).toContain("First line of the answer.");
+  expect(view.render()).toHaveLength(liveHeight);
+  view.compacted();
+  expect(view.render().length).toBeLessThan(liveHeight);
+});
+
+it("keeps newest prose visible when a fold replaces more than one viewport of work", () => {
+  const tools = Array.from({ length: 40 }, (_, i) => {
+    const row = new ToolExecutionComponent(
+      "bash",
+      `call-${i}`,
+      {},
+      {},
+      undefined,
+      { requestRender() {} } as TUI,
+      "/fixture",
+    );
+    row.updateResult({ content: [{ type: "text", text: `Result ${i}` }], isError: false });
+    return row;
+  });
+  const answer = new AssistantMessageComponent(undefined);
+  const view = transcript(new UserMessageComponent("Check the files."), ...tools, answer);
+  view.startTurn();
+  const highWater = view.render().length;
+  expect(highWater).toBeGreaterThan(48);
+  const latest = fauxAssistantMessage(fauxText("The latest answer."));
+  view.textStarted();
+  answer.updateContent(latest, true);
+  const visibleAnswer = () =>
+    view
+      .render()
+      .slice(-24)
+      .findIndex((line) => line.includes("The latest answer."));
+  const streamingRow = visibleAnswer();
+  expect(streamingRow).toBeGreaterThanOrEqual(0);
+  answer.updateContent(latest, false);
+  expect(view.render()).toHaveLength(highWater);
+  expect(visibleAnswer()).toBe(streamingRow);
+  expect(view.text()).toContain("▸ agent · 40 tools");
+});
 
 it.each([false, true])(
   "keeps thinking disclosure independent of the answer (native hide: %s)",

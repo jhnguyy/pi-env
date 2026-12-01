@@ -47,7 +47,7 @@ function expectCompactAnalyzeSummary(session: AgentSession, cwd: string): void {
     { requestRender() {} } as TUI,
     cwd,
   );
-  expect(componentText(row, 94)).toMatch(/└─ … analyze +diff: types/);
+  expect(componentText(row, 94).trimStart()).toMatch(/^… analyze +diff: types/u);
 }
 
 /** Real Pi session and built bundles, with a scripted provider and synthetic network response. */
