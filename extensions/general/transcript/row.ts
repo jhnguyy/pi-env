@@ -3,6 +3,10 @@ import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
 
 export const ROOT_BRANCH = "└─ ";
 
+export function disclosureMarker(expanded: boolean): string {
+  return expanded ? "▾" : "▸";
+}
+
 const statusStyle = {
   running: ["warning", "…"],
   ok: ["success", "✓"],
@@ -15,7 +19,7 @@ interface Row {
   name: string;
   args: string;
   durationMs?: number;
-  disclosure?: "▸" | "▾";
+  expanded?: boolean;
 }
 
 function durationText(ms: number | undefined): string {
@@ -33,9 +37,10 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme, inset: num
   const timeStart = width - timeWidth;
   const nameStart = tree.length + 2;
   const compact = timeStart - nameStart < 2;
-  const prefix = row.disclosure
-    ? theme.fg("accent", row.disclosure.padEnd(tree.length))
-    : theme.fg("muted", compact ? tree.trimStart() : tree);
+  const prefix =
+    row.expanded === undefined
+      ? theme.fg("muted", compact ? tree.trimStart() : tree)
+      : theme.fg("accent", disclosureMarker(row.expanded).padEnd(tree.length));
   const heading = `${prefix}${theme.fg(role, icon)} `;
   if (compact) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");

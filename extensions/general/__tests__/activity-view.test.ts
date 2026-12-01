@@ -89,32 +89,37 @@ function transcriptHarness() {
 
 const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
 
-it("moves live final-message thinking into completed work without folding the answer", () => {
-  const thought = fauxThinking(
-    `**Preliminary reasoning.** ${"More context. ".repeat(8)}\n\nFinal thought detail.`,
-  );
-  const answer = fauxText("**Fixture answer** remains native.");
-  const complete = fauxAssistantMessage([thought, answer]);
-  const row = new AssistantMessageComponent(undefined, false);
-  const live = transcript(row);
-  row.updateContent(fauxAssistantMessage(fauxThinking("First partial thought.")), true);
-  live.thinkingStarted();
-  expect(live.text()).toMatch(/… thinking +First partial thought\./);
-  row.updateContent(fauxAssistantMessage(thought), true);
-  expect(live.text()).toMatch(/… thinking +Preliminary reasoning\./);
-  expect(live.text()).not.toContain("Final thought detail.");
-  row.updateContent(complete, false);
+it.each([false, true])(
+  "keeps thinking disclosure independent of the answer (native hide: %s)",
+  (hideThinking) => {
+    const thought = fauxThinking(
+      `**Preliminary reasoning.** ${"More context. ".repeat(8)}\n\nFinal thought detail.`,
+    );
+    const answer = fauxText("**Fixture answer** remains native.");
+    const complete = fauxAssistantMessage([thought, answer]);
+    const row = new AssistantMessageComponent(undefined, hideThinking);
+    const live = transcript(row);
+    row.updateContent(fauxAssistantMessage(fauxThinking("First partial thought.")), true);
+    live.thinkingStarted();
+    expect(live.text()).toMatch(/… thinking +First partial thought\./);
+    row.updateContent(fauxAssistantMessage(thought), true);
+    expect(live.text()).toMatch(/… thinking +Preliminary reasoning\./);
+    expect(live.text()).not.toContain("Final thought detail.");
+    row.updateContent(complete, false);
 
-  expect(live.text()).toMatch(/agent · 1 thought[\s\S]*Fixture answer remains native\./);
-  expect(live.text()).not.toContain("Final thought detail.");
-  live.click("agent · 1 thought");
-  expect(live.text()).toMatch(/✓ thinking +Preliminary reasoning\./);
-  expect(live.text()).not.toContain("Final thought detail.");
-  live.click("✓ thinking");
-  expect(live.text()).toContain("Final thought detail.");
-  live.click("✓ thinking");
-  expect(live.text()).not.toContain("Final thought detail.");
-});
+    expect(live.text()).toMatch(/agent · 1 thought[\s\S]*Fixture answer remains native\./);
+    expect(live.text()).not.toContain("Final thought detail.");
+    live.click("agent · 1 thought");
+    expect(live.text()).toMatch(/▸ {2}✓ thinking +Preliminary reasoning\./);
+    expect(live.text()).not.toContain("Final thought detail.");
+    live.click("▸  ✓ thinking");
+    expect(live.text()).toContain("▾  ✓ thinking");
+    expect(live.text()).toContain("Final thought detail.");
+    live.click("▾  ✓ thinking");
+    expect(live.text()).toContain("▸  ✓ thinking");
+    expect(live.text()).not.toContain("Final thought detail.");
+  },
+);
 
 it("uses the rebuilt native layout when a setting omits settled thinking", () => {
   const message = fauxAssistantMessage([fauxThinking("Settled thought."), fauxText("Answer.")]);
@@ -150,6 +155,25 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).toContain("Unanswered progress");
   expect(screen).toContain("Answer to the skill request.");
   expect(screen).not.toContain("agent ·");
+});
+
+it("leaves one blank line after an update before tools finish", () => {
+  const call = fauxToolCall("bash", {}, { id: "pending" });
+  const update = new AssistantMessageComponent(
+    fauxAssistantMessage([fauxText("I’ll check the output."), call], { stopReason: "toolUse" }),
+  );
+  const pending = new ToolExecutionComponent(
+    "bash",
+    call.id,
+    call.arguments,
+    {},
+    undefined,
+    { requestRender() {} } as TUI,
+    "/fixture",
+  );
+  expect(transcript(update, pending).text()).toMatch(
+    /I’ll check the output\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*bash/,
+  );
 });
 
 it("separates updates from folds without a gap between an open control and its first row", () => {
@@ -236,7 +260,7 @@ it("preserves update paragraphs and independent thinking folds within one assist
   const view = transcript(new UserMessageComponent("Check the output."), work);
   work.updateContent(message, true);
   expect(view.text()).toMatch(
-    /Check the output\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*\n[^\S\n]*└─ ✓ thinking/,
+    /Check the output\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*\n[^\S\n]*▸ {2}✓ thinking/,
   );
   expect(view.text()).toMatch(
     /First thought\.[\s\S]*progress update\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*It keeps its second paragraph\.[\s\S]*Second thought\./,

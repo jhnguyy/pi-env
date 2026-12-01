@@ -20,7 +20,7 @@ import {
   type NativeBlock,
   type ToolView,
 } from "./pi-host";
-import { ROOT_BRANCH, summaryRow } from "./row";
+import { ROOT_BRANCH, disclosureMarker, summaryRow } from "./row";
 import type { SessionView } from "./session-view";
 
 function hasImages(view: ToolView): boolean {
@@ -76,13 +76,18 @@ function compactThinking(
   const { name, start, end, child, thinking } = block;
   const args = theme.fg("muted", blockPreview(block, streaming));
   const status = streaming && view.active >= start && view.active <= end ? "running" : "ok";
-  const header = summaryRow(() => ({ status, name, args }), ROOT_BRANCH, outputPad, theme);
+  let open = false;
+  const header = summaryRow(
+    () => ({ status, name, args, expanded: open }),
+    ROOT_BRANCH,
+    outputPad,
+    theme,
+  );
   // Native thinking may already contain Markdown. Compact disclosure need not change Pi's setting.
   const key = thinking?.body ?? child;
   const layout = new Container();
   const collapsed = [header];
   const expanded = [header, child];
-  let open = false;
   return new MouseRegion(
     {
       render(width) {
@@ -154,6 +159,14 @@ function splitAnswer(
 }
 
 const blank = (line: string) => !stripTerminalSequences(line).trim();
+
+type SlotKind = ActivityKind | "fold";
+const hasOuterGap = (kind: SlotKind) => kind === "fold" || kind === "update";
+
+function needsGap(previous: SlotKind | undefined, next: SlotKind): boolean {
+  if (!previous || next === "user") return false;
+  return previous === "user" || hasOuterGap(previous) || hasOuterGap(next);
+}
 
 function denseTool(row: Component, toolView: ToolView): Component {
   let top = 0;
@@ -360,21 +373,17 @@ export function bindActivityTranscript(
             : [{ kind: "boundary", row: entry }];
         });
         const rows = planActivity(activity).flatMap((slot, index, slots) => {
-          const previous = slots[index - 1]?.kind;
+          const gap = needsGap(slots[index - 1]?.kind, slot.kind);
           if (slot.kind !== "fold") {
             const row = slot.row.display();
-            const gap =
-              previous &&
-              slot.kind !== "user" &&
-              (previous === "user" || previous === "fold" || slot.kind === "update");
             return [gap ? withGap.get(row) : row];
           }
           const { key, blockIndex } = slot.rows[0];
           const overridden = overrides.get(key)?.has(blockIndex) ?? false;
           const open = expanded !== overridden;
-          const label = `${gutter}${open ? "▾" : "▸"} agent · ${slot.summary}`;
+          const label = `${gutter}${disclosureMarker(open)} agent · ${slot.summary}`;
           const toggle = foldToggle(overrides, slot.rows[0], label, overridden);
-          const header = previous ? withGap.get(toggle) : toggle;
+          const header = gap ? withGap.get(toggle) : toggle;
           return open
             ? [header, ...slot.rows.map((row) => insetFoldRow.get(row.display()))]
             : [header];

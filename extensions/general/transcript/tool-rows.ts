@@ -249,8 +249,7 @@ export function compactToolRows(
             : theme.fg("muted", preview),
           status: context.isPartial ? "running" : context.isError ? "error" : "ok",
           durationMs: context.durationMs,
-          disclosure:
-            groups.isProjecting() && state.hasResult ? (context.expanded ? "▾" : "▸") : undefined,
+          expanded: groups.isProjecting() && state.hasResult ? context.expanded : undefined,
         }),
         ROOT_BRANCH,
         context.outputPad,
