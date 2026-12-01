@@ -4,9 +4,8 @@
   // Refuse to run repository scripts against a stale dependency tree.
   "verifyDeps": "error",
 
-  // Keep each worktree and container image self-contained.
   "install": {
-    "linker": "isolated",
+    "linker": "global-virtual-store",
     "minimumReleaseAge": "1d",
   },
 }

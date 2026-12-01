@@ -15,10 +15,8 @@ WORKDIR ${PI_ENV_HOME}
 COPY --chown=1000:1000 . .
 USER 1000:1000
 
-# Nub's postinstall hydrates the extension bundles. Qualification uses --prebuilt
-# so it tests these outputs rather than replacing them in a writable container.
 RUN --mount=type=cache,target=/home/agent/.local/share/nub/store,uid=1000,gid=1000 \
-  nub install --frozen-lockfile \
+  nub ci \
   && nub run licenses:generate \
     --system-license node-LICENSE.txt=/usr/share/licenses/nodejs/LICENSE
 
