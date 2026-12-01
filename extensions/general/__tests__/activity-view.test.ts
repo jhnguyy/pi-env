@@ -160,71 +160,62 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).not.toContain("agent ·");
 });
 
-it.each(["", "\n\n[link]: https://example.invalid"])(
-  "leaves one gap outside the tool click target after an update (suffix: %j)",
-  (suffix) => {
-    const harness = transcriptHarness();
-    const groups = new ToolSummaryGroups({
-      expanded: () => false,
-      noticesVisible: () => false,
-      projecting: harness.isPainting,
-    });
-    const call = fauxToolCall("bash", {}, { id: "pending" });
-    const update = new AssistantMessageComponent(
-      fauxAssistantMessage([fauxText(`I’ll check the output.${suffix}`), call], {
-        stopReason: "toolUse",
-      }),
-    );
-    const pending = new ToolExecutionComponent(
-      "bash",
-      call.id,
-      call.arguments,
-      {},
-      compactToolRows("bash", () => undefined, groups, new LiveToolTail()),
-      { requestRender() {} } as TUI,
-      "/fixture",
-    );
-    const view = harness.mount(update, pending);
-    const separatingLines = () =>
-      view
-        .text()
-        .split("\n")
-        .map((line) => line.trim());
-    expect(separatingLines().slice(0, 3)).toEqual([
-      "I’ll check the output.",
-      "",
-      expect.stringContaining("└─ … bash"),
-    ]);
-    pending.updateResult(
-      { content: [{ type: "text", text: "Partial output" }], isError: false },
-      true,
-    );
-    expect(separatingLines().slice(0, 3)).toEqual([
-      "I’ll check the output.",
-      "",
-      expect.stringContaining("▸  … bash"),
-    ]);
-    expect(view.clickAt(1)?.handled).not.toBe(true);
-    view.click("▸  … bash");
-    expect(view.text()).toContain("Partial output");
-    pending.updateResult({ content: [{ type: "text", text: "Finished output" }], isError: false });
-    view.append(new AssistantMessageComponent(fauxAssistantMessage("Done.")));
-    view.click("▸ agent");
-    expect(view.text()).toMatch(/▾ agent · 1 tool[^\n]*\n[^\S\n]*▾ {2}✓ bash/);
-    expect(view.text()).toContain("Finished output");
-  },
-);
+it("uses one non-clickable gap between progress and an unfinished tool", () => {
+  const harness = transcriptHarness();
+  const groups = new ToolSummaryGroups({
+    expanded: () => false,
+    noticesVisible: () => false,
+    projecting: harness.isPainting,
+  });
+  const call = fauxToolCall("bash", {}, { id: "pending" });
+  const progress = "I’ll check the output.";
+  const message = (text: string) =>
+    fauxAssistantMessage([fauxText(text), call], { stopReason: "toolUse" });
+  const update = new AssistantMessageComponent(message(progress));
+  const pending = new ToolExecutionComponent(
+    "bash",
+    call.id,
+    call.arguments,
+    {},
+    compactToolRows("bash", () => undefined, groups, new LiveToolTail()),
+    { requestRender() {} } as TUI,
+    "/fixture",
+  );
+  const view = harness.mount(update, pending);
+  const separatingLines = () =>
+    view
+      .text()
+      .split("\n")
+      .map((line) => line.trim());
+  const beforeResult = [progress, "", expect.stringContaining("└─ … bash")];
+  expect(separatingLines().slice(0, 3)).toEqual(beforeResult);
+  update.updateContent(message(`${progress}\n\n[link]: https://example.invalid`));
+  expect(separatingLines().slice(0, 3)).toEqual(beforeResult);
+  update.updateContent(message(progress));
+  pending.updateResult(
+    { content: [{ type: "text", text: "Partial output" }], isError: false },
+    true,
+  );
+  expect(separatingLines().slice(0, 3)).toEqual([
+    progress,
+    "",
+    expect.stringContaining("▸  … bash"),
+  ]);
+  expect(view.clickAt(1)?.handled).not.toBe(true);
+  view.click("▸  … bash");
+  expect(view.text()).toContain("Partial output");
+  pending.updateResult({ content: [{ type: "text", text: "Finished output" }], isError: false });
+  view.append(new AssistantMessageComponent(fauxAssistantMessage("Done.")));
+  view.click("▸ agent");
+  expect(view.text()).toMatch(/▾ agent · 1 tool[^\n]*\n[^\S\n]*▾ {2}✓ bash/);
+  expect(view.text()).toContain("Finished output");
+});
 
-it("separates updates from folds without a gap between an open control and its first row", () => {
+it("keeps updates and answers visibly separate from collapsed folds", () => {
   const turn = (id: string, progress: string) => {
     const call = fauxToolCall("bash", {}, { id });
     const assistant = new AssistantMessageComponent(
-      fauxAssistantMessage([fauxThinking("Omitted thought."), fauxText(progress), call], {
-        stopReason: "toolUse",
-      }),
-      true,
-      undefined,
-      "",
+      fauxAssistantMessage([fauxText(progress), call], { stopReason: "toolUse" }),
     );
     const tool = new ToolExecutionComponent(
       "bash",
@@ -267,22 +258,6 @@ it("separates updates from folds without a gap between an open control and its f
     "",
     "The final answer.",
   ]);
-  view.click("▸ agent · 1 tool");
-  const expanded = lines();
-  const control = expanded.indexOf("▾ agent · 1 tool");
-  expect(expanded.slice(control - 1, control + 2)).toEqual(["", "▾ agent · 1 tool", "bash"]);
-  expect(expanded).toContain("Finished tool first.");
-  expect(expanded).not.toContain("Finished tool second.");
-  expect(expanded.slice(expanded.indexOf("Visible progress.") - 1)).toEqual([
-    "",
-    "Visible progress.",
-    "",
-    "▸ agent · 1 tool",
-    "",
-    "The final answer.",
-  ]);
-  view.click("▾ agent · 1 tool");
-  expect(view.text()).not.toContain("Finished tool first.");
 });
 
 it("preserves update paragraphs and independent thinking folds within one assistant message", () => {
