@@ -6,43 +6,42 @@ import {
   type Component,
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
-import type { LivePreview } from "./live-tool-tail";
 
-export type PanelPreview = LivePreview & { source: string | Component };
-const MAX_ROWS = 15;
+export type PanelPreview = { source: string | Component; label: string; text: string };
+const EMPTY: readonly string[] = [];
 
-/** A single bounded output viewport, mounted under the activity row that owns it. */
+/** The live preview frame shared by regular tool rows and the fullscreen transcript. */
 export class LivePanel implements Component {
-  private readonly text = new Text("", 1, 0);
+  private readonly text = new Text("", 0, 0);
   private readonly scroll = new ScrollView(this.text, { follow: "end" });
   private preview: PanelPreview | undefined;
-  private outputPad = 1;
+  private outputPad = 0;
 
   constructor(
-    private readonly terminalRows: () => number,
     private readonly theme: Pick<Theme, "fg" | "bg">,
+    private readonly maxRows: () => number,
   ) {}
 
   set(preview: PanelPreview | undefined, outputPad: number): void {
     if (preview?.source !== this.preview?.source) this.scroll.scrollToEnd();
     this.preview = preview;
-    if (this.outputPad !== outputPad) {
-      this.outputPad = outputPad;
-      this.text.setPaddingX(outputPad);
-    }
+    this.outputPad = outputPad;
     this.text.setText(preview?.text ?? "");
   }
 
   render(width: number): readonly string[] {
-    const limit = Math.min(MAX_ROWS, Math.floor(this.terminalRows() / 2));
-    if (!this.preview || width < 2 || limit < 2) return [];
-    const lines = this.text.render(width);
+    const limit = this.maxRows();
+    if (!this.preview || width < 1 || limit < 2) return EMPTY;
+    const padding = Math.min(this.outputPad, Math.max(0, Math.floor((width - 2) / 2)));
+    const gutter = " ".repeat(padding);
+    const innerWidth = width - padding * 2;
+    const lines = this.text.render(innerWidth);
     const visible = Math.min(limit - 1, lines.length);
     this.scroll.updateLayout(lines.length, visible, () => {});
-    const heading = " ".repeat(this.outputPad) + this.theme.fg("success", this.preview.label);
+    const heading = truncateToWidth(this.theme.fg("success", this.preview.label), innerWidth);
     const top = this.scroll.scrollTop;
     return [heading, ...lines.slice(top, top + visible)].map((line) =>
-      this.theme.bg("toolPendingBg", truncateToWidth(line, width, "", true)),
+      this.theme.bg("toolPendingBg", truncateToWidth(gutter + line, width, "", true)),
     );
   }
 

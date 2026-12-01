@@ -43,7 +43,13 @@ function assistantKind(a: AssistantView): ActivityKind {
   return "interrupted";
 }
 
-type NativeRow = { key: Component; blockIndex?: number; display: () => Component };
+type NativeRow = {
+  key: Component;
+  blockIndex?: number;
+  display: () => Component;
+  // An expanded owner keeps its position in the handoff order but needs no second panel.
+  preview?: PanelPreview | null;
+};
 type AssistantLayout = NonNullable<ReturnType<typeof assistantLayout>>;
 
 type View = {
@@ -57,49 +63,26 @@ type View = {
   ) => Component;
 };
 
-type PreviewTarget = { key: Component; blockIndex?: number; preview: PanelPreview };
-
-function hasPreview(target: PreviewTarget | undefined, row: NativeRow): boolean {
-  return target?.key === row.key && target.blockIndex === row.blockIndex;
+function thinkingPreview(key: Component, block: NativeBlock, view: View): NativeRow["preview"] {
+  if (view.active < block.start || view.active > block.end) return;
+  const text = displayToolTextLines(block.text.slice(-4096)).join("\n").trimEnd();
+  if (!text) return;
+  if (block.thinking?.nativeDisclosure || view.disclosed.has(block.thinking?.body ?? block.child))
+    return null;
+  return { source: key, label: "Thinking", text };
 }
 
-function thinkingTarget(
-  key: Component,
-  layout: AssistantLayout,
-  view: View,
-): PreviewTarget | undefined {
-  const active = layout.blocks.find(
-    (block) => block.name === "thinking" && block.start <= view.active && view.active <= block.end,
-  );
-  if (
-    !active ||
-    active.thinking?.nativeDisclosure ||
-    view.disclosed.has(active.thinking?.body ?? active.child)
-  )
-    return;
-  const text = displayToolTextLines(active.text.slice(-4096)).join("\n").trimEnd();
-  return text
-    ? { key, blockIndex: active.start, preview: { source: key, label: "Thinking", text } }
-    : undefined;
+function toolPreview(tool: ToolView, live: LiveToolTail): NativeRow["preview"] {
+  if (!tool.isPartial || !tool.toolCallId) return;
+  const preview = live.previewFor(tool.toolCallId);
+  return preview && tool.expanded ? null : preview;
 }
 
-function latestPreviewTarget(
-  rows: readonly Component[],
-  live: LiveToolTail,
-  view: View,
-): PreviewTarget | undefined {
-  for (let i = rows.length - 1; i >= 0; i--) {
-    const row = rows[i];
-    if (startsRequest(row)) break;
-    const t = tool(row);
-    const preview =
-      t?.isPartial && !t.expanded && t.toolCallId ? live.previewFor(t.toolCallId) : undefined;
-    if (preview) return { key: row, preview };
-    const a = assistant(row);
-    if (!a?.isStreaming || view.active < 0) continue;
-    const layout = assistantLayout(a);
-    const thinking = layout && thinkingTarget(row, layout, view);
-    if (thinking) return thinking;
+function previewOwner(activity: readonly ActivityRow<NativeRow>[]): NativeRow | undefined {
+  for (let i = activity.length - 1; i >= 0; i--) {
+    const { kind, row } = activity[i];
+    if (kind === "user") break;
+    if (row.preview !== undefined) return row;
   }
 }
 
@@ -178,6 +161,7 @@ function assistantWork(
       key: row,
       blockIndex: block.start,
       display: () => view.showThinking(block, streaming, outputPad),
+      preview: streaming ? thinkingPreview(row, block, view) : undefined,
     };
     return streaming
       ? { kind: "interrupted", row: thought }
@@ -404,7 +388,7 @@ export function bindActivityTranscript(
         showThinking: (block, streaming, outputPad) =>
           thoughts.get(block, streaming, outputPad, theme, view),
       };
-      const panel = new LivePanel(() => tui.terminal.rows, theme);
+      const panel = new LivePanel(theme, () => Math.min(15, Math.floor(tui.terminal.rows / 2)));
       const previewRow = insetComponent(panel, PANEL_INSET);
       const resetGlobalOverrides = () => {
         closedWhenExpanded = undefined;
@@ -462,15 +446,15 @@ export function bindActivityTranscript(
         const overrides = expanded ? (closedWhenExpanded ??= new WeakMap()) : opened;
         const outputPad = sessionView.settings().outputPad === 0 ? 0 : 1;
         const gutter = " ".repeat(outputPad);
-        const target = expanded ? undefined : latestPreviewTarget(native, live, view);
-        panel.set(target?.preview, outputPad);
         const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
-          const entry = { key: row, display: () => row };
+          const entry: NativeRow = { key: row, display: () => row };
           if (startsRequest(row)) return [{ kind: "user", row: entry }];
           const a = assistant(row);
           if (a) return projectAssistant(row, entry, a);
           const t = tool(row);
-          if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
+          if (!t) return [{ kind: "boundary", row: entry }];
+          entry.preview = toolPreview(t, live);
+          if (hasImages(t)) return [{ kind: "boundary", row: entry }];
           entry.display = () => denseTools.get(row, t);
           return t.result && !t.isPartial
             ? [
@@ -482,6 +466,9 @@ export function bindActivityTranscript(
               ]
             : [{ kind: "boundary", row: entry }];
         });
+        const target = expanded ? undefined : previewOwner(activity);
+        const preview = target?.preview ?? undefined;
+        panel.set(preview, outputPad);
         const slots = planActivity(activity);
         const rows = slots.flatMap((slot, index) => {
           const previous = slots[index - 1];
@@ -493,7 +480,7 @@ export function bindActivityTranscript(
               precedingUpdate.set(row, previous.row.display());
             } else precedingUpdate.delete(row);
             const header = gap ? withGap.get(row) : row;
-            return hasPreview(target, slot.row) ? [header, previewRow] : [header];
+            return preview && slot.row === target ? [header, previewRow] : [header];
           }
           const { key, blockIndex } = slot.rows[0];
           const overridden = overrides.get(key)?.has(blockIndex) ?? false;

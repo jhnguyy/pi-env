@@ -52,22 +52,16 @@ it("tints only the live panel, with a green label and at most ten wrapped, sanit
   expect(row.render(20)).toEqual(["summary"]);
 });
 
-it("shows the last ten lines even when output arrives in separate text blocks", () => {
+it("collects successive text blocks in order, omitting empty blocks", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
   live.start({ toolCallId: "call" });
-  const row = live.row({ ...active, toolCallId: "call" }, head, theme);
-  const lines = Array.from({ length: 14 }, (_, i) => `line ${i + 1}`);
   live.update({
     toolCallId: "call",
     toolName: "fixture",
-    partialResult: { content: lines.map((text) => ({ type: "text", text })) },
+    partialResult: { content: ["first", "", "last"].map((text) => ({ type: "text", text })) },
   });
-  expect(row.render(40).map((line) => line.trim())).toEqual([
-    "summary",
-    "Running",
-    ...lines.slice(-10),
-  ]);
+  expect(live.previewFor("call")?.text).toBe("first\nlast");
 });
 
 it("pins the inline tail while collecting output for later calls", async () => {

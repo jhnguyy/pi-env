@@ -42,6 +42,12 @@ it("leaves room below an anchored line when manual collapse removes the rows und
   expect(frame()).toEqual(["visible anchor", "fold heading", "", ""]);
 });
 
+it("recovers the last page when the old anchor lands exactly on the last line after a fold", () => {
+  const { frame } = transcript(["one", "two", "three", "four", "five", "six", "seven"]);
+  expect(frame()).toEqual(["four", "five", "six", "seven"]);
+  expect(frame(["fold", "start", "middle", "end"])).toEqual(["fold", "start", "middle", "end"]);
+});
+
 it("keeps surviving history from sliding down through an automatic fold and dock close", () => {
   const history = ["old 1", "old 2", "old 3", "visible 1", "visible 2"];
   const { scroll, frame } = transcript([...history, "tool 1", "tool 2", "tool 3"]);

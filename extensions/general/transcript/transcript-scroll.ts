@@ -43,7 +43,8 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
     const realHeight = content - paintedSpace;
     const lastLine = Math.max(0, realHeight - trailingBlanks - 1);
     const naturalTop = Math.max(0, realHeight - height);
-    const forwardTop = Math.min(scroll.scrollTop, lastLine);
+    // Recover the last page if the old offset would leave only the final line (or nothing).
+    const forwardTop = scroll.scrollTop < lastLine ? scroll.scrollTop : naturalTop;
     const extra = manual
       ? Math.max(0, height - 1 - trailingBlanks)
       : !resume && forwardTop > naturalTop

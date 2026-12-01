@@ -10,6 +10,7 @@ import { fauxAssistantMessage, fauxText, fauxThinking, fauxToolCall } from "@ear
 import {
   Container,
   ProcessTerminal,
+  ScrollView,
   TuiAltScreen,
   type Component,
   type TUI,
@@ -52,6 +53,8 @@ function transcriptHarness(live = new LiveToolTail()) {
     Object.defineProperty(terminal, "rows", { value: 48 });
     const tui = new TuiAltScreen(terminal);
     tui.addChild(document);
+    const viewport = new ScrollView(document, { follow: "end" });
+    Object.defineProperty(tui, "getPrimaryScrollView", { value: () => viewport });
     let widget: (Component & { dispose?: () => void }) | undefined;
     listeners.get("session_start")?.(
       {},
@@ -89,6 +92,12 @@ function transcriptHarness(live = new LiveToolTail()) {
       append: (row: Component) => chat.addChild(row),
       render: (columns = width) => chat.render(columns),
       text: () => componentText(chat, width),
+      screen(height: number) {
+        if (!viewport.viewportHeight) viewport.updateLayout(0, height, () => {});
+        const lines = componentText(document, width).split("\n");
+        viewport.updateLayout(lines.length, height, () => {});
+        return lines.slice(viewport.scrollTop, viewport.scrollTop + height).join("\n");
+      },
       thinkingStarted: () =>
         listeners.get("message_update")?.({
           assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
@@ -139,13 +148,18 @@ it("shows output immediately below its tool and hands off only to a tool with ou
   publish("last");
   expect(view.text()).toMatch(/\{\} *\n +Running *\n +last live output/);
   expect(view.text()).not.toContain("first live output");
-  for (const row of rows) row.updateResult({ content: [], isError: false });
+
+  // Opening the owner must not move a preview above its header to the other active tool.
+  rows[1].setExpanded(true);
+  expect(view.text()).not.toContain("Running");
+  rows[1].setExpanded(false);
+  expect(view.text()).toContain("last live output");
+
+  rows[1].updateResult({ content: [], isError: false });
+  expect(view.text()).toContain("first live output");
   expect(view.text()).not.toContain("last live output");
-  const prose = new AssistantMessageComponent(undefined, false);
-  view.append(prose);
-  view.textStarted();
-  prose.updateContent(fauxAssistantMessage(fauxText("First line of the answer.")), true);
-  expect(view.text()).toContain("First line of the answer.");
+  rows[0].updateResult({ content: [], isError: false });
+  expect(view.text()).not.toContain("Running");
 });
 
 it("grows the inline panel to 15 rows and scrolls the output in place", () => {
@@ -207,22 +221,16 @@ it("keeps newest prose visible when a fold replaces more than one viewport of wo
   });
   const answer = new AssistantMessageComponent(undefined);
   const view = transcript(new UserMessageComponent("Check the files."), ...tools, answer);
-  const highWater = view.render().length;
-  expect(highWater).toBeGreaterThan(48);
-  const latest = fauxAssistantMessage(fauxText("The latest answer."));
+  const latest = fauxAssistantMessage(fauxText("Answer start.\n\nAnswer middle.\n\nAnswer end."));
   view.textStarted();
   answer.updateContent(latest, true);
-  const visibleAnswer = () =>
-    view
-      .render()
-      .slice(-24)
-      .findIndex((line) => line.includes("The latest answer."));
-  const streamingRow = visibleAnswer();
-  expect(streamingRow).toBeGreaterThanOrEqual(0);
+  expect(view.screen(12)).toContain("Answer end.");
+
   answer.updateContent(latest, false);
-  expect(view.render().length).toBeLessThan(highWater);
-  expect(visibleAnswer()).toBeGreaterThanOrEqual(0);
-  expect(view.text()).toContain("▸ agent · 40 tools");
+  const settled = view.screen(12);
+  expect(settled).toMatch(
+    /▸ agent · 40 tools[\s\S]*Answer start\.[\s\S]*Answer middle\.[\s\S]*Answer end\./,
+  );
 });
 
 it.each([false, true])(

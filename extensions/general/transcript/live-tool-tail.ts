@@ -1,17 +1,17 @@
 import {
-  truncateToVisualLines,
   type ExtensionAPI,
   type Theme,
   type ToolExecutionStartEvent,
   type ToolExecutionUpdateEvent,
 } from "@earendil-works/pi-coding-agent";
-import { Box, truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import type { Component } from "@earendil-works/pi-tui";
 import { isObject } from "../../_shared/object";
 import {
   displayToolTextLines,
   shortDescription,
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
+import { LivePanel, type PanelPreview } from "./live-panel";
 import { PANEL_INSET, insetComponent } from "./panel";
 import type { SessionView } from "./session-view";
 
@@ -20,8 +20,7 @@ const SOURCE_LIMIT = 4096;
 const BLOCK_LIMIT = 32;
 
 type RunningCall = { rootId: string; invalidate?: () => void };
-export type LivePreview = { label: string; text: string };
-type ToolPreview = LivePreview & { source: string };
+type ToolPreview = PanelPreview & { source: string };
 type InlineOwner = { rootId: string; callId: string };
 type RowContext = Pick<
   NativeToolRenderContext,
@@ -41,47 +40,6 @@ function outputTail(result: unknown): string {
     if (remaining <= 0) break;
   }
   return displayToolTextLines(parts.reverse().join("\n")).join("\n").trimEnd();
-}
-
-function livePreviewPanel(
-  read: () => LivePreview | undefined,
-  theme: Pick<Theme, "fg" | "bg">,
-  outputPad: () => number,
-): Component {
-  let cache:
-    | { width: number; preview: LivePreview; padding: number; lines: readonly string[] }
-    | undefined;
-  const box = new Box(0, 0, (line) => theme.bg("toolPendingBg", line));
-  box.addChild({
-    render(width) {
-      const preview = read();
-      if (!preview) return [];
-      const padding = Math.min(outputPad(), Math.max(0, Math.floor((width - 2) / 2)));
-      if (cache?.preview !== preview || cache.width !== width || cache.padding !== padding) {
-        const label = truncateToWidth(theme.fg("success", preview.label), width - padding * 2);
-        const { visualLines } = truncateToVisualLines(
-          preview.text,
-          INLINE_OUTPUT_LINES,
-          width,
-          padding,
-        );
-        cache = {
-          width,
-          preview,
-          padding,
-          lines: [
-            " ".repeat(padding) + label,
-            ...visualLines.map((line) => truncateToWidth(line, width, "")),
-          ],
-        };
-      }
-      return cache.lines;
-    },
-    invalidate() {
-      cache = undefined;
-    },
-  });
-  return insetComponent(box, PANEL_INSET);
 }
 
 export class LiveToolTail {
@@ -160,7 +118,7 @@ export class LiveToolTail {
     return latest;
   }
 
-  private visiblePreview(id: string): LivePreview | undefined {
+  private visiblePreview(id: string): ToolPreview | undefined {
     const owner = this.inlineOwner;
     return owner?.rootId === id && this.detailsVisible?.() === false
       ? this.previews.get(id)?.get(owner.callId)
@@ -191,15 +149,16 @@ export class LiveToolTail {
       return component;
     }
     call.invalidate = invalidate;
-    const panel = livePreviewPanel(
-      () => this.visiblePreview(toolCallId),
-      theme,
-      () => outputPad,
-    );
+    const preview = new LivePanel(theme, () => INLINE_OUTPUT_LINES + 1);
+    const panel = insetComponent(preview, PANEL_INSET);
+    const paintPanel = (width: number) => {
+      preview.set(this.visiblePreview(toolCallId), outputPad);
+      return panel.render(width);
+    };
     return {
       render(width) {
         const header = component.render(width);
-        const lines = width > 0 && showInline() ? panel.render(width) : [];
+        const lines = showInline() ? paintPanel(width) : [];
         return lines.length ? [...header, ...lines] : header;
       },
       invalidate() {
