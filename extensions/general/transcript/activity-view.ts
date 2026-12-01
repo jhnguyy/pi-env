@@ -7,7 +7,12 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { shortDescription } from "../../_shared/tool-render";
-import { planActivity, type ActivityKind, type ActivityRow } from "./activity-plan";
+import {
+  planActivity,
+  type ActivityKind,
+  type ActivityRow,
+  type ActivitySlot,
+} from "./activity-plan";
 import { insetComponent } from "./panel";
 import {
   assistant,
@@ -160,12 +165,14 @@ function splitAnswer(
 
 const blank = (line: string) => !stripTerminalSequences(line).trim();
 
-type SlotKind = ActivityKind | "fold";
-const hasOuterGap = (kind: SlotKind) => kind === "fold" || kind === "update";
+type SlotKind = ActivitySlot<NativeRow>["kind"];
 
-function needsGap(previous: SlotKind | undefined, next: SlotKind): boolean {
-  if (!previous || next === "user") return false;
-  return previous === "user" || hasOuterGap(previous) || hasOuterGap(next);
+function gapBefore(previous: SlotKind | undefined, next: SlotKind) {
+  if (!previous || next === "user") return;
+  if (previous === "user" || previous === "fold" || next === "fold" || next === "update") {
+    return "section";
+  }
+  if (previous === "update") return "after-update";
 }
 
 function denseTool(row: Component, toolView: ToolView): Component {
@@ -197,13 +204,13 @@ function denseTool(row: Component, toolView: ToolView): Component {
 }
 
 // Reuse a native leading spacer (for example, Pi's answer spacer) and keep the gap outside the click target.
-function withLeadingGap(row: Component): Component {
+function withLeadingGap(row: Component, shouldAdd: () => boolean): Component {
   let offset = 0;
   let cached: { source: readonly string[]; lines: readonly string[] } | undefined;
   return {
     render(width) {
       const lines = row.render(width);
-      offset = Number(lines.length > 0 && !blank(lines[0]));
+      offset = Number(shouldAdd() && lines.length > 0 && !blank(lines[0]));
       if (!offset) {
         cached = undefined;
         return lines;
@@ -288,10 +295,27 @@ export function bindActivityTranscript(
         Component,
         Map<number | undefined, { label: string; overrides: typeof opened; toggle: Component }>
       >();
-      const withGap = retainForPaint(withLeadingGap);
+      const precedingUpdate = new WeakMap<Component, Component>();
+      const updateEndsInText = new WeakMap<Component, boolean>();
+      const observedUpdate = retainForPaint((row: Component) => ({
+        render(width) {
+          const lines = row.render(width);
+          updateEndsInText.set(row, lines.length > 0 && !blank(lines[lines.length - 1]));
+          return lines;
+        },
+        invalidate: () => row.invalidate(),
+        handleMouse: (event) => row.handleMouse?.(event),
+      }));
+      const withGap = retainForPaint((row: Component) =>
+        withLeadingGap(row, () => {
+          const update = precedingUpdate.get(row);
+          // Pi paints the preceding Markdown row before deciding whether this row needs a spacer.
+          return !update || updateEndsInText.get(update) === true;
+        }),
+      );
       const insetFoldRow = retainForPaint((row: Component) => insetComponent(row, 2));
       const thoughts = retainForPaint(compactThinking);
-      const wrappers = [denseTools, withGap, insetFoldRow, thoughts];
+      const wrappers = [denseTools, observedUpdate, withGap, insetFoldRow, thoughts];
       const view: View = {
         active: -1,
         disclosed: new WeakSet(),
@@ -373,9 +397,14 @@ export function bindActivityTranscript(
             : [{ kind: "boundary", row: entry }];
         });
         const rows = planActivity(activity).flatMap((slot, index, slots) => {
-          const gap = needsGap(slots[index - 1]?.kind, slot.kind);
+          const previous = slots[index - 1];
+          const gap = gapBefore(previous?.kind, slot.kind);
           if (slot.kind !== "fold") {
-            const row = slot.row.display();
+            const nativeRow = slot.row.display();
+            const row = slot.kind === "update" ? observedUpdate.get(nativeRow) : nativeRow;
+            if (gap === "after-update" && previous?.kind === "update") {
+              precedingUpdate.set(row, previous.row.display());
+            } else precedingUpdate.delete(row);
             return [gap ? withGap.get(row) : row];
           }
           const { key, blockIndex } = slot.rows[0];
