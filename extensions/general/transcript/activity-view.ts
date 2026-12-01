@@ -310,13 +310,7 @@ export function bindActivityTranscript(
           );
           const header = previous ? withLeadingGap(toggle) : toggle;
           return open
-            ? [
-                header,
-                ...slot.rows.map((row, i) => {
-                  const child = insetComponent(row.display(), 2);
-                  return i === 0 ? withLeadingGap(child) : child;
-                }),
-              ]
+            ? [header, ...slot.rows.map((row) => insetComponent(row.display(), 2))]
             : [header];
         });
       };

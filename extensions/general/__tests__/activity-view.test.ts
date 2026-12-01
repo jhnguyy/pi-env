@@ -149,7 +149,7 @@ it("does not fold unanswered work into the answer to a skill-only request", () =
   expect(screen).not.toContain("agent ·");
 });
 
-it("keeps updates visible between tool folds and leaves one line around the controls", () => {
+it("separates updates from folds without a gap between an open control and its first row", () => {
   const turn = (id: string, progress: string) => {
     const call = fauxToolCall("bash", {}, { id });
     const assistant = new AssistantMessageComponent(
@@ -204,7 +204,7 @@ it("keeps updates visible between tool folds and leaves one line around the cont
   view.click("▸ agent · 1 tool");
   const expanded = lines();
   const control = expanded.indexOf("▾ agent · 1 tool");
-  expect(expanded.slice(control - 1, control + 3)).toEqual(["", "▾ agent · 1 tool", "", "bash"]);
+  expect(expanded.slice(control - 1, control + 2)).toEqual(["", "▾ agent · 1 tool", "bash"]);
   expect(expanded).toContain("Finished tool first.");
   expect(expanded).not.toContain("Finished tool second.");
   expect(expanded.slice(expanded.indexOf("Visible progress.") - 1)).toEqual([

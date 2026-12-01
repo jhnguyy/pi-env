@@ -258,7 +258,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
   expect(open).not.toContain("Restored thinking detail.");
   expect(open).toMatch(
-    /^   ▸  ✓ bash[^\n]*first fixture[^\n]*\n   ▸  ✗ bash[^\n]*failed fixture[^\n]*\n   ▸  ✓ bash[^\n]*second fixture/m,
+    /^ ▾ agent[^\n]*\n   ▸  ✓ bash[^\n]*first fixture[^\n]*\n   ▸  ✗ bash[^\n]*failed fixture[^\n]*\n   ▸  ✓ bash[^\n]*second fixture/m,
   );
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
