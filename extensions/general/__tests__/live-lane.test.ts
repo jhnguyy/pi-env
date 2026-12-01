@@ -30,6 +30,15 @@ it("keeps the latest output visible even when a large automatic fold holds extra
   expect(paint(folded)).toBe(folded);
 });
 
+it("keeps short output visible when the input dock leaves a short viewport", () => {
+  const { lane, view, paint } = fixture();
+  const body = Array.from({ length: 30 }, (_, i) => `History ${i}`);
+  lane.start();
+  const lines = paint(body, ["Running", "Latest output"]);
+  view.updateLayout(lines.length, 8, () => {});
+  expect(lines.slice(view.scrollTop)).toContain("Latest output");
+});
+
 it("fills the held rows with prose before increasing the document height", () => {
   const lane = new LiveLane();
   const body = ["A settled tool row"];

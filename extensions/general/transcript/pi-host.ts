@@ -215,7 +215,12 @@ export function attachActivityHost(
   tui: TUI,
   project: (rows: readonly Component[]) => Component[],
   leaveFullscreen: () => void,
-  paintTail: (width: number, lines: readonly string[], following: boolean) => readonly string[],
+  paintTail: (
+    width: number,
+    lines: readonly string[],
+    following: boolean,
+    viewportHeight: number,
+  ) => readonly string[],
 ) {
   const chat = chatContainer(tui);
   if (!chat) return;
@@ -237,7 +242,13 @@ export function attachActivityHost(
       const rows = project(chat.children);
       painting = true;
       const lines = renderWithChildren(chat, rows, paint);
-      return paintTail(width, lines, transcriptScrollView(tui)?.isFollowingEnd ?? true);
+      const scroll = transcriptScrollView(tui);
+      return paintTail(
+        width,
+        lines,
+        scroll?.isFollowingEnd ?? true,
+        scroll?.viewportHeight || Infinity,
+      );
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;

@@ -143,6 +143,41 @@ it("keeps a live preview until a lower tool has output, then lets prose fill the
   expect(view.render().length).toBeLessThan(liveHeight);
 });
 
+it("keeps newest prose visible when a fold replaces more than one viewport of work", () => {
+  const tools = Array.from({ length: 40 }, (_, i) => {
+    const row = new ToolExecutionComponent(
+      "bash",
+      `call-${i}`,
+      {},
+      {},
+      undefined,
+      { requestRender() {} } as TUI,
+      "/fixture",
+    );
+    row.updateResult({ content: [{ type: "text", text: `Result ${i}` }], isError: false });
+    return row;
+  });
+  const answer = new AssistantMessageComponent(undefined);
+  const view = transcript(new UserMessageComponent("Check the files."), ...tools, answer);
+  view.startTurn();
+  const highWater = view.render().length;
+  expect(highWater).toBeGreaterThan(48);
+  const latest = fauxAssistantMessage(fauxText("The latest answer."));
+  view.textStarted();
+  answer.updateContent(latest, true);
+  const visibleAnswer = () =>
+    view
+      .render()
+      .slice(-24)
+      .findIndex((line) => line.includes("The latest answer."));
+  const streamingRow = visibleAnswer();
+  expect(streamingRow).toBeGreaterThanOrEqual(0);
+  answer.updateContent(latest, false);
+  expect(view.render()).toHaveLength(highWater);
+  expect(visibleAnswer()).toBe(streamingRow);
+  expect(view.text()).toContain("▸ agent · 40 tools");
+});
+
 it.each([false, true])(
   "keeps thinking disclosure independent of the answer (native hide: %s)",
   (hideThinking) => {
