@@ -156,11 +156,13 @@ describe("web fetch", () => {
     );
 
     const result = await tool.execute({ url: "https://example.test/", maxBytes: 3 }, { cwd: "." });
-    expect(result.details).toMatchObject({ text: "é", truncated: true });
-    expect(result.content[0]).toMatchObject({
-      type: "text",
-      text: expect.stringContaining("Truncated: true"),
-    });
+    expect(result.details).toMatchObject({ text: "é", outputBytes: 2, truncated: true });
+    const output = result.content[0];
+    expect(output).toMatchObject({ type: "text" });
+    if (output.type === "text") {
+      expect(output.text).toContain("Output-Bytes: 2");
+      expect(output.text).toContain("Truncated: true");
+    }
   });
 
   it("rejects non-web protocols", () => {

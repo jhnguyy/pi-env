@@ -3,6 +3,7 @@ import * as Effect from "effect/Effect";
 import { Type, type Static } from "typebox";
 import { txt } from "../_shared/result";
 import { defineToolContract } from "../_shared/tool-contract";
+import { utf8Prefix } from "../_shared/utf8-prefix";
 
 export const WebFetchMode = {
   Raw: "raw",
@@ -195,9 +196,7 @@ export function fetchWebTextEffect(
     const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
     const transformed = transformFetchedText(decoded, contentType, mode);
     const limit = Math.max(1, Math.min(options.maxBytes ?? 100_000, 1_000_000));
-    const encoded = new TextEncoder().encode(transformed);
-    const truncated = encoded.byteLength > limit;
-    const text = truncateUtf8(transformed, limit);
+    const { text, bytes: outputBytes, truncated } = utf8Prefix(transformed, limit);
     return {
       text,
       url: response.url,
@@ -206,7 +205,7 @@ export function fetchWebTextEffect(
       truncated,
       mode,
       rawBytes: bytes.byteLength,
-      outputBytes: Math.min(encoded.byteLength, limit),
+      outputBytes,
     };
   });
 }
@@ -352,20 +351,6 @@ function normalizeWhitespace(value: string): string {
     .replace(/ *\n */g, "\n")
     .replace(/\n{3,}/g, "\n\n")
     .trim();
-}
-
-function truncateUtf8(text: string, maxBytes: number): string {
-  const encoder = new TextEncoder();
-  if (encoder.encode(text).byteLength <= maxBytes) return text;
-  let output = "";
-  let used = 0;
-  for (const char of text) {
-    const length = encoder.encode(char).byteLength;
-    if (used + length > maxBytes) break;
-    output += char;
-    used += length;
-  }
-  return output;
 }
 
 const parameters = Type.Object({
