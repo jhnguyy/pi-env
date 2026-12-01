@@ -15,8 +15,6 @@ WORKDIR ${PI_ENV_HOME}
 COPY --chown=1000:1000 . .
 USER 1000:1000
 
-# nub ci keeps dependency links inside /opt/pi-env so they survive the final COPY.
-# Postinstall hydrates the bundles that qualification tests with --prebuilt.
 RUN --mount=type=cache,target=/home/agent/.local/share/nub/store,uid=1000,gid=1000 \
   nub ci \
   && nub run licenses:generate \
