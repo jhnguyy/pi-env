@@ -8,6 +8,7 @@
   "license": "MIT",
   "workspaces": [
     "extensions/analyze",
+    "extensions/baseten-decisions",
     "extensions/general",
     "extensions/web-context",
     "extensions/dev-tools",
@@ -137,6 +138,7 @@
   "pi": {
     "extensions": [
       "extensions/analyze",
+      "extensions/baseten-decisions",
       "extensions/general",
       "extensions/web-context",
       "extensions/dev-tools",
