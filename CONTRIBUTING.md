@@ -6,7 +6,7 @@ Start with [README](README.md) for setup modes and the [code-contribution skill]
 
 Use Node compatible with [`package.json#engines`](package.json) and Nub on `PATH`. Check the [prerequisites](docs/prerequisites.md) and follow the [setup guidance](docs/setup.md) for Nix-managed or portable environments.
 
-Keep dependency links and generated bundles local to each checkout. Installation runs [hydration](scripts/hydrate.mjs). For an additional worktree, initialize those artifacts:
+Nub shares installed packages across development checkouts through its global virtual store. Keep each checkout’s dependency links and generated bundles local. Installation runs [hydration](scripts/hydrate.mjs). Initialize a new worktree when you first need to build or test:
 
 ```bash
 nub run --no-check worktree:init
