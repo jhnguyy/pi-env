@@ -4,12 +4,9 @@ import type { NativeToolRenderContext } from "../../_shared/tool-render";
 
 export const PANEL_INSET = 3;
 
-function insetForWidth(width: number): number {
-  return width > PANEL_INSET * 2 ? PANEL_INSET : 0;
-}
-
-/** Leave an uncolored gutter outside the body without changing its background or padding. */
-export function insetPanel(body: Component): Component {
+/** Leave an uncolored gutter and keep rendering and mouse coordinates in the same space. */
+export function insetComponent(body: Component, columns: number): Component {
+  const insetForWidth = (width: number) => (width > columns * 2 ? columns : 0);
   return {
     render(width) {
       const inset = insetForWidth(width);

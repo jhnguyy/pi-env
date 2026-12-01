@@ -8,6 +8,7 @@ import {
 } from "@earendil-works/pi-tui";
 import { shortDescription } from "../../_shared/tool-render";
 import { planActivity, type ActivityKind, type ActivityRow } from "./activity-plan";
+import { insetComponent } from "./panel";
 import {
   assistant,
   assistantLayout,
@@ -226,8 +227,7 @@ export function bindActivityTranscript(
     ctx.ui.setWidget(widget, (tui, theme) => {
       // One native assistant message can now own two folds with an update between them.
       const opened = new WeakMap<Component, Set<number | undefined>>();
-      let closedWhenExpanded = new WeakMap<Component, Set<number | undefined>>();
-      let wasExpanded = false;
+      let closedWhenExpanded: typeof opened | undefined;
       const denseTools = new WeakMap<Component, Component>();
       const view: View = {
         active: -1,
@@ -241,11 +241,13 @@ export function bindActivityTranscript(
         denseTools.set(row, dense);
         return dense;
       };
-      const host = attachActivityHost(tui, (native) => {
+      const resetGlobalOverrides = () => {
+        closedWhenExpanded = undefined;
+      };
+      const project = (native: readonly Component[]) => {
         const expanded = sessionView.toolsExpanded();
-        if (wasExpanded && !expanded) closedWhenExpanded = new WeakMap();
-        wasExpanded = expanded;
-        const overrides = expanded ? closedWhenExpanded : opened;
+        if (!expanded) resetGlobalOverrides();
+        const overrides = expanded ? (closedWhenExpanded ??= new WeakMap()) : opened;
         const gutter = sessionView.settings().outputPad === 0 ? "" : " ";
         const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
           const entry = { key: row, display: () => row };
@@ -310,13 +312,15 @@ export function bindActivityTranscript(
           return open
             ? [
                 header,
-                ...slot.rows.map((row, i) =>
-                  i === 0 ? withLeadingGap(row.display()) : row.display(),
-                ),
+                ...slot.rows.map((row, i) => {
+                  const child = insetComponent(row.display(), 2);
+                  return i === 0 ? withLeadingGap(child) : child;
+                }),
               ]
             : [header];
         });
-      });
+      };
+      const host = attachActivityHost(tui, project, resetGlobalOverrides);
       if (!host) return new Container();
       const binding = { host, view };
       current = binding;

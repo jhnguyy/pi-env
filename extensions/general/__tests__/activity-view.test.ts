@@ -24,6 +24,7 @@ const theme = { fg: (_color: string, text: string) => text } as Theme;
 
 function transcriptHarness() {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
+  let toolsExpanded = false;
   const isPainting = bindActivityTranscript(
     {
       on(event: string, handler: unknown) {
@@ -31,7 +32,7 @@ function transcriptHarness() {
         return () => listeners.delete(event);
       },
     },
-    { interactive: true, toolsExpanded: () => false, settings: () => ({}) },
+    { interactive: true, toolsExpanded: () => toolsExpanded, settings: () => ({}) },
   );
   onTestFinished(() => {
     listeners.get("session_shutdown")?.();
@@ -58,6 +59,13 @@ function transcriptHarness() {
     );
     return {
       isPainting,
+      setToolsExpanded: (expanded: boolean) => {
+        toolsExpanded = expanded;
+      },
+      setMode: (mode: TUI["mode"]) => {
+        // Pi keeps this document when it remounts the transcript in the other mode.
+        Object.defineProperty(tui, "mode", { value: mode, configurable: true });
+      },
       dispose: () => widget?.dispose?.(),
       text: () => componentText(chat, width),
       thinkingStarted: () =>
@@ -242,6 +250,26 @@ it("preserves update paragraphs and independent thinking folds within one assist
   expect(settled.text()).not.toContain("Second thought.");
   settled.click("✓ thinking");
   expect(settled.text()).toContain("▾ agent · 1 thought");
+});
+
+it("does not carry a global fold override across a return from regular mode", () => {
+  const row = new AssistantMessageComponent(
+    fauxAssistantMessage([fauxThinking("Private thought."), fauxText("Answer.")]),
+  );
+  const view = transcript(row);
+  view.click("▸ agent");
+  view.setToolsExpanded(true);
+  view.click("▾ agent");
+  expect(view.text()).toContain("▸ agent");
+  view.setMode("regular");
+  view.setToolsExpanded(false);
+  expect(view.text()).not.toContain("agent ·");
+  view.setToolsExpanded(true);
+  expect(view.text()).not.toContain("agent ·");
+  view.setMode("fullscreen");
+  expect(view.text()).toContain("▾ agent");
+  view.setToolsExpanded(false);
+  expect(view.text()).toContain("▾ agent"); // The earlier local choice survives.
 });
 
 it("moves the projection on rebind even if the old widget is disposed later", () => {

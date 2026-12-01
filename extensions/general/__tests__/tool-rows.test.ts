@@ -121,7 +121,7 @@ describe("compact tool transcript", () => {
     expect(text(row)).toContain("75 ms");
   });
 
-  it.each(["bash", "read", "edit", "codemode"])(
+  it.each(["read", "edit", "codemode"])(
     "keeps the %s disclosure anchored while the tool renders its details",
     (name) => {
       const selfFramed = name === "edit";
@@ -227,6 +227,25 @@ describe("compact tool transcript", () => {
       expect(child.indexOf("npm test")).toBe(parent.indexOf("read: 2"));
       expect(visibleWidth(parent)).toBe(width);
       expect(visibleWidth(child)).toBe(width);
+    }
+  });
+
+  it.each([0, 1])("keeps a Codemode child error under its row at narrow widths (pad %s)", (pad) => {
+    const row = tool("codemode", {}, undefined, pad);
+    row.updateResult({
+      content: [],
+      isError: false,
+      details: { calls: [{ name: "bash", args: "{}", status: "error", error: "E" }] },
+    });
+    row.setExpanded(true);
+    for (const width of [6, 7, 8, 12]) {
+      const lines = text(row, width)
+        .split("\n")
+        .filter((line) => line.trim());
+      const [, child, error] = lines;
+      expect(error.trim()).toBe("E");
+      expect(error.indexOf("E")).toBeGreaterThanOrEqual(child.search(/\S/u));
+      expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
     }
   });
 

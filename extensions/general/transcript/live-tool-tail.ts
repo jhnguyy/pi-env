@@ -12,7 +12,7 @@ import {
   shortDescription,
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
-import { insetPanel } from "./panel";
+import { PANEL_INSET, insetComponent } from "./panel";
 import type { SessionView } from "./session-view";
 
 const OUTPUT_LINES = 10;
@@ -151,7 +151,7 @@ export class LiveToolTail {
         cache = undefined;
       },
     });
-    const panel = insetPanel(box);
+    const panel = insetComponent(box, PANEL_INSET);
     return {
       render(width) {
         const header = component.render(width);

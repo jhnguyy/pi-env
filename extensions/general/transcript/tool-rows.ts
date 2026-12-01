@@ -23,7 +23,7 @@ import {
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
 import type { LiveToolTail } from "./live-tool-tail";
-import { PANEL_INSET, insetPanel, toolDetailPanel } from "./panel";
+import { PANEL_INSET, insetComponent, toolDetailPanel } from "./panel";
 import { ROOT_BRANCH, summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
@@ -278,7 +278,7 @@ export function compactToolRows(
       state.detail = detail;
       return anchoredCall(
         component,
-        insetPanel(detail),
+        insetComponent(detail, PANEL_INSET),
         () => codemode || !state.nativeCall || groups.isProjecting(),
       );
     },

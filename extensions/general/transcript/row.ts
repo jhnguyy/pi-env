@@ -28,15 +28,16 @@ function durationText(ms: number | undefined): string {
 
 function rowLine(row: Row, tree: string, width: number, theme: Theme, inset: number): string {
   const [role, icon] = statusStyle[row.status];
-  const prefix = row.disclosure
-    ? theme.fg("accent", row.disclosure.padEnd(tree.length))
-    : theme.fg("muted", tree);
-  const heading = `${prefix}${theme.fg(role, icon)} `;
   // Anchor the grid to the viewport. Tree indentation consumes name space, not preview space.
   const timeWidth = 9;
   const timeStart = width - timeWidth;
   const nameStart = tree.length + 2;
-  if (timeStart - nameStart < 2) {
+  const compact = timeStart - nameStart < 2;
+  const prefix = row.disclosure
+    ? theme.fg("accent", row.disclosure.padEnd(tree.length))
+    : theme.fg("muted", compact ? tree.trimStart() : tree);
+  const heading = `${prefix}${theme.fg(role, icon)} `;
+  if (compact) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
   }
   const argsStart = Math.min(28, Math.max(15, Math.floor((width + inset) / 3) + 4)) - inset;

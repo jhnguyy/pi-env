@@ -258,7 +258,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const open = await waitFor(target, (screen) => screen.includes("✓ thinking"));
   expect(open).not.toContain("Restored thinking detail.");
   expect(open).toMatch(
-    /^ ▸  ✓ bash[^\n]*first fixture[^\n]*\n ▸  ✗ bash[^\n]*failed fixture[^\n]*\n ▸  ✓ bash[^\n]*second fixture/m,
+    /^   ▸  ✓ bash[^\n]*first fixture[^\n]*\n   ▸  ✗ bash[^\n]*failed fixture[^\n]*\n   ▸  ✓ bash[^\n]*second fixture/m,
   );
   click(open, "✓ thinking");
   const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
@@ -267,7 +267,9 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
   expect(tool).not.toContain("Saved output: second.");
   expect(tool).toContain("▾ agent · 3 tools · 1 failed");
-  expect(tool).toMatch(/▾  ✓ bash +printf 'first fixture'[^\n]*\n\s+\$ printf 'first fixture'/);
+  expect(tool).toMatch(
+    /^   ▾  ✓ bash +printf 'first fixture'[^\n]*\n[^\S\n]*\n {6}\$ printf 'first fixture'/m,
+  );
   // Use a different cell on the same header so Pi does not treat it as a double-click selection.
   click(tool, "▾  ✓ bash", 4);
   const closed = await waitFor(
@@ -281,7 +283,12 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   const failure = await waitFor(target, (screen) => screen.includes("Saved output: failed."));
   expect(failure).not.toContain("Saved output: first.");
   expect(failure).not.toContain("Saved output: second.");
-  click(failure, "▾ agent");
+  click(failure, "✓ thinking", 6);
+  const thoughtClosed = await waitFor(
+    target,
+    (screen) => !screen.includes("Restored thinking detail."),
+  );
+  click(thoughtClosed, "▾ agent");
   await waitFor(
     target,
     (screen) => screen.includes("▸ agent") && !screen.includes("Saved output:"),
@@ -292,7 +299,8 @@ it("keeps a restored tool failure in the agent fold with independent native disc
     (screen) => screen.includes("Saved output: second.") && screen.includes("▾ agent"),
   );
   expect(expanded).toContain("The fixture answer stays visible.");
-  expect(expanded).toContain("Restored thinking detail.");
+  expect(expanded).toContain("✓ thinking");
+  expect(expanded).not.toContain("Restored thinking detail.");
   expect(expanded).toMatch(/▾  ✓ bash[^\n]*first fixture/);
   expect(expanded).toMatch(/▾  ✗ bash[^\n]*failed fixture/);
   expect(expanded).toMatch(/▾  ✓ bash[^\n]*second fixture/);

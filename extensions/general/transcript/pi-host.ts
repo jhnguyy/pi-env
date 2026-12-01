@@ -198,7 +198,11 @@ function chatContainer(tui: TUI): Container | undefined {
   if (isHost(chat, Container)) return chat;
 }
 
-export function attachActivityHost(tui: TUI, project: (rows: readonly Component[]) => Component[]) {
+export function attachActivityHost(
+  tui: TUI,
+  project: (rows: readonly Component[]) => Component[],
+  leaveFullscreen: () => void,
+) {
   const chat = chatContainer(tui);
   if (!chat) return;
   const nativeRender = chat.render;
@@ -210,7 +214,11 @@ export function attachActivityHost(tui: TUI, project: (rows: readonly Component[
   };
   const render: Container["render"] = (width) => {
     const paint = () => nativeRender.call(chat, width);
-    if (!attached || tui.mode !== "fullscreen") return paint();
+    if (!attached) return paint();
+    if (tui.mode !== "fullscreen") {
+      leaveFullscreen();
+      return paint();
+    }
     try {
       const rows = project(chat.children);
       painting = true;
