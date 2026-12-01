@@ -17,6 +17,8 @@ import {
 import { expect, it, onTestFinished } from "vitest";
 import { componentText, leftClickAt } from "../../__tests__/rendering";
 import { bindActivityTranscript } from "../transcript/activity-view";
+import { LiveToolTail } from "../transcript/live-tool-tail";
+import { compactToolRows } from "../transcript/tool-rows";
 import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const width = 88;
@@ -67,16 +69,17 @@ function transcriptHarness() {
         Object.defineProperty(tui, "mode", { value: mode, configurable: true });
       },
       dispose: () => widget?.dispose?.(),
+      render: (columns = width) => chat.render(columns),
       text: () => componentText(chat, width),
       thinkingStarted: () =>
         listeners.get("message_update")?.({
           assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
         }),
-      click(label: string) {
-        const lines = componentText(chat, width).split("\n");
+      click(label: string, columns = width) {
+        const lines = componentText(chat, columns).split("\n");
         const y = lines.findIndex((line) => line.includes(label));
         expect(y).toBeGreaterThanOrEqual(0);
-        expect(chat.handleMouse(leftClickAt(y, width, lines.length))).toMatchObject({
+        expect(chat.handleMouse(leftClickAt(y, columns, lines.length))).toMatchObject({
           handled: true,
         });
       },
@@ -270,6 +273,58 @@ it("does not carry a global fold override across a return from regular mode", ()
   expect(view.text()).toContain("▾ agent");
   view.setToolsExpanded(false);
   expect(view.text()).toContain("▾ agent"); // The earlier local choice survives.
+});
+
+it("reuses a settled expanded frame without keeping stale output or hit targets", () => {
+  const harness = transcriptHarness();
+  const groups = new ToolSummaryGroups({
+    expanded: () => false,
+    noticesVisible: () => false,
+    projecting: harness.isPainting,
+  });
+  const tool = new ToolExecutionComponent(
+    "read",
+    "test-read",
+    { path: "output.txt" },
+    {},
+    compactToolRows("read", () => undefined, groups, new LiveToolTail()),
+    { requestRender() {} } as TUI,
+    "/fixture",
+  );
+  const updateResult = (text: string) =>
+    tool.updateResult({ content: [{ type: "text", text }], isError: false });
+  updateResult("Saved result line\n".repeat(4096) + "Last line");
+  const view = harness.mount(
+    new UserMessageComponent("Check the output."),
+    new AssistantMessageComponent(
+      fauxAssistantMessage(fauxText("Reading the file."), { stopReason: "toolUse" }),
+    ),
+    tool,
+    new AssistantMessageComponent(
+      fauxAssistantMessage([fauxThinking("Thought.\n\nPrivate detail."), fauxText("Done.")]),
+    ),
+  );
+  view.click("▸ agent");
+  view.click("▸  ✓ read");
+  const first = view.render();
+  expect(first.length).toBeGreaterThan(4096);
+  expect(view.render()).toBe(first);
+
+  const narrower = view.render(28);
+  expect(narrower).not.toBe(first);
+  expect(view.render(28)).toBe(narrower);
+  view.click("✓ thinking", 28);
+  const withThinking = view.render(28);
+  expect(withThinking.join("\n")).toContain("Private detail.");
+  expect(view.render(28)).toBe(withThinking);
+  view.click("▾  ✓ read", 28);
+  expect(view.text()).not.toContain("Last line");
+  view.click("▸  ✓ read");
+  updateResult("Fresh result line");
+  const refreshed = view.render();
+  expect(refreshed.join("\n")).toContain("Fresh result line");
+  expect(refreshed.join("\n")).not.toContain("Last line");
+  expect(view.render()).toBe(refreshed);
 });
 
 it("moves the projection on rebind even if the old widget is disposed later", () => {

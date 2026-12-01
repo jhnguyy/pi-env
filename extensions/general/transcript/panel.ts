@@ -7,18 +7,29 @@ export const PANEL_INSET = 3;
 /** Leave an uncolored gutter and keep rendering and mouse coordinates in the same space. */
 export function insetComponent(body: Component, columns: number): Component {
   const insetForWidth = (width: number) => (width > columns * 2 ? columns : 0);
+  const gutter = " ".repeat(columns);
+  let cached: { source: readonly string[]; lines: readonly string[] } | undefined;
   return {
     render(width) {
       const inset = insetForWidth(width);
-      const gutter = " ".repeat(inset);
-      return body.render(width - inset).map((line) => gutter + line);
+      const lines = body.render(width - inset);
+      if (!inset) {
+        cached = undefined;
+        return lines;
+      }
+      if (cached?.source !== lines)
+        cached = { source: lines, lines: lines.map((line) => gutter + line) };
+      return cached.lines;
     },
     handleMouse(event) {
       const inset = insetForWidth(event.width);
       if (event.x < inset) return;
       return body.handleMouse?.({ ...event, x: event.x - inset, width: event.width - inset });
     },
-    invalidate: () => body.invalidate(),
+    invalidate() {
+      cached = undefined;
+      body.invalidate();
+    },
   };
 }
 
