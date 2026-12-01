@@ -1,17 +1,17 @@
 import { ScrollView, Text } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
-import { attachManualScroll } from "../transcript/manual-scroll";
+import { attachTranscriptScroll } from "../transcript/transcript-scroll";
 
 function transcript(rows: string[]) {
   const scroll = new ScrollView(new Text(), { follow: "end" });
   const repaint = () => {};
-  const manual = attachManualScroll(scroll, repaint);
+  const viewport = attachTranscriptScroll(scroll, repaint);
   return {
     scroll,
     frame(lines = rows, height = 4) {
-      const document = manual.paint(lines);
+      const document = viewport.paint(lines);
       scroll.updateLayout(document.length, height, repaint);
-      return document.slice(scroll.scrollTop, scroll.scrollTop + height);
+      return Array.from({ length: height }, (_, y) => document[scroll.scrollTop + y] ?? "");
     },
   };
 }
@@ -29,7 +29,7 @@ it("scrolls until the last line is at the top, then resumes normal following at 
 
 it("leaves room below an anchored line when manual collapse removes the rows under it", () => {
   const { scroll, frame } = transcript(["earlier", "visible anchor", "fold heading"]);
-  expect(frame()).toEqual(["earlier", "visible anchor", "fold heading"]);
+  expect(frame()).toEqual(["earlier", "visible anchor", "fold heading", ""]);
   scroll.scrollTo(0, { disableFollow: true });
   expect(frame(["earlier", "visible anchor", "fold heading", "detail one", "detail two"])[0]).toBe(
     "earlier",
@@ -40,4 +40,39 @@ it("leaves room below an anchored line when manual collapse removes the rows und
   );
   scroll.scrollTo(scroll.scrollTop, { disableFollow: true });
   expect(frame()).toEqual(["visible anchor", "fold heading", "", ""]);
+});
+
+it("keeps surviving history from sliding down through an automatic fold and dock close", () => {
+  const history = ["old 1", "old 2", "old 3", "visible 1", "visible 2"];
+  const { scroll, frame } = transcript([...history, "tool 1", "tool 2", "tool 3"]);
+  expect(frame(undefined, 5)).toEqual(["visible 1", "visible 2", "tool 1", "tool 2", "tool 3"]);
+
+  const folded = [...history, "agent · 3 tools", "answer begins"];
+  expect(frame(folded, 5)).toEqual([
+    "visible 1",
+    "visible 2",
+    "agent · 3 tools",
+    "answer begins",
+    "",
+  ]);
+  expect(frame(folded, 7)).toEqual([
+    "visible 1",
+    "visible 2",
+    "agent · 3 tools",
+    "answer begins",
+    "",
+    "",
+    "",
+  ]);
+  expect(scroll.isFollowingEnd).toBe(true);
+
+  expect(frame([...folded, "more 1", "more 2", "more 3", "more 4"], 7)).toEqual([
+    "visible 2",
+    "agent · 3 tools",
+    "answer begins",
+    "more 1",
+    "more 2",
+    "more 3",
+    "more 4",
+  ]);
 });

@@ -15,7 +15,7 @@ import {
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { attachManualScroll } from "./manual-scroll";
+import { attachTranscriptScroll } from "./transcript-scroll";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
 
@@ -226,20 +226,20 @@ export function attachActivityHost(
   const nativeRender = chat.render;
   let attached = true;
   let painting = false;
-  let manual: ReturnType<typeof attachManualScroll> | undefined;
+  let viewport: ReturnType<typeof attachTranscriptScroll> | undefined;
   const releaseScroll = () => {
-    manual?.detach();
-    manual = undefined;
+    viewport?.detach();
+    viewport = undefined;
   };
   const attachScroll = () => {
-    if (manual || !attached || tui.mode !== "fullscreen") return;
+    if (viewport || !attached || tui.mode !== "fullscreen") return;
     const scroll = transcriptScrollView(tui);
     if (
       scroll &&
       hostShape<{ child: Component }>(scroll).child === tui.children[0] &&
       scroll.viewportHeight > 0
     )
-      manual = attachManualScroll(scroll, () => tui.requestRender());
+      viewport = attachTranscriptScroll(scroll, () => tui.requestRender());
   };
   const detach = () => {
     attached = false;
@@ -258,12 +258,12 @@ export function attachActivityHost(
       const rows = project(chat.children);
       painting = true;
       const lines = renderWithChildren(chat, rows, paint);
-      if (!manual) {
+      if (!viewport) {
         attachScroll();
         // Pi publishes the primary viewport after the document's first layout.
-        if (!manual) queueMicrotask(attachScroll);
+        if (!viewport) queueMicrotask(attachScroll);
       }
-      return manual?.paint(lines) ?? lines;
+      return viewport?.paint(lines) ?? lines;
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;
