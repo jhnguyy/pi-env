@@ -212,10 +212,6 @@ export function pinTranscriptViewport(tui: TUI): void {
   scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
 }
 
-export function transcriptRows(tui: TUI): readonly Component[] {
-  return chatContainer(tui)?.children ?? [];
-}
-
 export function attachActivityHost(
   tui: TUI,
   project: (rows: readonly Component[]) => Component[],

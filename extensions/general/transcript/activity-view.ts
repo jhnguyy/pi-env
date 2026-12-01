@@ -8,8 +8,8 @@ import {
 } from "@earendil-works/pi-tui";
 import { displayToolTextLines, shortDescription } from "../../_shared/tool-render";
 import { planActivity, type ActivityKind, type ActivityRow } from "./activity-plan";
-import { LiveDock, type DockPreview } from "./live-dock";
-import type { LivePreview, LiveToolTail } from "./live-tool-tail";
+import { LivePanel, type PanelPreview } from "./live-panel";
+import type { LiveToolTail } from "./live-tool-tail";
 import { PANEL_INSET, insetComponent } from "./panel";
 import {
   assistant,
@@ -19,7 +19,6 @@ import {
   renderWithChildren,
   startsRequest,
   tool,
-  transcriptRows,
   type AssistantView,
   type NativeBlock,
   type ToolView,
@@ -58,7 +57,17 @@ type View = {
   ) => Component;
 };
 
-function activeThinkingPreview(layout: AssistantLayout, view: View): LivePreview | undefined {
+type PreviewTarget = { key: Component; blockIndex?: number; preview: PanelPreview };
+
+function hasPreview(target: PreviewTarget | undefined, row: NativeRow): boolean {
+  return target?.key === row.key && target.blockIndex === row.blockIndex;
+}
+
+function thinkingTarget(
+  key: Component,
+  layout: AssistantLayout,
+  view: View,
+): PreviewTarget | undefined {
   const active = layout.blocks.find(
     (block) => block.name === "thinking" && block.start <= view.active && view.active <= block.end,
   );
@@ -69,25 +78,28 @@ function activeThinkingPreview(layout: AssistantLayout, view: View): LivePreview
   )
     return;
   const text = displayToolTextLines(active.text.slice(-4096)).join("\n").trimEnd();
-  return text ? { label: "Thinking", text } : undefined;
+  return text
+    ? { key, blockIndex: active.start, preview: { source: key, label: "Thinking", text } }
+    : undefined;
 }
 
-function latestDockPreview(
+function latestPreviewTarget(
   rows: readonly Component[],
   live: LiveToolTail,
   view: View,
-): DockPreview | undefined {
+): PreviewTarget | undefined {
   for (let i = rows.length - 1; i >= 0; i--) {
     const row = rows[i];
     if (startsRequest(row)) break;
     const t = tool(row);
-    const toolPreview = t?.isPartial && t.toolCallId ? live.previewFor(t.toolCallId) : undefined;
-    if (toolPreview) return toolPreview;
+    const preview =
+      t?.isPartial && !t.expanded && t.toolCallId ? live.previewFor(t.toolCallId) : undefined;
+    if (preview) return { key: row, preview };
     const a = assistant(row);
     if (!a?.isStreaming || view.active < 0) continue;
     const layout = assistantLayout(a);
-    const thinking = layout && activeThinkingPreview(layout, view);
-    if (thinking) return { ...thinking, source: row };
+    const thinking = layout && thinkingTarget(row, layout, view);
+    if (thinking) return thinking;
   }
 }
 
@@ -317,7 +329,6 @@ export function bindActivityTranscript(
   type Binding = {
     host: NonNullable<ReturnType<typeof attachActivityHost>>;
     view: View;
-    dock: LiveDock;
   };
   let current: Binding | undefined;
   const release = (binding = current) => {
@@ -328,16 +339,9 @@ export function bindActivityTranscript(
   const reset = () => {
     if (current) current.view.active = -1;
   };
-  const startDock = () => current?.dock.start();
-  const stopDock = () => {
-    reset();
-    current?.dock.stop();
-  };
-  pi.on("agent_start", startDock);
-  pi.on("tool_execution_start", startDock);
-  pi.on("agent_end", stopDock);
-  pi.on("session_tree", stopDock);
-  pi.on("session_compact", stopDock);
+  pi.on("agent_end", reset);
+  pi.on("session_tree", reset);
+  pi.on("session_compact", reset);
   pi.on("message_start", reset);
   pi.on("message_end", reset);
   pi.on("message_update", ({ assistantMessageEvent: event }) => {
@@ -346,7 +350,6 @@ export function bindActivityTranscript(
       case "thinking_start":
       case "thinking_delta":
         current.view.active = event.contentIndex;
-        startDock();
         break;
       case "text_start":
       case "thinking_end":
@@ -401,14 +404,8 @@ export function bindActivityTranscript(
         showThinking: (block, streaming, outputPad) =>
           thoughts.get(block, streaming, outputPad, theme, view),
       };
-      const outputPad = () => (sessionView.settings().outputPad === 0 ? 0 : 1);
-      const dock = new LiveDock(
-        tui,
-        theme,
-        () => latestDockPreview(transcriptRows(tui), live, view),
-        () => tui.mode === "fullscreen" && !sessionView.toolsExpanded(),
-        outputPad,
-      );
+      const panel = new LivePanel(() => tui.terminal.rows, theme);
+      const previewRow = insetComponent(panel, PANEL_INSET);
       const resetGlobalOverrides = () => {
         closedWhenExpanded = undefined;
       };
@@ -463,7 +460,10 @@ export function bindActivityTranscript(
         const expanded = sessionView.toolsExpanded();
         if (!expanded) resetGlobalOverrides();
         const overrides = expanded ? (closedWhenExpanded ??= new WeakMap()) : opened;
-        const gutter = " ".repeat(outputPad());
+        const outputPad = sessionView.settings().outputPad === 0 ? 0 : 1;
+        const gutter = " ".repeat(outputPad);
+        const target = expanded ? undefined : latestPreviewTarget(native, live, view);
+        panel.set(target?.preview, outputPad);
         const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
           const entry = { key: row, display: () => row };
           if (startsRequest(row)) return [{ kind: "user", row: entry }];
@@ -492,7 +492,8 @@ export function bindActivityTranscript(
             if (gap === "after-update" && previous?.kind === "update") {
               precedingUpdate.set(row, previous.row.display());
             } else precedingUpdate.delete(row);
-            return [gap ? withGap.get(row) : row];
+            const header = gap ? withGap.get(row) : row;
+            return hasPreview(target, slot.row) ? [header, previewRow] : [header];
           }
           const { key, blockIndex } = slot.rows[0];
           const overridden = overrides.get(key)?.has(blockIndex) ?? false;
@@ -509,12 +510,13 @@ export function bindActivityTranscript(
       };
       const host = attachActivityHost(tui, project, () => {
         resetGlobalOverrides();
+        panel.set(undefined, 0);
         for (const wrapper of wrappers) wrapper.clear();
       });
       if (!host) return new Container();
-      const binding = { host, view, dock };
+      const binding = { host, view };
       current = binding;
-      return Object.assign(insetComponent(dock, PANEL_INSET), { dispose: () => release(binding) });
+      return Object.assign(new Container(), { dispose: () => release(binding) });
     });
   });
   pi.on("session_shutdown", () => release());

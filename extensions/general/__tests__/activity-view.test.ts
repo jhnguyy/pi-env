@@ -73,13 +73,12 @@ function transcriptHarness(live = new LiveToolTail()) {
         Object.defineProperty(tui, "mode", { value: mode, configurable: true });
       },
       dispose: () => widget?.dispose?.(),
-      startTurn: () => listeners.get("agent_start")?.(),
-      endTurn: () => listeners.get("agent_end")?.(),
-      dock: () => componentText(widget!, width),
-      scrollDock(delta: number) {
-        const height = widget!.render(width).length;
-        return widget!.handleMouse?.({
-          ...leftClickAt(1, width, height),
+      scrollPanel(delta: number) {
+        const lines = componentText(chat, width).split("\n");
+        const y = lines.findIndex((line) => line.trim() === "Running");
+        expect(y).toBeGreaterThanOrEqual(0);
+        return chat.handleMouse({
+          ...leftClickAt(y, width, lines.length),
           x: 5,
           type: "wheel",
           wheelDelta: delta,
@@ -112,7 +111,7 @@ function transcriptHarness(live = new LiveToolTail()) {
 
 const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
 
-it("keeps live output out of the transcript and hands off only to a tool with output", () => {
+it("shows output immediately below its tool and hands off only to a tool with output", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
   const publish = (id: string) => {
@@ -135,25 +134,21 @@ it("keeps live output out of the transcript and hands off only to a tool with ou
     );
   });
   const view = transcriptHarness(live).mount(...rows);
-  view.startTurn();
   publish("first");
-  expect(view.dock()).toContain("first live output");
-  expect(view.text()).not.toContain("first live output");
+  expect(view.text()).toMatch(/\{\} *\n +Running *\n +first live output[^\n]*\n[^\n]*bash/);
   publish("last");
-  expect(view.dock()).toContain("last live output");
-  expect(view.dock()).not.toContain("first live output");
+  expect(view.text()).toMatch(/\{\} *\n +Running *\n +last live output/);
+  expect(view.text()).not.toContain("first live output");
   for (const row of rows) row.updateResult({ content: [], isError: false });
-  expect(view.dock()).toContain("last live output");
+  expect(view.text()).not.toContain("last live output");
   const prose = new AssistantMessageComponent(undefined, false);
   view.append(prose);
   view.textStarted();
   prose.updateContent(fauxAssistantMessage(fauxText("First line of the answer.")), true);
   expect(view.text()).toContain("First line of the answer.");
-  view.endTurn();
-  expect(view.dock()).toBe("");
 });
 
-it("grows the dock to 15 rows and scrolls the output without scrolling the transcript", () => {
+it("grows the inline panel to 15 rows and scrolls the output in place", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
   const row = new ToolExecutionComponent(
@@ -179,22 +174,21 @@ it("grows the dock to 15 rows and scrolls the output without scrolling the trans
         ],
       },
     });
-  view.startTurn();
   live.start({ toolCallId: "call" });
-  expect(view.dock()).toBe("");
+  const baseHeight = view.render().length;
+  expect(view.text()).not.toContain("Running");
   publish(1);
-  expect(view.dock().split("\n")).toHaveLength(2);
-  const transcript = view.text();
+  expect(view.render()).toHaveLength(baseHeight + 2);
   publish(20);
-  expect(view.dock().split("\n")).toHaveLength(15);
-  expect(view.dock()).toContain("line 20");
-  expect(view.scrollDock(-100)).toMatchObject({ handled: true });
-  expect(view.dock().split("\n")[1].trim()).toBe("line 1");
+  expect(view.render()).toHaveLength(baseHeight + 15);
+  expect(view.text()).toContain("line 20");
+  expect(view.scrollPanel(-100)).toMatchObject({ handled: true });
+  expect(view.text()).toMatch(/Running *\n +line 1 *\n/);
   publish(21);
-  expect(view.dock().split("\n")[1].trim()).toBe("line 1");
-  expect(view.scrollDock(100)).toMatchObject({ handled: true });
-  expect(view.dock()).toContain("line 21");
-  expect(view.text()).toBe(transcript);
+  expect(view.text()).toMatch(/Running *\n +line 1 *\n/);
+  expect(view.scrollPanel(100)).toMatchObject({ handled: true });
+  expect(view.text()).toContain("line 21");
+  expect(view.render()).toHaveLength(baseHeight + 15);
 });
 
 it("keeps newest prose visible when a fold replaces more than one viewport of work", () => {
@@ -213,7 +207,6 @@ it("keeps newest prose visible when a fold replaces more than one viewport of wo
   });
   const answer = new AssistantMessageComponent(undefined);
   const view = transcript(new UserMessageComponent("Check the files."), ...tools, answer);
-  view.startTurn();
   const highWater = view.render().length;
   expect(highWater).toBeGreaterThan(48);
   const latest = fauxAssistantMessage(fauxText("The latest answer."));
