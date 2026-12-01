@@ -24,7 +24,7 @@ import {
 } from "../../_shared/tool-render";
 import type { LiveToolTail } from "./live-tool-tail";
 import { PANEL_INSET, insetComponent, toolDetailPanel } from "./panel";
-import { ROOT_BRANCH, summaryRow } from "./row";
+import { summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
 type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
@@ -251,7 +251,7 @@ export function compactToolRows(
           durationMs: context.durationMs,
           expanded: groups.isProjecting() && state.hasResult ? context.expanded : undefined,
         }),
-        ROOT_BRANCH,
+        undefined,
         context.outputPad,
         theme,
       );

@@ -1,7 +1,7 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
 import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
 
-export const ROOT_BRANCH = "└─ ";
+const ROOT_GUTTER = "   ";
 
 export function disclosureMarker(expanded: boolean): string {
   return expanded ? "▾" : "▸";
@@ -30,7 +30,14 @@ function durationText(ms: number | undefined): string {
   return `${(ms / 3_600_000).toFixed(1)} h`;
 }
 
-function rowLine(row: Row, tree: string, width: number, theme: Theme, inset: number): string {
+function rowLine(
+  row: Row,
+  branch: string | undefined,
+  width: number,
+  theme: Theme,
+  inset: number,
+): string {
+  const tree = branch ?? ROOT_GUTTER;
   const [role, icon] = statusStyle[row.status];
   // Anchor the grid to the viewport. Tree indentation consumes name space, not preview space.
   const timeWidth = 9;
@@ -38,9 +45,11 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme, inset: num
   const nameStart = tree.length + 2;
   const compact = timeStart - nameStart < 2;
   const prefix =
-    row.expanded === undefined
-      ? theme.fg("muted", compact ? tree.trimStart() : tree)
-      : theme.fg("accent", disclosureMarker(row.expanded).padEnd(tree.length));
+    row.expanded !== undefined
+      ? theme.fg("accent", disclosureMarker(row.expanded).padEnd(tree.length))
+      : branch === undefined
+        ? ROOT_GUTTER
+        : theme.fg("muted", compact ? branch.trimStart() : branch);
   const heading = `${prefix}${theme.fg(role, icon)} `;
   if (compact) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
@@ -58,7 +67,7 @@ function rowLine(row: Row, tree: string, width: number, theme: Theme, inset: num
 
 export function summaryRow(
   row: () => Row,
-  tree: string,
+  branch: string | undefined,
   outputPad: number,
   theme: Theme,
   inset = 0,
@@ -66,7 +75,7 @@ export function summaryRow(
   return {
     render(width) {
       const pad = Math.min(outputPad, Math.max(0, Math.floor((width - 1) / 2)));
-      return [" ".repeat(pad) + rowLine(row(), tree, width - 2 * pad, theme, inset)];
+      return [" ".repeat(pad) + rowLine(row(), branch, width - 2 * pad, theme, inset)];
     },
     invalidate() {},
   };
