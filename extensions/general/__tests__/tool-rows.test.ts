@@ -101,8 +101,9 @@ describe("compact tool transcript", () => {
           ctx.state.hasCall = true;
           return new Text("native edit call", 0, 0);
         },
-        renderResult(_result, { isPartial }, _theme, ctx) {
+        renderResult(result, { isPartial }, _theme, ctx) {
           seen.push(isPartial);
+          if (isPartial && result.content.length) throw new Error("Partial renderer failed");
           return new Text(ctx.state.hasCall ? "native diff" : "missing call", 0, 0);
         },
       },
@@ -114,9 +115,14 @@ describe("compact tool transcript", () => {
     expect(text(row)).toContain("native edit call");
     expect(text(row)).toContain("native diff");
     expect(text(row)).not.toMatch(/└─ [✓✗…] edit/);
+    row.updateResult(
+      { content: [{ type: "text", text: "Partial fallback" }], isError: false },
+      true,
+    );
+    expect(text(row)).toContain("Partial fallback");
     expect(clickRow(row)?.handled).toBe(true);
     row.updateResult({ content: [], isError: false, durationMs: 75 });
-    expect(seen).toContain(false);
+    expect(seen).toEqual([true, true, false]);
     expect(text(row)).not.toContain("native diff");
     expect(text(row)).toContain("75 ms");
   });

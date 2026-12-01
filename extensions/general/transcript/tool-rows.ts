@@ -67,6 +67,7 @@ interface RowState {
   detail?: ReturnType<typeof toolDetailPanel>;
   nativeCall?: Component;
   nativeResult?: Component;
+  awaitingNativeCompletion?: boolean;
 }
 
 const compactState = Symbol("pi-env compact tool row");
@@ -298,8 +299,12 @@ export function compactToolRows(
         return empty;
       }
 
-      // An opened native renderer may have started a timer. Forward completion even if closed.
-      if (nativeResult && (options.expanded || (!options.isPartial && state.nativeResult))) {
+      // A partial renderer can acquire resources even if its display fails.
+      if (
+        nativeResult &&
+        (options.expanded || (!options.isPartial && state.awaitingNativeCompletion))
+      ) {
+        state.awaitingNativeCompletion = options.isPartial;
         try {
           state.nativeResult = nativeResult(result, options, theme, {
             ...context,

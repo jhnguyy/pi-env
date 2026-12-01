@@ -96,18 +96,18 @@ function compactThinking(
 
 function assistantWork(
   row: Component,
-  layout: AssistantLayout,
+  { blocks, outputPad }: Pick<AssistantLayout, "blocks" | "outputPad">,
   streaming: boolean | undefined,
   theme: Theme,
   view: View,
 ): ActivityRow<NativeRow>[] {
-  return layout.blocks.map((block) => {
+  return blocks.map((block) => {
     if (block.name === "update")
       return { kind: "update", row: { key: row, display: () => block.child } };
     const thought = {
       key: row,
       blockIndex: block.start,
-      display: () => compactThinking(block, streaming, layout.outputPad, theme, view),
+      display: () => compactThinking(block, streaming, outputPad, theme, view),
     };
     return streaming
       ? { kind: "interrupted", row: thought }
@@ -125,20 +125,9 @@ function splitAnswer(
   const firstProse = blocks.findIndex((block) => block.name === "update");
   // Do not move later thinking ahead of visible prose in an interleaved answer.
   if (firstProse < 1 || blocks.slice(firstProse).some((block) => block.name === "thinking")) return;
-  const displayThoughts = () => {
-    const thoughts = new Container();
-    for (const block of blocks.slice(0, firstProse)) {
-      thoughts.addChild(compactThinking(block, false, outputPad, theme, view));
-    }
-    return thoughts;
-  };
   const prose = container.children.slice(blocks[firstProse].slot);
   return [
-    {
-      kind: "work",
-      row: { key: row, blockIndex: blocks[0].start, display: displayThoughts },
-      counts: { thoughts: firstProse },
-    },
+    ...assistantWork(row, { blocks: blocks.slice(0, firstProse), outputPad }, false, theme, view),
     {
       kind: "answer",
       row: {
@@ -225,7 +214,7 @@ export function bindActivityTranscript(
     release();
     if (ctx.mode !== "tui") return;
     ctx.ui.setWidget(widget, (tui, theme) => {
-      // One native assistant message can now own two folds with an update between them.
+      // Updates can split one native message into multiple folds.
       const opened = new WeakMap<Component, Set<number | undefined>>();
       let closedWhenExpanded: typeof opened | undefined;
       const denseTools = new WeakMap<Component, Component>();
