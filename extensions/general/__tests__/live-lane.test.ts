@@ -53,6 +53,26 @@ it("fills the held rows with prose before increasing the document height", () =>
   expect(lane.paint(80, long, [])).toEqual(long);
 });
 
+it("reflows held prose into a shorter viewport only while following", () => {
+  const { lane, view } = fixture();
+  lane.start();
+  const work = lane.paint(80, Array<string>(80).fill("Work"), ["Running"]);
+  view.updateLayout(work.length, 24, () => {});
+  lane.fillWithProse();
+  const paintAnswer = (following: boolean, height: number) => {
+    const pad = lane.prosePadding(80, 30, 1, { following, height });
+    const lines = lane.paint(80, ["Fold", ...Array<string>(pad).fill(""), "Answer"], []);
+    view.updateLayout(lines.length, height, () => {});
+    return lines;
+  };
+  const wide = paintAnswer(true, 24);
+  expect(wide.slice(view.scrollTop)).toContain("Answer");
+  expect(paintAnswer(false, 8)).toEqual(wide);
+  const short = paintAnswer(true, 8);
+  expect(short).toHaveLength(wide.length);
+  expect(short.slice(view.scrollTop)).toContain("Answer");
+});
+
 it("does not retain the height of a detail opened while the viewport is pinned", () => {
   const { lane, view, paint } = fixture();
   const body = Array.from({ length: 32 }, (_, i) => `History ${i}`);

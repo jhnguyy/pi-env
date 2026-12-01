@@ -27,6 +27,7 @@ import {
   type AssistantView,
   type NativeBlock,
   type ToolView,
+  type TranscriptViewport,
 } from "./pi-host";
 import { disclosureMarker, summaryRow } from "./row";
 import type { SessionView } from "./session-view";
@@ -404,11 +405,12 @@ export function bindActivityTranscript(
       const beforeProse = new Container();
       const prose = new Container();
       let precedingRows = 0;
+      let viewport: TranscriptViewport = { following: true, height: Infinity };
       const measuredPrefix = observeLines(beforeProse, (lines) => {
         precedingRows = lines.length;
       });
       const anchoredProse = withLeadingSpace(prose, (width, lines) =>
-        lines.length ? lane.prosePadding(width, tui.terminal.rows, precedingRows) : 0,
+        lines.length ? lane.prosePadding(width, tui.terminal.rows, precedingRows, viewport) : 0,
       );
       let lanePreview: LivePreview | undefined;
       let laneExpanded = false;
@@ -472,7 +474,8 @@ export function bindActivityTranscript(
         controls.set(blockIndex, { label, overrides, toggle });
         return toggle;
       };
-      const project = (native: readonly Component[]) => {
+      const project = (native: readonly Component[], geometry: TranscriptViewport) => {
+        viewport = geometry;
         const expanded = sessionView.toolsExpanded();
         if (!expanded) resetGlobalOverrides();
         const overrides = expanded ? (closedWhenExpanded ??= new WeakMap()) : opened;
@@ -547,7 +550,7 @@ export function bindActivityTranscript(
           lane.resetLayout();
           for (const wrapper of wrappers) wrapper.clear();
         },
-        (width, lines, following, viewportHeight) =>
+        (width, lines, { following, height }) =>
           laneExpanded
             ? lines
             : lane.paint(
@@ -556,8 +559,9 @@ export function bindActivityTranscript(
                 lanePreview ? panel.render(width) : EMPTY_PREVIEW,
                 tui.terminal.rows,
                 following,
-                viewportHeight,
+                height,
               ),
+        () => !laneExpanded && lane.hasProseAnchor(),
       );
       if (!host) return new Container();
       const binding = { host, view, lane };

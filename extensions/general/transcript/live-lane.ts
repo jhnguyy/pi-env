@@ -7,6 +7,7 @@ export class LiveLane {
   private capacity = LIVE_LANE_LINES;
   private floor = 0;
   private proseTop = 0;
+  private handoffBottom = 0;
   private phase: "inactive" | "work" | "prose" = "inactive";
   private cached:
     | {
@@ -32,6 +33,7 @@ export class LiveLane {
   resetLayout(): void {
     this.floor = 0;
     this.proseTop = 0;
+    this.handoffBottom = 0;
     this.cached = undefined;
   }
 
@@ -48,9 +50,16 @@ export class LiveLane {
     this.resetLayout();
   }
 
-  prosePadding(width: number, terminalRows: number, precedingRows: number): number {
+  prosePadding(
+    width: number,
+    terminalRows: number,
+    precedingRows: number,
+    { following, height }: { following: boolean; height: number },
+  ): number {
     this.syncGeometry(width, terminalRows);
-    return this.hasProseAnchor() ? Math.max(0, this.proseTop - precedingRows) : 0;
+    if (!this.hasProseAnchor()) return 0;
+    if (following) this.proseTop = Math.max(this.proseTop, this.handoffBottom - height);
+    return Math.max(0, this.proseTop - precedingRows);
   }
 
   paint(
@@ -69,7 +78,10 @@ export class LiveLane {
     // Manually opened details must not become permanently reserved scrollback when closed.
     if (following) {
       this.floor = height;
-      if (room) this.proseTop = height - Math.min(room, viewportHeight);
+      if (room) {
+        this.handoffBottom = height;
+        this.proseTop = height - Math.min(room, viewportHeight);
+      }
     }
     const tail = room ? preview : NO_PREVIEW;
     if (

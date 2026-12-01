@@ -211,16 +211,18 @@ export function pinTranscriptViewport(tui: TUI): void {
   scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
 }
 
+export type TranscriptViewport = { following: boolean; height: number };
+
 export function attachActivityHost(
   tui: TUI,
-  project: (rows: readonly Component[]) => Component[],
+  project: (rows: readonly Component[], viewport: TranscriptViewport) => Component[],
   leaveFullscreen: () => void,
   paintTail: (
     width: number,
     lines: readonly string[],
-    following: boolean,
-    viewportHeight: number,
+    viewport: TranscriptViewport,
   ) => readonly string[],
+  keepsProseAnchor: () => boolean,
 ) {
   const chat = chatContainer(tui);
   if (!chat) return;
@@ -239,16 +241,29 @@ export function attachActivityHost(
       return paint();
     }
     try {
-      const rows = project(chat.children);
+      const scroll = transcriptScrollView(tui);
+      const viewport = {
+        following: scroll?.isFollowingEnd ?? true,
+        height: scroll?.viewportHeight || Infinity,
+      };
+      const rows = project(chat.children, viewport);
       painting = true;
       const lines = renderWithChildren(chat, rows, paint);
-      const scroll = transcriptScrollView(tui);
-      return paintTail(
-        width,
-        lines,
-        scroll?.isFollowingEnd ?? true,
-        scroll?.viewportHeight || Infinity,
-      );
+      if (viewport.following && keepsProseAnchor()) {
+        // Pi measures the scroll view after painting its document. Reflow once if the dock took more room.
+        queueMicrotask(() => {
+          if (!attached || tui.mode !== "fullscreen") return;
+          const next = transcriptScrollView(tui);
+          if (
+            next?.isFollowingEnd &&
+            next.viewportHeight > 0 &&
+            next.viewportHeight < viewport.height
+          ) {
+            tui.requestRender();
+          }
+        });
+      }
+      return paintTail(width, lines, viewport);
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;
