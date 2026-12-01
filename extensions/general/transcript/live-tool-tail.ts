@@ -15,13 +15,13 @@ import {
 import { PANEL_INSET, insetComponent } from "./panel";
 import type { SessionView } from "./session-view";
 
-export const LIVE_OUTPUT_LINES = 10;
+const INLINE_OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
 const BLOCK_LIMIT = 32;
 
 type RunningCall = { rootId: string; invalidate?: () => void };
 export type LivePreview = { label: string; text: string };
-type Preview = LivePreview & { callId: string };
+type InlineOwner = { rootId: string; callId: string };
 type RowContext = Pick<
   NativeToolRenderContext,
   "toolCallId" | "invalidate" | "outputPad" | "executionStarted" | "isPartial"
@@ -46,7 +46,7 @@ export function livePreviewPanel(
   read: () => LivePreview | undefined,
   theme: Pick<Theme, "fg" | "bg">,
   outputPad: () => number,
-  maxLines = LIVE_OUTPUT_LINES,
+  maxLines = INLINE_OUTPUT_LINES,
 ): Component {
   let cache:
     | { width: number; preview: LivePreview; padding: number; lines: readonly string[] }
@@ -81,8 +81,8 @@ export function livePreviewPanel(
 
 export class LiveToolTail {
   private readonly calls = new Map<string, RunningCall>();
-  private readonly previews = new Map<string, Preview>();
-  private inlineRoot: string | undefined;
+  private readonly previews = new Map<string, Map<string, LivePreview>>();
+  private inlineOwner: InlineOwner | undefined;
   private detailsVisible: (() => boolean) | undefined;
   private pendingRoot: string | undefined;
   private pendingRedraw: ReturnType<typeof setImmediate> | undefined;
@@ -95,7 +95,7 @@ export class LiveToolTail {
   clear(): void {
     this.calls.clear();
     this.previews.clear();
-    this.inlineRoot = undefined;
+    this.inlineOwner = undefined;
     this.pendingRoot = undefined;
     if (this.pendingRedraw) clearImmediate(this.pendingRedraw);
     this.pendingRedraw = undefined;
@@ -119,15 +119,16 @@ export class LiveToolTail {
   }: Pick<ToolExecutionUpdateEvent, "toolCallId" | "toolName" | "partialResult">): void {
     const call = this.calls.get(toolCallId);
     if (!call || !this.calls.has(call.rootId)) return;
-    const previous = this.previews.get(call.rootId);
-    if (previous && previous.callId !== toolCallId) return;
     const text = outputTail(partialResult);
     if (!text) return;
-    if (text === previous?.text && this.inlineRoot !== undefined) return;
-    this.inlineRoot ??= call.rootId;
+    let previews = this.previews.get(call.rootId);
+    if (!previews) this.previews.set(call.rootId, (previews = new Map()));
+    if (text === previews.get(toolCallId)?.text && this.inlineOwner !== undefined) return;
+    this.inlineOwner ??= { rootId: call.rootId, callId: toolCallId };
     const nested = call.rootId !== toolCallId;
     const label = nested ? `Running · ${shortDescription(toolName, { oneLine: true })}` : "Running";
-    this.previews.set(call.rootId, { callId: toolCallId, label, text });
+    previews.delete(toolCallId);
+    previews.set(toolCallId, { label, text });
     // Pi repaints direct updates itself, but a nested call has no transcript row.
     if (nested) this.requestRedraw(call.rootId);
   }
@@ -135,10 +136,12 @@ export class LiveToolTail {
   end(id: string): void {
     const root = this.calls.get(id)?.rootId;
     this.calls.delete(id);
-    if (!root || (root !== id && this.previews.get(root)?.callId !== id)) return;
-    this.previews.delete(root);
-    if (this.inlineRoot === root) this.inlineRoot = undefined;
-    if (root !== id) this.requestRedraw(root);
+    if (!root) return;
+    if (this.inlineOwner?.rootId === root && (root === id || this.inlineOwner.callId === id)) {
+      this.inlineOwner = undefined;
+    }
+    if (root === id) this.previews.delete(root);
+    else if (this.previews.get(root)?.delete(id)) this.requestRedraw(root);
   }
 
   ownsRow(id: string): boolean {
@@ -146,11 +149,17 @@ export class LiveToolTail {
   }
 
   previewFor(id: string): LivePreview | undefined {
-    return this.detailsVisible?.() === false ? this.previews.get(id) : undefined;
+    if (this.detailsVisible?.() !== false) return;
+    let latest: LivePreview | undefined;
+    for (const preview of this.previews.get(id)?.values() ?? []) latest = preview;
+    return latest;
   }
 
   private visiblePreview(id: string): LivePreview | undefined {
-    return this.inlineRoot === id ? this.previewFor(id) : undefined;
+    const owner = this.inlineOwner;
+    return owner?.rootId === id && this.detailsVisible?.() === false
+      ? this.previews.get(id)?.get(owner.callId)
+      : undefined;
   }
 
   private requestRedraw(rootId: string): void {

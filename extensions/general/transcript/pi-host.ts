@@ -205,6 +205,12 @@ function transcriptScrollView(tui: TUI): ScrollView | undefined {
   return isHost(view, ScrollView) ? view : undefined;
 }
 
+export function pinTranscriptViewport(tui: TUI): void {
+  if (tui.mode !== "fullscreen") return;
+  const scroll = transcriptScrollView(tui);
+  scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
+}
+
 export function attachActivityHost(
   tui: TUI,
   project: (rows: readonly Component[]) => Component[],
@@ -214,26 +220,11 @@ export function attachActivityHost(
   const chat = chatContainer(tui);
   if (!chat) return;
   const nativeRender = chat.render;
-  const nativeMouse = chat.handleMouse;
-  const handleMouse: Container["handleMouse"] = (event) => {
-    const result = nativeMouse.call(chat, event);
-    if (
-      result?.handled &&
-      event.type === "click" &&
-      event.button === "left" &&
-      tui.mode === "fullscreen"
-    ) {
-      const scroll = transcriptScrollView(tui);
-      scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
-    }
-    return result;
-  };
   let attached = true;
   let painting = false;
   const detach = () => {
     attached = false;
     if (chat.render === render) chat.render = nativeRender;
-    if (chat.handleMouse === handleMouse) chat.handleMouse = nativeMouse;
   };
   const render: Container["render"] = (width) => {
     const paint = () => nativeRender.call(chat, width);
@@ -257,6 +248,5 @@ export function attachActivityHost(
     }
   };
   chat.render = render;
-  chat.handleMouse = handleMouse;
   return { isPainting: () => painting, detach };
 }

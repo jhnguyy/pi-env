@@ -13,18 +13,14 @@ import {
   type ActivityRow,
   type ActivitySlot,
 } from "./activity-plan";
-import { LiveLane } from "./live-lane";
-import {
-  LIVE_OUTPUT_LINES,
-  livePreviewPanel,
-  type LivePreview,
-  type LiveToolTail,
-} from "./live-tool-tail";
+import { LIVE_LANE_LINES, LiveLane } from "./live-lane";
+import { livePreviewPanel, type LivePreview, type LiveToolTail } from "./live-tool-tail";
 import { insetComponent } from "./panel";
 import {
   assistant,
   assistantLayout,
   attachActivityHost,
+  pinTranscriptViewport,
   renderWithChildren,
   startsRequest,
   tool,
@@ -74,7 +70,7 @@ function activeThinkingPreview(layout: AssistantLayout, view: View): LivePreview
   );
   if (
     !active ||
-    active.thinking?.folded ||
+    active.thinking?.nativeDisclosure ||
     view.disclosed.has(active.thinking?.body ?? active.child)
   )
     return;
@@ -128,11 +124,13 @@ function compactThinking(
     (event) => {
       if (event.type !== "click" || event.button !== "left") return;
       if (thinking?.nativeDisclosure) {
-        return child.handleMouse?.({
+        const result = child.handleMouse?.({
           ...event,
           y: Math.max(0, event.y - 1),
           height: Math.max(1, event.height - 1),
         });
+        if (result?.handled) view.refresh();
+        return result;
       }
       if (open) view.disclosed.delete(key);
       else view.disclosed.add(key);
@@ -198,7 +196,7 @@ function gapBefore(previous: SlotKind | undefined, next: SlotKind) {
   if (previous === "update") return "after-update";
 }
 
-function denseTool(row: Component, toolView: ToolView): Component {
+function denseTool(row: Component, toolView: ToolView, pinViewport: () => void): Component {
   let top = 0;
   let height = 0;
   let previous: readonly string[] = [];
@@ -222,7 +220,12 @@ function denseTool(row: Component, toolView: ToolView): Component {
       previous = [];
       row.invalidate();
     },
-    handleMouse: (event) => row.handleMouse?.({ ...event, y: event.y + top, height }),
+    handleMouse(event) {
+      const expanded = toolView.expanded;
+      const result = row.handleMouse?.({ ...event, y: event.y + top, height });
+      if (toolView.expanded !== expanded) pinViewport();
+      return result;
+    },
   };
 }
 
@@ -296,9 +299,15 @@ export function bindActivityTranscript(
   const reset = () => {
     if (current) current.view.active = -1;
   };
-  pi.on("agent_start", () => current?.lane.start());
-  pi.on("agent_end", reset);
+  const startWork = () => current?.lane.start();
+  pi.on("agent_start", startWork);
+  pi.on("tool_execution_start", startWork);
+  pi.on("agent_end", () => {
+    reset();
+    current?.lane.fillWithProse();
+  });
   pi.on("session_tree", () => current?.lane.reset());
+  pi.on("session_compact", () => current?.lane.reset());
   pi.on("message_start", reset);
   pi.on("message_end", reset);
   pi.on("message_update", ({ assistantMessageEvent: event }) => {
@@ -307,6 +316,12 @@ export function bindActivityTranscript(
       case "thinking_start":
       case "thinking_delta":
         current.view.active = event.contentIndex;
+        current.lane.start();
+        break;
+      case "text_start":
+      case "text_delta":
+        reset();
+        current.lane.fillWithProse();
         break;
       case "thinking_end":
         reset();
@@ -321,7 +336,10 @@ export function bindActivityTranscript(
       const opened = new WeakMap<Component, Set<number | undefined>>();
       let closedWhenExpanded: typeof opened | undefined;
       const assistantRows = new WeakMap<AssistantLayout, ActivityRow<NativeRow>[]>();
-      const denseTools = retainForPaint(denseTool);
+      const pinViewport = () => pinTranscriptViewport(tui);
+      const denseTools = retainForPaint((row: Component, toolView: ToolView) =>
+        denseTool(row, toolView, pinViewport),
+      );
       const foldControls = new WeakMap<
         Component,
         Map<number | undefined, { label: string; overrides: typeof opened; toggle: Component }>
@@ -350,7 +368,10 @@ export function bindActivityTranscript(
       const view: View = {
         active: -1,
         disclosed: new WeakSet(),
-        refresh: () => tui.requestRender(),
+        refresh: () => {
+          pinViewport();
+          tui.requestRender();
+        },
         showThinking: (block, streaming, outputPad) =>
           thoughts.get(block, streaming, outputPad, theme, view),
       };
@@ -362,7 +383,7 @@ export function bindActivityTranscript(
         () => lanePreview,
         theme,
         () => outputPad,
-        LIVE_OUTPUT_LINES - 1,
+        LIVE_LANE_LINES - 1,
       );
       const resetGlobalOverrides = () => {
         closedWhenExpanded = undefined;
@@ -432,7 +453,8 @@ export function bindActivityTranscript(
           const a = assistant(row);
           if (a) return projectAssistant(row, entry, a);
           const t = tool(row);
-          if (t?.isPartial && t.toolCallId) lanePreview = live.previewFor(t.toolCallId);
+          if (t?.isPartial && t.toolCallId)
+            lanePreview = live.previewFor(t.toolCallId) ?? lanePreview;
           if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
           entry.display = () => denseTools.get(row, t);
           return t.result && !t.isPartial

@@ -77,6 +77,7 @@ it("pins the inline tail while collecting output for later calls", async () => {
   for (const id of ["root", "other"]) live.start({ toolCallId: id });
   live.start({ toolCallId: "child", parentToolCallId: "root" });
   live.start({ toolCallId: "leaf", parentToolCallId: "child" });
+  live.start({ toolCallId: "sibling", parentToolCallId: "child" });
   let redraws = 0;
   const row = live.row(
     {
@@ -94,10 +95,14 @@ it("pins the inline tail while collecting output for later calls", async () => {
   live.update(output("other", "should not steal focus"));
   expect(live.previewFor("other")?.text).toBe("should not steal focus");
   live.update(output("leaf", "latest snapshot"));
+  live.update(output("sibling", "sibling output"));
+  expect(live.previewFor("root")?.text).toBe("sibling output");
   expect(live.ownsRow("root")).toBe(true);
   expect(row.render(50).join("\n")).toContain("Running · unexpected-tool");
   expect(row.render(50).join("\n")).toContain("latest snapshot");
-  expect(row.render(50).join("\n")).not.toContain("first snapshot");
+  expect(row.render(50).join("\n")).not.toContain("sibling output");
+  live.end("sibling");
+  expect(live.previewFor("root")?.text).toBe("latest snapshot");
   await new Promise<void>((resolve) => setImmediate(resolve));
   expect(redraws).toBe(1);
   details = true;

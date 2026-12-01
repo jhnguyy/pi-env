@@ -72,6 +72,9 @@ function transcriptHarness(live = new LiveToolTail()) {
       },
       dispose: () => widget?.dispose?.(),
       startTurn: () => listeners.get("agent_start")?.(),
+      compacted: () => listeners.get("session_compact")?.(),
+      textStarted: () =>
+        listeners.get("message_update")?.({ assistantMessageEvent: { type: "text_start" } }),
       append: (row: Component) => chat.addChild(row),
       render: (columns = width) => chat.render(columns),
       text: () => componentText(chat, width),
@@ -97,16 +100,18 @@ function transcriptHarness(live = new LiveToolTail()) {
 
 const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
 
-it("uses the live lane for the bottom-most pending tool and holds its space on completion", () => {
+it("keeps a live preview until a lower tool has output, then lets prose fill the held rows", () => {
   const live = new LiveToolTail();
   live.setView(() => false);
-  const rows = ["first", "last"].map((id) => {
+  const publish = (id: string) => {
     live.start({ toolCallId: id });
     live.update({
       toolCallId: id,
       toolName: "bash",
       partialResult: { content: [{ type: "text", text: `${id} live output` }] },
     });
+  };
+  const rows = ["first", "last"].map((id) => {
     return new ToolExecutionComponent(
       "bash",
       id,
@@ -119,13 +124,23 @@ it("uses the live lane for the bottom-most pending tool and holds its space on c
   });
   const view = transcriptHarness(live).mount(...rows);
   view.startTurn();
+  publish("first");
+  expect(view.text()).toContain("first live output");
+  publish("last");
   expect(view.text()).toContain("last live output");
   expect(view.text()).not.toContain("first live output");
   const liveHeight = view.render().length;
   for (const row of rows) row.updateResult({ content: [], isError: false });
   const settled = view.render();
-  expect(settled.length).toBeGreaterThanOrEqual(liveHeight);
-  expect(settled.slice(-10)).toEqual(Array(10).fill(""));
+  expect(settled).toHaveLength(liveHeight);
+  const prose = new AssistantMessageComponent(undefined, false);
+  view.append(prose);
+  view.textStarted();
+  prose.updateContent(fauxAssistantMessage(fauxText("First line of the answer.")), true);
+  expect(view.text()).toContain("First line of the answer.");
+  expect(view.render()).toHaveLength(liveHeight);
+  view.compacted();
+  expect(view.render().length).toBeLessThan(liveHeight);
 });
 
 it.each([false, true])(
