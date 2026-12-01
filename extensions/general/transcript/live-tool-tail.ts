@@ -21,6 +21,7 @@ const BLOCK_LIMIT = 32;
 
 type RunningCall = { rootId: string; invalidate?: () => void };
 export type LivePreview = { label: string; text: string };
+type ToolPreview = LivePreview & { source: string };
 type InlineOwner = { rootId: string; callId: string };
 type RowContext = Pick<
   NativeToolRenderContext,
@@ -42,11 +43,10 @@ function outputTail(result: unknown): string {
   return displayToolTextLines(parts.reverse().join("\n")).join("\n").trimEnd();
 }
 
-export function livePreviewPanel(
+function livePreviewPanel(
   read: () => LivePreview | undefined,
   theme: Pick<Theme, "fg" | "bg">,
   outputPad: () => number,
-  maxLines = INLINE_OUTPUT_LINES,
 ): Component {
   let cache:
     | { width: number; preview: LivePreview; padding: number; lines: readonly string[] }
@@ -59,7 +59,12 @@ export function livePreviewPanel(
       const padding = Math.min(outputPad(), Math.max(0, Math.floor((width - 2) / 2)));
       if (cache?.preview !== preview || cache.width !== width || cache.padding !== padding) {
         const label = truncateToWidth(theme.fg("success", preview.label), width - padding * 2);
-        const { visualLines } = truncateToVisualLines(preview.text, maxLines, width, padding);
+        const { visualLines } = truncateToVisualLines(
+          preview.text,
+          INLINE_OUTPUT_LINES,
+          width,
+          padding,
+        );
         cache = {
           width,
           preview,
@@ -81,7 +86,7 @@ export function livePreviewPanel(
 
 export class LiveToolTail {
   private readonly calls = new Map<string, RunningCall>();
-  private readonly previews = new Map<string, Map<string, LivePreview>>();
+  private readonly previews = new Map<string, Map<string, ToolPreview>>();
   private inlineOwner: InlineOwner | undefined;
   private detailsVisible: (() => boolean) | undefined;
   private pendingRoot: string | undefined;
@@ -128,7 +133,7 @@ export class LiveToolTail {
     const nested = call.rootId !== toolCallId;
     const label = nested ? `Running · ${shortDescription(toolName, { oneLine: true })}` : "Running";
     previews.delete(toolCallId);
-    previews.set(toolCallId, { label, text });
+    previews.set(toolCallId, { source: toolCallId, label, text });
     // Pi repaints direct updates itself, but a nested call has no transcript row.
     if (nested) this.requestRedraw(call.rootId);
   }
@@ -148,9 +153,9 @@ export class LiveToolTail {
     return this.visiblePreview(id) !== undefined;
   }
 
-  previewFor(id: string): LivePreview | undefined {
+  previewFor(id: string): ToolPreview | undefined {
     if (this.detailsVisible?.() !== false) return;
-    let latest: LivePreview | undefined;
+    let latest: ToolPreview | undefined;
     for (const preview of this.previews.get(id)?.values() ?? []) latest = preview;
     return latest;
   }

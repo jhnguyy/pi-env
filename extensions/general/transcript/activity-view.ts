@@ -7,15 +7,10 @@ import {
   type Component,
 } from "@earendil-works/pi-tui";
 import { displayToolTextLines, shortDescription } from "../../_shared/tool-render";
-import {
-  planActivity,
-  type ActivityKind,
-  type ActivityRow,
-  type ActivitySlot,
-} from "./activity-plan";
-import { LIVE_LANE_LINES, LiveLane } from "./live-lane";
-import { livePreviewPanel, type LivePreview, type LiveToolTail } from "./live-tool-tail";
-import { insetComponent } from "./panel";
+import { planActivity, type ActivityKind, type ActivityRow } from "./activity-plan";
+import { LiveDock, type DockPreview } from "./live-dock";
+import type { LivePreview, LiveToolTail } from "./live-tool-tail";
+import { PANEL_INSET, insetComponent } from "./panel";
 import {
   assistant,
   assistantLayout,
@@ -24,10 +19,10 @@ import {
   renderWithChildren,
   startsRequest,
   tool,
+  transcriptRows,
   type AssistantView,
   type NativeBlock,
   type ToolView,
-  type TranscriptViewport,
 } from "./pi-host";
 import { disclosureMarker, summaryRow } from "./row";
 import type { SessionView } from "./session-view";
@@ -63,8 +58,6 @@ type View = {
   ) => Component;
 };
 
-const EMPTY_PREVIEW: readonly string[] = [];
-
 function activeThinkingPreview(layout: AssistantLayout, view: View): LivePreview | undefined {
   const active = layout.blocks.find(
     (block) => block.name === "thinking" && block.start <= view.active && view.active <= block.end,
@@ -77,6 +70,25 @@ function activeThinkingPreview(layout: AssistantLayout, view: View): LivePreview
     return;
   const text = displayToolTextLines(active.text.slice(-4096)).join("\n").trimEnd();
   return text ? { label: "Thinking", text } : undefined;
+}
+
+function latestDockPreview(
+  rows: readonly Component[],
+  live: LiveToolTail,
+  view: View,
+): DockPreview | undefined {
+  for (let i = rows.length - 1; i >= 0; i--) {
+    const row = rows[i];
+    if (startsRequest(row)) break;
+    const t = tool(row);
+    const toolPreview = t?.isPartial && t.toolCallId ? live.previewFor(t.toolCallId) : undefined;
+    if (toolPreview) return toolPreview;
+    const a = assistant(row);
+    if (!a?.isStreaming || view.active < 0) continue;
+    const layout = assistantLayout(a);
+    const thinking = layout && activeThinkingPreview(layout, view);
+    if (thinking) return { ...thinking, source: row };
+  }
 }
 
 // A rebuilt native layout has new block identities. Theme and viewport width stay out of the cache.
@@ -187,7 +199,7 @@ function splitAnswer(
 
 const blank = (line: string) => !stripTerminalSequences(line).trim();
 
-type SlotKind = ActivitySlot<NativeRow>["kind"];
+type SlotKind = ActivityKind | "fold";
 
 function gapBefore(previous: SlotKind | undefined, next: SlotKind) {
   if (!previous || next === "user") return;
@@ -272,15 +284,6 @@ function withLeadingSpace(
   };
 }
 
-function latestProseStart(slots: readonly ActivitySlot<NativeRow>[], key: Component): number {
-  const isProse = (slot: ActivitySlot<NativeRow>) =>
-    (slot.kind === "answer" || slot.kind === "update") && slot.row.key === key;
-  let index = slots.length - 1;
-  while (index >= 0 && !isProse(slots[index])) index--;
-  while (index > 0 && isProse(slots[index - 1])) index--;
-  return index;
-}
-
 // Pi reuses its combined lines when child identities and output match. Retain only projected rows.
 function retainForPaint<Key, Args extends unknown[]>(
   create: (key: Key, ...args: Args) => Component,
@@ -314,7 +317,7 @@ export function bindActivityTranscript(
   type Binding = {
     host: NonNullable<ReturnType<typeof attachActivityHost>>;
     view: View;
-    lane: LiveLane;
+    dock: LiveDock;
   };
   let current: Binding | undefined;
   const release = (binding = current) => {
@@ -325,15 +328,16 @@ export function bindActivityTranscript(
   const reset = () => {
     if (current) current.view.active = -1;
   };
-  const startWork = () => current?.lane.start();
-  pi.on("agent_start", startWork);
-  pi.on("tool_execution_start", startWork);
-  pi.on("agent_end", () => {
+  const startDock = () => current?.dock.start();
+  const stopDock = () => {
     reset();
-    current?.lane.fillWithProse();
-  });
-  pi.on("session_tree", () => current?.lane.reset());
-  pi.on("session_compact", () => current?.lane.reset());
+    current?.dock.stop();
+  };
+  pi.on("agent_start", startDock);
+  pi.on("tool_execution_start", startDock);
+  pi.on("agent_end", stopDock);
+  pi.on("session_tree", stopDock);
+  pi.on("session_compact", stopDock);
   pi.on("message_start", reset);
   pi.on("message_end", reset);
   pi.on("message_update", ({ assistantMessageEvent: event }) => {
@@ -342,13 +346,9 @@ export function bindActivityTranscript(
       case "thinking_start":
       case "thinking_delta":
         current.view.active = event.contentIndex;
-        current.lane.start();
+        startDock();
         break;
       case "text_start":
-      case "text_delta":
-        reset();
-        current.lane.fillWithProse();
-        break;
       case "thinking_end":
         reset();
         break;
@@ -401,25 +401,13 @@ export function bindActivityTranscript(
         showThinking: (block, streaming, outputPad) =>
           thoughts.get(block, streaming, outputPad, theme, view),
       };
-      const lane = new LiveLane();
-      const beforeProse = new Container();
-      const prose = new Container();
-      let precedingRows = 0;
-      let viewport: TranscriptViewport = { following: true, height: Infinity };
-      const measuredPrefix = observeLines(beforeProse, (lines) => {
-        precedingRows = lines.length;
-      });
-      const anchoredProse = withLeadingSpace(prose, (width, lines) =>
-        lines.length ? lane.prosePadding(width, tui.terminal.rows, precedingRows, viewport) : 0,
-      );
-      let lanePreview: LivePreview | undefined;
-      let laneExpanded = false;
-      let outputPad = 1;
-      const panel = livePreviewPanel(
-        () => lanePreview,
+      const outputPad = () => (sessionView.settings().outputPad === 0 ? 0 : 1);
+      const dock = new LiveDock(
+        tui,
         theme,
-        () => outputPad,
-        LIVE_LANE_LINES - 1,
+        () => latestDockPreview(transcriptRows(tui), live, view),
+        () => tui.mode === "fullscreen" && !sessionView.toolsExpanded(),
+        outputPad,
       );
       const resetGlobalOverrides = () => {
         closedWhenExpanded = undefined;
@@ -433,10 +421,7 @@ export function bindActivityTranscript(
         if (type === "interrupted" && !a.isStreaming) return [{ kind: type, row: entry }];
         const layout = assistantLayout(a);
         if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
-        if (a.isStreaming) {
-          lanePreview = activeThinkingPreview(layout, view);
-          return assistantWork(row, layout, true, view);
-        }
+        if (a.isStreaming) return assistantWork(row, layout, true, view);
         const cached = assistantRows.get(layout);
         if (cached) return cached;
         const rows =
@@ -474,31 +459,17 @@ export function bindActivityTranscript(
         controls.set(blockIndex, { label, overrides, toggle });
         return toggle;
       };
-      const project = (native: readonly Component[], geometry: TranscriptViewport) => {
-        viewport = geometry;
+      const project = (native: readonly Component[]) => {
         const expanded = sessionView.toolsExpanded();
         if (!expanded) resetGlobalOverrides();
         const overrides = expanded ? (closedWhenExpanded ??= new WeakMap()) : opened;
-        if (laneExpanded !== expanded) lane.resetLayout();
-        laneExpanded = expanded;
-        lanePreview = undefined;
-        outputPad = sessionView.settings().outputPad === 0 ? 0 : 1;
-        const gutter = " ".repeat(outputPad);
-        let latestAssistant: Component | undefined;
+        const gutter = " ".repeat(outputPad());
         const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
           const entry = { key: row, display: () => row };
-          if (startsRequest(row)) {
-            latestAssistant = undefined;
-            return [{ kind: "user", row: entry }];
-          }
+          if (startsRequest(row)) return [{ kind: "user", row: entry }];
           const a = assistant(row);
-          if (a) {
-            latestAssistant = row;
-            return projectAssistant(row, entry, a);
-          }
+          if (a) return projectAssistant(row, entry, a);
           const t = tool(row);
-          if (t?.isPartial && t.toolCallId)
-            lanePreview = live.previewFor(t.toolCallId) ?? lanePreview;
           if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
           entry.display = () => denseTools.get(row, t);
           return t.result && !t.isPartial
@@ -512,7 +483,7 @@ export function bindActivityTranscript(
             : [{ kind: "boundary", row: entry }];
         });
         const slots = planActivity(activity);
-        const rows = slots.map((slot, index) => {
+        const rows = slots.flatMap((slot, index) => {
           const previous = slots[index - 1];
           const gap = gapBefore(previous?.kind, slot.kind);
           if (slot.kind !== "fold") {
@@ -534,39 +505,16 @@ export function bindActivityTranscript(
             : [header];
         });
         for (const wrapper of wrappers) wrapper.finishFrame();
-        const proseStart =
-          !expanded && lane.hasProseAnchor() && latestAssistant
-            ? latestProseStart(slots, latestAssistant)
-            : -1;
-        beforeProse.children = proseStart < 0 ? [] : rows.slice(0, proseStart).flat();
-        prose.children = proseStart < 0 ? [] : rows.slice(proseStart).flat();
-        return proseStart < 0 ? rows.flat() : [measuredPrefix, anchoredProse];
+        return rows;
       };
-      const host = attachActivityHost(
-        tui,
-        project,
-        () => {
-          resetGlobalOverrides();
-          lane.resetLayout();
-          for (const wrapper of wrappers) wrapper.clear();
-        },
-        (width, lines, { following, height }) =>
-          laneExpanded
-            ? lines
-            : lane.paint(
-                width,
-                lines,
-                lanePreview ? panel.render(width) : EMPTY_PREVIEW,
-                tui.terminal.rows,
-                following,
-                height,
-              ),
-        () => !laneExpanded && lane.hasProseAnchor(),
-      );
+      const host = attachActivityHost(tui, project, () => {
+        resetGlobalOverrides();
+        for (const wrapper of wrappers) wrapper.clear();
+      });
       if (!host) return new Container();
-      const binding = { host, view, lane };
+      const binding = { host, view, dock };
       current = binding;
-      return Object.assign(new Container(), { dispose: () => release(binding) });
+      return Object.assign(insetComponent(dock, PANEL_INSET), { dispose: () => release(binding) });
     });
   });
   pi.on("session_shutdown", () => release());

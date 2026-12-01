@@ -15,6 +15,7 @@ import {
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
+import { attachManualScroll } from "./manual-scroll";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
 
@@ -211,59 +212,58 @@ export function pinTranscriptViewport(tui: TUI): void {
   scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
 }
 
-export type TranscriptViewport = { following: boolean; height: number };
+export function transcriptRows(tui: TUI): readonly Component[] {
+  return chatContainer(tui)?.children ?? [];
+}
 
 export function attachActivityHost(
   tui: TUI,
-  project: (rows: readonly Component[], viewport: TranscriptViewport) => Component[],
+  project: (rows: readonly Component[]) => Component[],
   leaveFullscreen: () => void,
-  paintTail: (
-    width: number,
-    lines: readonly string[],
-    viewport: TranscriptViewport,
-  ) => readonly string[],
-  keepsProseAnchor: () => boolean,
 ) {
   const chat = chatContainer(tui);
   if (!chat) return;
   const nativeRender = chat.render;
   let attached = true;
   let painting = false;
+  let manual: ReturnType<typeof attachManualScroll> | undefined;
+  const releaseScroll = () => {
+    manual?.detach();
+    manual = undefined;
+  };
+  const attachScroll = () => {
+    if (manual || !attached || tui.mode !== "fullscreen") return;
+    const scroll = transcriptScrollView(tui);
+    if (
+      scroll &&
+      hostShape<{ child: Component }>(scroll).child === tui.children[0] &&
+      scroll.viewportHeight > 0
+    )
+      manual = attachManualScroll(scroll, () => tui.requestRender());
+  };
   const detach = () => {
     attached = false;
+    releaseScroll();
     if (chat.render === render) chat.render = nativeRender;
   };
   const render: Container["render"] = (width) => {
     const paint = () => nativeRender.call(chat, width);
     if (!attached) return paint();
     if (tui.mode !== "fullscreen") {
+      releaseScroll();
       leaveFullscreen();
       return paint();
     }
     try {
-      const scroll = transcriptScrollView(tui);
-      const viewport = {
-        following: scroll?.isFollowingEnd ?? true,
-        height: scroll?.viewportHeight || Infinity,
-      };
-      const rows = project(chat.children, viewport);
+      const rows = project(chat.children);
       painting = true;
       const lines = renderWithChildren(chat, rows, paint);
-      if (viewport.following && keepsProseAnchor()) {
-        // Pi measures the scroll view after painting its document. Reflow once if the dock took more room.
-        queueMicrotask(() => {
-          if (!attached || tui.mode !== "fullscreen") return;
-          const next = transcriptScrollView(tui);
-          if (
-            next?.isFollowingEnd &&
-            next.viewportHeight > 0 &&
-            next.viewportHeight < viewport.height
-          ) {
-            tui.requestRender();
-          }
-        });
+      if (!manual) {
+        attachScroll();
+        // Pi publishes the primary viewport after the document's first layout.
+        if (!manual) queueMicrotask(attachScroll);
       }
-      return paintTail(width, lines, viewport);
+      return manual?.paint(lines) ?? lines;
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;
