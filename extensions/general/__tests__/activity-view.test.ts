@@ -22,9 +22,10 @@ import { compactToolRows } from "../transcript/tool-rows";
 import { ToolSummaryGroups } from "../transcript/tool-summary-groups";
 
 const width = 88;
-const theme = { fg: (_color: string, text: string) => text } as Theme;
+const passText = (_color: string, text: string) => text;
+const theme = { fg: passText, bg: passText } as Theme;
 
-function transcriptHarness() {
+function transcriptHarness(live = new LiveToolTail()) {
   const listeners = new Map<string, (...args: unknown[]) => unknown>();
   let toolsExpanded = false;
   const isPainting = bindActivityTranscript(
@@ -35,6 +36,7 @@ function transcriptHarness() {
       },
     },
     { interactive: true, toolsExpanded: () => toolsExpanded, settings: () => ({}) },
+    live,
   );
   onTestFinished(() => {
     listeners.get("session_shutdown")?.();
@@ -69,6 +71,7 @@ function transcriptHarness() {
         Object.defineProperty(tui, "mode", { value: mode, configurable: true });
       },
       dispose: () => widget?.dispose?.(),
+      startTurn: () => listeners.get("agent_start")?.(),
       append: (row: Component) => chat.addChild(row),
       render: (columns = width) => chat.render(columns),
       text: () => componentText(chat, width),
@@ -93,6 +96,37 @@ function transcriptHarness() {
 }
 
 const transcript = (...rows: Component[]) => transcriptHarness().mount(...rows);
+
+it("uses the live lane for the bottom-most pending tool and holds its space on completion", () => {
+  const live = new LiveToolTail();
+  live.setView(() => false);
+  const rows = ["first", "last"].map((id) => {
+    live.start({ toolCallId: id });
+    live.update({
+      toolCallId: id,
+      toolName: "bash",
+      partialResult: { content: [{ type: "text", text: `${id} live output` }] },
+    });
+    return new ToolExecutionComponent(
+      "bash",
+      id,
+      {},
+      {},
+      undefined,
+      { requestRender() {} } as TUI,
+      "/fixture",
+    );
+  });
+  const view = transcriptHarness(live).mount(...rows);
+  view.startTurn();
+  expect(view.text()).toContain("last live output");
+  expect(view.text()).not.toContain("first live output");
+  const liveHeight = view.render().length;
+  for (const row of rows) row.updateResult({ content: [], isError: false });
+  const settled = view.render();
+  expect(settled.length).toBeGreaterThanOrEqual(liveHeight);
+  expect(settled.slice(-10)).toEqual(Array(10).fill(""));
+});
 
 it.each([false, true])(
   "keeps thinking disclosure independent of the answer (native hide: %s)",

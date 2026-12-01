@@ -12,7 +12,7 @@ export default function (
   const view = bindSessionView(pi);
   const live = bindLiveToolTail(pi, view);
   const groups = bindToolSummaryGroups(pi, view, {
-    projecting: bindActivityTranscript(pi, view),
+    projecting: bindActivityTranscript(pi, view, live),
     separateRow: (id) => live.ownsRow(id),
   });
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups, live));

@@ -70,7 +70,7 @@ it("shows the last ten lines even when output arrives in separate text blocks", 
   ]);
 });
 
-it("pins the tail to its owning call until it ends, including nested calls", async () => {
+it("pins the inline tail while collecting output for later calls", async () => {
   const live = new LiveToolTail();
   let details = false;
   live.setView(() => details);
@@ -92,6 +92,7 @@ it("pins the tail to its owning call until it ends, including nested calls", asy
   live.update(output("leaf", "first snapshot"));
   await Promise.resolve();
   live.update(output("other", "should not steal focus"));
+  expect(live.previewFor("other")?.text).toBe("should not steal focus");
   live.update(output("leaf", "latest snapshot"));
   expect(live.ownsRow("root")).toBe(true);
   expect(row.render(50).join("\n")).toContain("Running · unexpected-tool");

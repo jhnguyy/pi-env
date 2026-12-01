@@ -15,12 +15,13 @@ import {
 import { PANEL_INSET, insetComponent } from "./panel";
 import type { SessionView } from "./session-view";
 
-const OUTPUT_LINES = 10;
+export const LIVE_OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
 const BLOCK_LIMIT = 32;
 
 type RunningCall = { rootId: string; invalidate?: () => void };
-type Preview = { callId: string; rootId: string; label: string; text: string };
+export type LivePreview = { label: string; text: string };
+type Preview = LivePreview & { callId: string };
 type RowContext = Pick<
   NativeToolRenderContext,
   "toolCallId" | "invalidate" | "outputPad" | "executionStarted" | "isPartial"
@@ -41,9 +42,47 @@ function outputTail(result: unknown): string {
   return displayToolTextLines(parts.reverse().join("\n")).join("\n").trimEnd();
 }
 
+export function livePreviewPanel(
+  read: () => LivePreview | undefined,
+  theme: Pick<Theme, "fg" | "bg">,
+  outputPad: () => number,
+  maxLines = LIVE_OUTPUT_LINES,
+): Component {
+  let cache:
+    | { width: number; preview: LivePreview; padding: number; lines: readonly string[] }
+    | undefined;
+  const box = new Box(0, 0, (line) => theme.bg("toolPendingBg", line));
+  box.addChild({
+    render(width) {
+      const preview = read();
+      if (!preview) return [];
+      const padding = Math.min(outputPad(), Math.max(0, Math.floor((width - 2) / 2)));
+      if (cache?.preview !== preview || cache.width !== width || cache.padding !== padding) {
+        const label = truncateToWidth(theme.fg("success", preview.label), width - padding * 2);
+        const { visualLines } = truncateToVisualLines(preview.text, maxLines, width, padding);
+        cache = {
+          width,
+          preview,
+          padding,
+          lines: [
+            " ".repeat(padding) + label,
+            ...visualLines.map((line) => truncateToWidth(line, width, "")),
+          ],
+        };
+      }
+      return cache.lines;
+    },
+    invalidate() {
+      cache = undefined;
+    },
+  });
+  return insetComponent(box, PANEL_INSET);
+}
+
 export class LiveToolTail {
   private readonly calls = new Map<string, RunningCall>();
-  private preview: Preview | undefined;
+  private readonly previews = new Map<string, Preview>();
+  private inlineRoot: string | undefined;
   private detailsVisible: (() => boolean) | undefined;
   private pendingRoot: string | undefined;
   private pendingRedraw: ReturnType<typeof setImmediate> | undefined;
@@ -55,7 +94,8 @@ export class LiveToolTail {
 
   clear(): void {
     this.calls.clear();
-    this.preview = undefined;
+    this.previews.clear();
+    this.inlineRoot = undefined;
     this.pendingRoot = undefined;
     if (this.pendingRedraw) clearImmediate(this.pendingRedraw);
     this.pendingRedraw = undefined;
@@ -77,34 +117,40 @@ export class LiveToolTail {
     toolName,
     partialResult,
   }: Pick<ToolExecutionUpdateEvent, "toolCallId" | "toolName" | "partialResult">): void {
-    if (this.preview && this.preview.callId !== toolCallId) return;
     const call = this.calls.get(toolCallId);
     if (!call || !this.calls.has(call.rootId)) return;
+    const previous = this.previews.get(call.rootId);
+    if (previous && previous.callId !== toolCallId) return;
     const text = outputTail(partialResult);
-    if (!text || text === this.preview?.text) return;
+    if (!text) return;
+    if (text === previous?.text && this.inlineRoot !== undefined) return;
+    this.inlineRoot ??= call.rootId;
     const nested = call.rootId !== toolCallId;
     const label = nested ? `Running · ${shortDescription(toolName, { oneLine: true })}` : "Running";
-    this.preview = { callId: toolCallId, rootId: call.rootId, label, text };
+    this.previews.set(call.rootId, { callId: toolCallId, label, text });
     // Pi repaints direct updates itself, but a nested call has no transcript row.
     if (nested) this.requestRedraw(call.rootId);
   }
 
   end(id: string): void {
+    const root = this.calls.get(id)?.rootId;
     this.calls.delete(id);
-    const preview = this.preview;
-    if (!preview || (preview.callId !== id && preview.rootId !== id)) return;
-    this.preview = undefined;
-    if (preview.rootId !== id) this.requestRedraw(preview.rootId);
+    if (!root || (root !== id && this.previews.get(root)?.callId !== id)) return;
+    this.previews.delete(root);
+    if (this.inlineRoot === root) this.inlineRoot = undefined;
+    if (root !== id) this.requestRedraw(root);
   }
 
   ownsRow(id: string): boolean {
     return this.visiblePreview(id) !== undefined;
   }
 
-  private visiblePreview(id: string): Preview | undefined {
-    return this.preview?.rootId === id && this.detailsVisible?.() === false
-      ? this.preview
-      : undefined;
+  previewFor(id: string): LivePreview | undefined {
+    return this.detailsVisible?.() === false ? this.previews.get(id) : undefined;
+  }
+
+  private visiblePreview(id: string): LivePreview | undefined {
+    return this.inlineRoot === id ? this.previewFor(id) : undefined;
   }
 
   private requestRedraw(rootId: string): void {
@@ -119,43 +165,27 @@ export class LiveToolTail {
     });
   }
 
-  row(context: RowContext, component: Component, theme: Pick<Theme, "fg" | "bg">): Component {
+  row(
+    context: RowContext,
+    component: Component,
+    theme: Pick<Theme, "fg" | "bg">,
+    showInline = () => true,
+  ): Component {
     const { toolCallId, invalidate, outputPad } = context;
     const call = this.calls.get(toolCallId);
     if (!context.executionStarted || !context.isPartial || call?.rootId !== toolCallId) {
       return component;
     }
     call.invalidate = invalidate;
-    let cache: { width: number; preview: Preview; lines: readonly string[] } | undefined;
-    const box = new Box(0, 0, (line) => theme.bg("toolPendingBg", line));
-    box.addChild({
-      render: (width) => {
-        const preview = this.visiblePreview(toolCallId);
-        if (!preview) return [];
-        if (cache?.preview !== preview || cache.width !== width) {
-          const padding = Math.min(outputPad, Math.max(0, Math.floor((width - 2) / 2)));
-          const label = truncateToWidth(theme.fg("success", preview.label), width - padding * 2);
-          const { visualLines } = truncateToVisualLines(preview.text, OUTPUT_LINES, width, padding);
-          cache = {
-            width,
-            preview,
-            lines: [
-              " ".repeat(padding) + label,
-              ...visualLines.map((line) => truncateToWidth(line, width, "")),
-            ],
-          };
-        }
-        return cache.lines;
-      },
-      invalidate() {
-        cache = undefined;
-      },
-    });
-    const panel = insetComponent(box, PANEL_INSET);
+    const panel = livePreviewPanel(
+      () => this.visiblePreview(toolCallId),
+      theme,
+      () => outputPad,
+    );
     return {
       render(width) {
         const header = component.render(width);
-        const lines = width > 0 ? panel.render(width) : [];
+        const lines = width > 0 && showInline() ? panel.render(width) : [];
         return lines.length ? [...header, ...lines] : header;
       },
       invalidate() {

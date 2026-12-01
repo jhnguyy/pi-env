@@ -6,13 +6,20 @@ import {
   truncateToWidth,
   type Component,
 } from "@earendil-works/pi-tui";
-import { shortDescription } from "../../_shared/tool-render";
+import { displayToolTextLines, shortDescription } from "../../_shared/tool-render";
 import {
   planActivity,
   type ActivityKind,
   type ActivityRow,
   type ActivitySlot,
 } from "./activity-plan";
+import { LiveLane } from "./live-lane";
+import {
+  LIVE_OUTPUT_LINES,
+  livePreviewPanel,
+  type LivePreview,
+  type LiveToolTail,
+} from "./live-tool-tail";
 import { insetComponent } from "./panel";
 import {
   assistant,
@@ -58,6 +65,22 @@ type View = {
     outputPad: number,
   ) => Component;
 };
+
+const EMPTY_PREVIEW: readonly string[] = [];
+
+function activeThinkingPreview(layout: AssistantLayout, view: View): LivePreview | undefined {
+  const active = layout.blocks.find(
+    (block) => block.name === "thinking" && block.start <= view.active && view.active <= block.end,
+  );
+  if (
+    !active ||
+    active.thinking?.folded ||
+    view.disclosed.has(active.thinking?.body ?? active.child)
+  )
+    return;
+  const text = displayToolTextLines(active.text.slice(-4096)).join("\n").trimEnd();
+  return text ? { label: "Thinking", text } : undefined;
+}
 
 // A rebuilt native layout has new block identities. Theme and viewport width stay out of the cache.
 const settledPreviews = new WeakMap<NativeBlock, string>();
@@ -256,9 +279,14 @@ function retainForPaint<Key, Args extends unknown[]>(
 export function bindActivityTranscript(
   pi: Pick<ExtensionAPI, "on">,
   sessionView: SessionView,
+  live: LiveToolTail,
 ): () => boolean {
   const widget = "pi-env-activity-transcript";
-  type Binding = { host: NonNullable<ReturnType<typeof attachActivityHost>>; view: View };
+  type Binding = {
+    host: NonNullable<ReturnType<typeof attachActivityHost>>;
+    view: View;
+    lane: LiveLane;
+  };
   let current: Binding | undefined;
   const release = (binding = current) => {
     if (!binding) return;
@@ -268,6 +296,9 @@ export function bindActivityTranscript(
   const reset = () => {
     if (current) current.view.active = -1;
   };
+  pi.on("agent_start", () => current?.lane.start());
+  pi.on("agent_end", reset);
+  pi.on("session_tree", () => current?.lane.reset());
   pi.on("message_start", reset);
   pi.on("message_end", reset);
   pi.on("message_update", ({ assistantMessageEvent: event }) => {
@@ -323,6 +354,16 @@ export function bindActivityTranscript(
         showThinking: (block, streaming, outputPad) =>
           thoughts.get(block, streaming, outputPad, theme, view),
       };
+      const lane = new LiveLane();
+      let lanePreview: LivePreview | undefined;
+      let laneExpanded = false;
+      let outputPad = 1;
+      const panel = livePreviewPanel(
+        () => lanePreview,
+        theme,
+        () => outputPad,
+        LIVE_OUTPUT_LINES - 1,
+      );
       const resetGlobalOverrides = () => {
         closedWhenExpanded = undefined;
       };
@@ -335,7 +376,10 @@ export function bindActivityTranscript(
         if (type === "interrupted" && !a.isStreaming) return [{ kind: type, row: entry }];
         const layout = assistantLayout(a);
         if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
-        if (a.isStreaming) return assistantWork(row, layout, true, view);
+        if (a.isStreaming) {
+          lanePreview = activeThinkingPreview(layout, view);
+          return assistantWork(row, layout, true, view);
+        }
         const cached = assistantRows.get(layout);
         if (cached) return cached;
         const rows =
@@ -377,13 +421,18 @@ export function bindActivityTranscript(
         const expanded = sessionView.toolsExpanded();
         if (!expanded) resetGlobalOverrides();
         const overrides = expanded ? (closedWhenExpanded ??= new WeakMap()) : opened;
-        const gutter = sessionView.settings().outputPad === 0 ? "" : " ";
+        if (laneExpanded !== expanded) lane.resetLayout();
+        laneExpanded = expanded;
+        lanePreview = undefined;
+        outputPad = sessionView.settings().outputPad === 0 ? 0 : 1;
+        const gutter = " ".repeat(outputPad);
         const activity = native.flatMap((row): ActivityRow<NativeRow>[] => {
           const entry = { key: row, display: () => row };
           if (startsRequest(row)) return [{ kind: "user", row: entry }];
           const a = assistant(row);
           if (a) return projectAssistant(row, entry, a);
           const t = tool(row);
+          if (t?.isPartial && t.toolCallId) lanePreview = live.previewFor(t.toolCallId);
           if (!t || hasImages(t)) return [{ kind: "boundary", row: entry }];
           entry.display = () => denseTools.get(row, t);
           return t.result && !t.isPartial
@@ -420,12 +469,27 @@ export function bindActivityTranscript(
         for (const wrapper of wrappers) wrapper.finishFrame();
         return rows;
       };
-      const host = attachActivityHost(tui, project, () => {
-        resetGlobalOverrides();
-        for (const wrapper of wrappers) wrapper.clear();
-      });
+      const host = attachActivityHost(
+        tui,
+        project,
+        () => {
+          resetGlobalOverrides();
+          lane.resetLayout();
+          for (const wrapper of wrappers) wrapper.clear();
+        },
+        (width, lines, following) =>
+          laneExpanded
+            ? lines
+            : lane.paint(
+                width,
+                lines,
+                lanePreview ? panel.render(width) : EMPTY_PREVIEW,
+                tui.terminal.rows,
+                following,
+              ),
+      );
       if (!host) return new Container();
-      const binding = { host, view };
+      const binding = { host, view, lane };
       current = binding;
       return Object.assign(new Container(), { dispose: () => release(binding) });
     });

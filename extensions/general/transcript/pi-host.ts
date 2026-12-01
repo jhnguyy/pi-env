@@ -9,6 +9,7 @@ import {
   Container,
   Markdown,
   MouseRegion,
+  ScrollView,
   Spacer,
   Text,
   type Component,
@@ -31,6 +32,7 @@ export type ToolView = {
   result?: { isError?: boolean; content: readonly { type: string }[] };
   isPartial?: boolean;
   expanded?: boolean;
+  toolCallId?: string;
 };
 
 type Block = { text: string; start: number; end: number } & (
@@ -198,19 +200,40 @@ function chatContainer(tui: TUI): Container | undefined {
   if (isHost(chat, Container)) return chat;
 }
 
+function transcriptScrollView(tui: TUI): ScrollView | undefined {
+  const view = hostShape<{ getPrimaryScrollView?: () => unknown }>(tui).getPrimaryScrollView?.();
+  return isHost(view, ScrollView) ? view : undefined;
+}
+
 export function attachActivityHost(
   tui: TUI,
   project: (rows: readonly Component[]) => Component[],
   leaveFullscreen: () => void,
+  paintTail: (width: number, lines: readonly string[], following: boolean) => readonly string[],
 ) {
   const chat = chatContainer(tui);
   if (!chat) return;
   const nativeRender = chat.render;
+  const nativeMouse = chat.handleMouse;
+  const handleMouse: Container["handleMouse"] = (event) => {
+    const result = nativeMouse.call(chat, event);
+    if (
+      result?.handled &&
+      event.type === "click" &&
+      event.button === "left" &&
+      tui.mode === "fullscreen"
+    ) {
+      const scroll = transcriptScrollView(tui);
+      scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
+    }
+    return result;
+  };
   let attached = true;
   let painting = false;
   const detach = () => {
     attached = false;
     if (chat.render === render) chat.render = nativeRender;
+    if (chat.handleMouse === handleMouse) chat.handleMouse = nativeMouse;
   };
   const render: Container["render"] = (width) => {
     const paint = () => nativeRender.call(chat, width);
@@ -222,7 +245,8 @@ export function attachActivityHost(
     try {
       const rows = project(chat.children);
       painting = true;
-      return renderWithChildren(chat, rows, paint);
+      const lines = renderWithChildren(chat, rows, paint);
+      return paintTail(width, lines, transcriptScrollView(tui)?.isFollowingEnd ?? true);
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;
@@ -233,5 +257,6 @@ export function attachActivityHost(
     }
   };
   chat.render = render;
+  chat.handleMouse = handleMouse;
   return { isPainting: () => painting, detach };
 }
