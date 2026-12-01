@@ -187,7 +187,7 @@ it("uses one non-clickable gap between progress and an unfinished tool", () => {
       .text()
       .split("\n")
       .map((line) => line.trim());
-  const beforeResult = [progress, "", expect.stringContaining("└─ … bash")];
+  const beforeResult = [progress, "", expect.stringMatching(/^… bash\b/u)];
   expect(separatingLines().slice(0, 3)).toEqual(beforeResult);
   update.updateContent(message(`${progress}\n\n[link]: https://example.invalid`));
   expect(separatingLines().slice(0, 3)).toEqual(beforeResult);
@@ -279,7 +279,6 @@ it("preserves update paragraphs and independent thinking folds within one assist
   expect(view.text()).toMatch(
     /First thought\.[\s\S]*progress update\.[^\S\n]*\n[^\S\n]*\n[^\S\n]*It keeps its second paragraph\.[\s\S]*Second thought\./,
   );
-  expect(view.text()).not.toMatch(/└─ .*update/);
 
   work.updateContent(message, false);
   const settled = transcript(work, new AssistantMessageComponent(fauxAssistantMessage("Done.")));

@@ -67,13 +67,13 @@ describe("compact tool transcript", () => {
   it("aligns tool, preview and end of duration across collapsed rows", () => {
     const read = tool("read", { path: "app.ts" });
     const bash = tool("bash", { command: "npm test" });
-    expect(text(read)).toMatch(/└─ … read/);
+    expect(text(read).trimStart()).toMatch(/^… read\b/u);
     read.updateResult({ content: [], isError: false, durationMs: 24 });
     bash.updateResult({ content: [], isError: true, durationMs: 2100 });
     const a = text(read).trimStart();
     const b = text(bash).trimStart();
-    expect(a).toMatch(/^└─ ✓ read +app\.ts +24 ms$/);
-    expect(b).toMatch(/^└─ ✗ bash +npm test +2\.1 s$/);
+    expect(a).toMatch(/^✓ read +app\.ts +24 ms$/);
+    expect(b).toMatch(/^✗ bash +npm test +2\.1 s$/);
     expect(a.indexOf("read")).toBe(b.indexOf("bash"));
     expect(a.indexOf("app.ts")).toBe(b.indexOf("npm test"));
     expect(a.length).toBe(b.length);
@@ -114,7 +114,7 @@ describe("compact tool transcript", () => {
     expect(clickRow(row)?.handled).toBe(true);
     expect(text(row)).toContain("native edit call");
     expect(text(row)).toContain("native diff");
-    expect(text(row)).not.toMatch(/└─ [✓✗…] edit/);
+    expect(text(row)).not.toMatch(/[✓✗…] edit/);
     row.updateResult(
       { content: [{ type: "text", text: "Partial fallback" }], isError: false },
       true,
@@ -294,7 +294,7 @@ describe("compact tool transcript", () => {
     const lines = text(row).split("\n");
     const parent = lines.find((line) => line.includes("20 ms"))!;
     const child = lines.find((line) => line.includes("8 ms"))!;
-    expect(parent).toMatch(/^ {3}└─/);
+    expect(parent).toMatch(/^ {6}✓ codemode/);
     expect(child).toMatch(/^ {8}├─/);
     expect(child.indexOf("provider/decision")).toBe(parent.indexOf("models.classify: 1"));
     expect(visibleWidth(parent)).toBe(defaultWidth - 3);

@@ -25,7 +25,7 @@ import {
   type NativeBlock,
   type ToolView,
 } from "./pi-host";
-import { ROOT_BRANCH, disclosureMarker, summaryRow } from "./row";
+import { disclosureMarker, summaryRow } from "./row";
 import type { SessionView } from "./session-view";
 
 function hasImages(view: ToolView): boolean {
@@ -84,7 +84,7 @@ function compactThinking(
   let open = false;
   const header = summaryRow(
     () => ({ status, name, args, expanded: open }),
-    ROOT_BRANCH,
+    undefined,
     outputPad,
     theme,
   );
