@@ -1,12 +1,6 @@
 import { existsSync, readdirSync } from "node:fs";
-import {
-  ExtensionRuntime,
-  extensionPaths,
-  listExtensionDirs,
-  loadExtensionManifest,
-  normalizePackagePath,
-  relativeFromRepo,
-} from "./extension-manifest.mjs";
+import { join } from "node:path";
+import { ExtensionRuntime, listExtensionDirs, relativeFromRepo } from "./extension-manifest.mjs";
 
 function requireUniqueActiveExtensions(manifest, errors) {
   const seenNames = new Set();
@@ -34,38 +28,26 @@ function rejectDefaultDisabledActiveExtensions(manifest, errors) {
 }
 
 function requireBuiltExtension(ext, errors, root) {
-  if (ext.hasPackageJson) {
-    if (
-      !Array.isArray(ext.runtimeEntries) ||
-      !ext.runtimeEntries.includes(ExtensionRuntime.PackageRuntimeEntry)
-    ) {
-      errors.push(
-        `${ext.name}: package.json pi.extensions must include ${ExtensionRuntime.PackageRuntimeEntry}`,
-      );
-    }
+  if (
+    ext.runtimeEntries !== undefined &&
+    (!Array.isArray(ext.runtimeEntries) ||
+      !ext.runtimeEntries.includes(ExtensionRuntime.PackageRuntimeEntry))
+  ) {
+    errors.push(
+      `${ext.name}: package.json pi.extensions must include ${ExtensionRuntime.PackageRuntimeEntry}`,
+    );
   }
-  if (!ext.hasSourceEntry) {
-    errors.push(`${ext.name}: missing source entry ${relativeFromRepo(ext.sourceEntry, root)}`);
-  }
-  if (!ext.hasBundleEntry) {
-    errors.push(`${ext.name}: missing built bundle ${relativeFromRepo(ext.bundleEntry, root)}`);
-  }
-  for (const sidecar of ext.sidecars) {
-    if (!existsSync(sidecar.absOutfile)) {
-      errors.push(
-        `${ext.name}: missing built sidecar ${relativeFromRepo(sidecar.absOutfile, root)}`,
-      );
+  if (ext.sourceIssue) errors.push(ext.sourceIssue);
+  for (const { absOutfile, kind } of ext.artifacts) {
+    if (!existsSync(absOutfile)) {
+      errors.push(`${ext.name}: missing built ${kind} ${relativeFromRepo(absOutfile, root)}`);
     }
   }
 }
 
 function requireRegisteredPackageFiles(manifest, errors) {
-  for (const packagePath of manifest.packageExtensions) {
-    const normalized = normalizePackagePath(packagePath);
-    const paths = extensionPaths(manifest.repoRoot, normalized);
-    if (!existsSync(paths.packageJson)) {
-      errors.push(`package extension is missing package.json: ${normalized}`);
-    }
+  for (const { hasPackageJson, packagePath } of manifest.registrations) {
+    if (!hasPackageJson) errors.push(`package extension is missing package.json: ${packagePath}`);
   }
 }
 
@@ -95,7 +77,12 @@ function requireActiveSidecarTargets(manifest, errors) {
 
 function rejectStaleIgnoredArtifacts(manifest, errors) {
   for (const dir of listExtensionDirs(manifest.extensionsDir, manifest.repoRoot)) {
-    if (dir.name.startsWith("_") || manifest.activeNames.has(dir.name)) continue;
+    if (
+      dir.name.startsWith("_") ||
+      manifest.activeNames.has(dir.name) ||
+      manifest.libraryOutputDirs.has(join(dir.absPath, "dist"))
+    )
+      continue;
     const entries = readdirSync(dir.absPath);
     if (entries.includes("dist") && !entries.includes(ExtensionRuntime.SourceEntry)) {
       errors.push(
@@ -105,7 +92,7 @@ function rejectStaleIgnoredArtifacts(manifest, errors) {
   }
 }
 
-export function validateExtensionInstall(manifest = loadExtensionManifest()) {
+export function validateExtensionInstall(manifest) {
   const errors = [];
   requireUniqueActiveExtensions(manifest, errors);
   rejectDefaultDisabledActiveExtensions(manifest, errors);

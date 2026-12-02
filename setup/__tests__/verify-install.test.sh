@@ -11,7 +11,6 @@ cp "$ROOT_DIR/scripts/extension-manifest.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/extension-contract.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/clean-extension-artifacts.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/package-contract.mjs" "$TMP_DIR/scripts/"
-cp "$ROOT_DIR/scripts/install-contract.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/verify-install.mjs" "$TMP_DIR/scripts/"
 
 touch "$TMP_DIR/extensions/active/index.ts" "$TMP_DIR/extensions/active/dist/index.js"
@@ -89,14 +88,20 @@ else
   exit 1
 fi
 
-write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }' '{}' '{ "tool-adapter": { "entry": "extensions/_shared/adapter.ts", "outfile": "extensions/_shared/dist/adapter.js" } }'
+write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }' '{}' '{ "tool-adapter": { "entry": "extensions/reusable/adapter.ts", "outfile": "extensions/reusable/dist/adapter.js" } }'
 output="$(expect_verify_failure)"
-grep -Fq 'tool-adapter: missing built library extensions/_shared/dist/adapter.js' <<<"$output"
-mkdir -p "$TMP_DIR/extensions/_shared/dist"
-touch "$TMP_DIR/extensions/_shared/dist/adapter.js"
+grep -Fq 'tool-adapter: missing built library extensions/reusable/dist/adapter.js' <<<"$output"
+mkdir -p "$TMP_DIR/extensions/reusable/dist"
+touch "$TMP_DIR/extensions/reusable/dist/adapter.js"
 (cd "$TMP_DIR" && "$NODE_RUN" scripts/clean-extension-artifacts.mjs --stale-only)
 run_verify >/dev/null
-echo 'ok: declared libraries are required and survive stale-only cleanup'
+
+write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }'
+output="$(expect_verify_failure)"
+grep -Fq 'stale ignored extension artifact directory: extensions/reusable' <<<"$output"
+(cd "$TMP_DIR" && "$NODE_RUN" scripts/clean-extension-artifacts.mjs --stale-only)
+test ! -e "$TMP_DIR/extensions/reusable/dist"
+echo 'ok: declared library output is required and becomes stale only after deregistration'
 
 write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }'
 mkdir -p "$TMP_DIR/extensions/playwright-client/dist"
@@ -120,15 +125,7 @@ else
   exit 1
 fi
 
-cat > "$TMP_DIR/package.json" <<JSON
-{
-  "workspaces": ["extensions/active", "extensions/workspace-only"],
-  "pi": { "extensions": ["extensions/active"] }
-}
-JSON
-mkdir -p "$TMP_DIR/extensions/workspace-only"
 write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }'
-# write_repo rewrites package.json; restore workspace-only mismatch.
 "$NODE_RUN" - "$TMP_DIR/package.json" <<'JS'
 const fs = require('node:fs');
 const path = process.argv[2];

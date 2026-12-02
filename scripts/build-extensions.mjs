@@ -1,15 +1,14 @@
 #!/usr/bin/env node
 // build-extensions.mjs — Compile each package-registered extension to single-file Node ESM bundles.
-import { existsSync, mkdirSync } from "node:fs";
-import { join } from "node:path";
 import { build } from "esbuild";
 import { loadExtensionManifest } from "./extension-manifest.mjs";
 import { esbuildNodeTarget } from "./node-policy.mjs";
 
 const { config, extensions, libraries } = loadExtensionManifest();
+const targets = [...extensions, ...libraries];
 const requestedNames = new Set(process.argv.slice(2));
 const unknownNames = [...requestedNames].filter(
-  (name) => ![...extensions, ...libraries].some((artifact) => artifact.name === name),
+  (name) => !targets.some((target) => target.name === name),
 );
 if (unknownNames.length > 0) {
   console.error(`Unknown extension name(s): ${unknownNames.join(", ")}`);
@@ -32,49 +31,33 @@ const common = {
 let ok = 0;
 let fail = 0;
 
-async function buildFile(entry, outfile, { banner = true } = {}) {
+async function buildFile({ absEntry, absOutfile, banner = true }) {
   await build({
     ...common,
-    entryPoints: [entry],
-    outfile,
+    entryPoints: [absEntry],
+    outfile: absOutfile,
     banner: banner ? common.banner : undefined,
   });
 }
 
 /* oxlint-disable no-await-in-loop -- Serial builds bound peak memory. */
-for (const ext of extensions.filter(selected)) {
-  const outdir = join(ext.absPath, "dist");
-  if (!existsSync(ext.sourceEntry)) {
-    console.log(`  skip  ${ext.name} (no index.ts)`);
+for (const target of targets.filter(selected)) {
+  if (target.sourceIssue) {
+    console.error(`  FAIL  ${target.sourceIssue}`);
+    fail += 1;
     continue;
   }
-  mkdirSync(outdir, { recursive: true });
   try {
-    await buildFile(ext.sourceEntry, ext.bundleEntry);
-    for (const sidecar of ext.sidecars) {
-      await buildFile(sidecar.absEntry, sidecar.absOutfile, sidecar);
-    }
-    console.log(`  built ${ext.name}`);
-    ok += 1;
-  } catch (err) {
-    console.error(`  FAIL  ${ext.name}`);
-    if (err?.errors) {
-      for (const e of err.errors) console.error(e.text ?? String(e));
-    } else {
-      console.error(err instanceof Error ? err.message : String(err));
-    }
-    fail += 1;
-  }
-}
-for (const library of libraries.filter(selected)) {
-  try {
-    await buildFile(library.absEntry, library.absOutfile, library);
-    console.log(`  built ${library.name}`);
+    for (const artifact of target.artifacts ?? [target]) await buildFile(artifact);
+    console.log(`  built ${target.name}`);
     ok += 1;
   } catch (error) {
-    console.error(
-      `  FAIL  ${library.name}: ${error instanceof Error ? error.message : String(error)}`,
-    );
+    console.error(`  FAIL  ${target.name}`);
+    if (error?.errors) {
+      for (const e of error.errors) console.error(e.text ?? String(e));
+    } else {
+      console.error(error instanceof Error ? error.message : String(error));
+    }
     fail += 1;
   }
 }

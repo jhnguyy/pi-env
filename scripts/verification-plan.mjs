@@ -17,6 +17,19 @@ export function unqualifiedGlobalInputs(files) {
   );
 }
 
+export function additionalVerificationCommands(files) {
+  const commands = new Set();
+  for (const file of files) {
+    if (file.startsWith("setup/") && file.endsWith(".sh")) commands.add("nub run test:setup");
+    const extension = /^(extensions\/[\w-]+)\/__tests__\/fixtures\//.exec(file)?.[1];
+    if (extension) {
+      commands.add(`nub run test:integration ${extension}`);
+      commands.add(`nub run test:workflows ${extension}`);
+    }
+  }
+  return [...commands];
+}
+
 export function changedVerificationPlan(change, { checksOnly = false, cwd = process.cwd() } = {}) {
   const steps = [];
   const select = (name, args, files) => {

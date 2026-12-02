@@ -36,14 +36,7 @@ it("accounts for native children across transport, follow-ups, cancellation, evi
   const agentDir = join(root, "agent");
   vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
   cleanup(() => vi.unstubAllEnvs());
-  const sessions: AgentSession[] = [];
-  cleanup(async () => {
-    for (const session of sessions) {
-      await session.abort();
-      await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
-      session.dispose();
-    }
-  });
+  const sessions = new Set<AgentSession>();
   await mkdir(agentDir);
   await writeFile(
     join(agentDir, "settings.json"),
@@ -77,7 +70,17 @@ it("accounts for native children across transport, follow-ups, cancellation, evi
       tools: ["subagent", "codemode"],
       sessionManager: manager,
     });
-    sessions.push(session);
+    sessions.add(session);
+    cleanup(
+      () => (sessions.has(session) ? session.abort() : undefined),
+      () =>
+        sessions.has(session)
+          ? session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" })
+          : undefined,
+      () => {
+        if (sessions.delete(session)) session.dispose();
+      },
+    );
     session.subscribe((event) => {
       if (event.type === "tool_execution_end" && event.toolName === "subagent" && !event.isError)
         received.push(event.result.details as SubagentJobRenderDetails);
@@ -138,7 +141,7 @@ it("accounts for native children across transport, follow-ups, cancellation, evi
   const file = parent.sessionManager.getSessionFile()!;
   await parent.extensionRunner?.emit({ type: "session_shutdown", reason: "reload" });
   parent.dispose();
-  sessions.splice(sessions.indexOf(parent), 1);
+  sessions.delete(parent);
   parent = await open(SessionManager.open(file));
   const restored = await usage();
   expectCosts(restored, 5.7, 4.5, 10.2);
