@@ -54,6 +54,9 @@ describe("compact tool transcript", () => {
     expect(b).toMatch(/^✗ bash +npm test +2\.1 s$/);
     expect(a.indexOf("app.ts")).toBe(b.indexOf("npm test"));
     expect(a.length).toBe(b.length);
+    for (const width of [defaultWidth, 120]) {
+      expect(text(read, width)).toMatch(/✓ read {1,8}app\.ts/);
+    }
   });
 
   it("bounds wide or multiline previews without losing status and timing", () => {
@@ -242,7 +245,7 @@ describe("compact tool transcript", () => {
     expect(text(row)).toMatch(/… custom +checks$/);
   });
 
-  it("keeps model identities and costs aligned with the padded tree", () => {
+  it("makes room for long model tool names without moving the duration column", () => {
     const row = tool("codemode", {}, undefined, 3);
     row.updateResult({
       content: [],
@@ -272,8 +275,8 @@ describe("compact tool transcript", () => {
     const parent = lines.find((line) => line.includes("20 ms"))!;
     const child = lines.find((line) => line.includes("8 ms"))!;
     expect(parent).toMatch(/^ {6}✓ codemode/);
-    expect(child).toMatch(/^ {8}├─/);
-    expect(child.indexOf("provider/decision")).toBe(parent.indexOf("models.classify: 1"));
+    expect(child).toMatch(/^ {8}├─ ✓ models\.classify provider\/decision/);
+    expect(lines.join("\n")).toContain("models.generateImages provider/image");
     expect(visibleWidth(parent)).toBe(defaultWidth - 3);
     expect(visibleWidth(child.trimEnd())).toBe(defaultWidth - 3);
     expect(lines.join("\n")).toMatch(/provider\/decision.*\n.*\$0\.01/);
