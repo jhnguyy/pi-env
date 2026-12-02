@@ -16,14 +16,57 @@ function transcript(rows: string[]) {
   };
 }
 
-it("scrolls until the last line is at the top, then resumes normal following at End", () => {
+it("fills the room below the last line before automatically following again", () => {
   const { scroll, frame } = transcript(["one", "two", "three", "four", "five", ""]);
   expect(frame()).toEqual(["three", "four", "five", ""]);
   scroll.scrollBy(20);
   expect(frame()).toEqual(["five", "", "", ""]);
-  expect(scroll.isFollowingEnd).toBe(false);
+  expect(frame(["one", "two", "three", "four", "five", "six", ""])).toEqual([
+    "five",
+    "six",
+    "",
+    "",
+  ]);
+  expect(frame(["one", "two", "three", "four", "five", "six", "seven", "eight"])).toEqual([
+    "five",
+    "six",
+    "seven",
+    "eight",
+  ]);
+  expect(frame(["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"])).toEqual([
+    "six",
+    "seven",
+    "eight",
+    "nine",
+  ]);
+  expect(scroll.isFollowingEnd).toBe(true);
+});
+
+it("follows when output fills a request for room before the next layout", () => {
+  const initial = ["one", "two", "three", "four", "five", "six"];
+  const { scroll, frame } = transcript(initial);
+  expect(frame()).toEqual(["three", "four", "five", "six"]);
+  scroll.scrollBy(1);
+  expect(frame([...initial, "seven", "eight"])).toEqual(["five", "six", "seven", "eight"]);
+  expect(scroll.isFollowingEnd).toBe(true);
+});
+
+it("does not pause following if a short transcript cannot scroll up", () => {
+  const { scroll, frame } = transcript(["one", "two"]);
+  expect(frame()).toEqual(["one", "two", "", ""]);
+  scroll.scrollBy(-1);
+  expect(frame(["one", "two", "three", "four", "five"])).toEqual(["two", "three", "four", "five"]);
+});
+
+it("keeps ordinary scrollback pinned when text arrives, but lets a reader jump to the end", () => {
+  const history = ["one", "two", "three", "four", "five", "six"];
+  const { scroll, frame } = transcript(history);
+  expect(frame()).toEqual(["three", "four", "five", "six"]);
+  scroll.scrollBy(-1);
+  const changed = [...history, "seven", "eight", "nine"];
+  expect(frame(changed)).toEqual(["two", "three", "four", "five"]);
   scroll.scrollToEnd();
-  expect(frame()).toEqual(["three", "four", "five", ""]);
+  expect(frame(changed)).toEqual(["six", "seven", "eight", "nine"]);
   expect(scroll.isFollowingEnd).toBe(true);
 });
 
