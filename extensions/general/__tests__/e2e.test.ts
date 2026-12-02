@@ -31,6 +31,67 @@ const width = 80;
 const fixtureName = "fixture_stream";
 const liveText = "synthetic live snapshot";
 
+const screenRow = (screen: string, label: string) =>
+  screen.split("\n").findIndex((line) => line.includes(label));
+
+function openFullscreen(
+  { root, command, waitFor }: ReturnType<typeof isolatedTmux>,
+  columns: number,
+  rows: number,
+  ...args: string[]
+) {
+  const target = "activity";
+  const agent = join(root, "agent");
+  mkdirSync(agent);
+  writeFileSync(
+    join(agent, "settings.json"),
+    JSON.stringify({ quietStartup: true, hideThinkingBlock: false }),
+  );
+  const cli = join(
+    process.cwd(),
+    "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
+  );
+  command(
+    "new-session",
+    "-d",
+    "-s",
+    target,
+    "-x",
+    String(columns),
+    "-y",
+    String(rows),
+    "-c",
+    root,
+    "env",
+    "-i",
+    `HOME=${root}`,
+    `PATH=${process.env.PATH ?? "/usr/bin:/bin"}`,
+    "TERM=screen-256color",
+    `PI_CODING_AGENT_DIR=${agent}`,
+    "PI_TELEMETRY=0",
+    process.execPath,
+    cli,
+    "--offline",
+    "-na",
+    "--no-mcp",
+    "--tui-mode",
+    "fullscreen",
+    "-e",
+    fileURLToPath(new URL("../dist/index.js", import.meta.url)),
+    ...args,
+  );
+  const send = (...keys: string[]) => command("send-keys", "-t", target, ...keys);
+  return {
+    wait: (matches: (screen: string) => boolean) => waitFor(target, matches),
+    send,
+    click(screen: string, label: string, column = 8) {
+      const row = screenRow(screen, label) + 1;
+      expect(row).toBeGreaterThan(0);
+      send("-l", `\x1b[<0;${column};${row}M\x1b[<0;${column};${row}m`);
+    },
+  };
+}
+
 function observeRows(session: AgentSession, cwd: string) {
   const rows = new Map<string, ToolExecutionComponent>();
   const previews: string[] = [];
@@ -172,15 +233,8 @@ it("routes native direct and nested tool progress into inline rows and regroups 
 });
 
 it("keeps a restored tool failure in the agent fold with independent native disclosure", async () => {
-  const { root, command, waitFor } = isolatedTmux("pi-activity-e2e-");
-  const target = "activity";
-  const agent = join(root, "agent");
-  mkdirSync(agent);
-  writeFileSync(
-    join(agent, "settings.json"),
-    JSON.stringify({ quietStartup: true, hideThinkingBlock: false }),
-  );
-  const session = SessionManager.create(root, join(root, "sessions"));
+  const terminal = isolatedTmux("pi-activity-e2e-");
+  const session = SessionManager.create(terminal.root, join(terminal.root, "sessions"));
   session.appendMessage({ role: "user", content: "Synthetic request", timestamp: Date.now() });
   const fixtures = ["first", "failed", "second"];
   session.appendMessage(
@@ -207,47 +261,8 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   );
   const sessionFile = session.getSessionFile();
   if (!sessionFile) throw new Error("Expected a persisted fixture session");
-  const cli = join(
-    process.cwd(),
-    "node_modules/@earendil-works/pi-coding-agent/dist/bundle/cli.js",
-  );
-  const extension = fileURLToPath(new URL("../dist/index.js", import.meta.url));
-  command(
-    "new-session",
-    "-d",
-    "-s",
-    target,
-    "-x",
-    "110",
-    "-y",
-    "55",
-    "-c",
-    root,
-    "env",
-    "-i",
-    `HOME=${root}`,
-    `PATH=${process.env.PATH ?? "/usr/bin:/bin"}`,
-    "TERM=screen-256color",
-    `PI_CODING_AGENT_DIR=${agent}`,
-    "PI_TELEMETRY=0",
-    process.execPath,
-    cli,
-    "--offline",
-    "-na",
-    "--no-mcp",
-    "--tui-mode",
-    "fullscreen",
-    "-e",
-    extension,
-    "--session",
-    sessionFile,
-  );
-  const click = (screen: string, label: string, column = 8) => {
-    const row = screen.split("\n").findIndex((line) => line.includes(label)) + 1;
-    expect(row).toBeGreaterThan(0);
-    command("send-keys", "-t", target, "-l", `\x1b[<0;${column};${row}M\x1b[<0;${column};${row}m`);
-  };
-  const folded = await waitFor(target, (screen) =>
+  const { click, send, wait } = openFullscreen(terminal, 110, 55, "--session", sessionFile);
+  const folded = await wait((screen) =>
     screen.includes("▸ agent · 3 tools · 1 failed · 1 thought"),
   );
   expect(folded).toMatch(/^ ▸ agent · 3 tools · 1 failed · 1 thought/m);
@@ -255,18 +270,18 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(folded).not.toContain("Restored thinking detail.");
   expect(folded).not.toContain("✗ bash");
   click(folded, "agent · 3 tools");
-  const open = await waitFor(target, (screen) => screen.includes("▸  ✓ thinking"));
+  const open = await wait((screen) => screen.includes("▸  ✓ thinking"));
   expect(open).not.toContain("Restored thinking detail.");
   expect(open).toMatch(
     /^ ▾ agent[^\n]*\n   ▸  ✓ bash[^\n]*first fixture[^\n]*\n   ▸  ✗ bash[^\n]*failed fixture[^\n]*\n   ▸  ✓ bash[^\n]*second fixture[^\n]*\n   ▸  ✓ thinking/m,
   );
   click(open, "▸  ✓ thinking");
-  const detail = await waitFor(target, (screen) => screen.includes("Restored thinking detail."));
+  const detail = await wait((screen) => screen.includes("Restored thinking detail."));
   expect(detail).toContain("▾  ✓ thinking");
   expect(detail).toMatch(/▸  ✓ bash[^\n]*first fixture/);
   expect(detail).toMatch(/Restored thinking detail\.[\s\S]+The fixture answer stays visible\./);
   click(detail, "first fixture");
-  const tool = await waitFor(target, (screen) => screen.includes("Saved output: first."));
+  const tool = await wait((screen) => screen.includes("Saved output: first."));
   expect(tool).not.toContain("Saved output: second.");
   expect(tool).toContain("▾ agent · 3 tools · 1 failed");
   expect(tool).toMatch(
@@ -274,8 +289,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   );
   // Use a different cell on the same header so Pi does not treat it as a double-click selection.
   click(tool, "▾  ✓ bash", 4);
-  const closed = await waitFor(
-    target,
+  const closed = await wait(
     (screen) => screen.includes("▸  ✓ bash") && !screen.includes("Saved output: first."),
   );
   expect(closed).toMatch(/▸  ✓ bash[^\n]*first fixture/);
@@ -283,17 +297,13 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(closed).toContain("▾  ✓ thinking");
   expect(closed).toContain("Restored thinking detail.");
   click(closed, "failed fixture");
-  const failure = await waitFor(target, (screen) => screen.includes("Saved output: failed."));
+  const failure = await wait((screen) => screen.includes("Saved output: failed."));
   expect(failure).not.toContain("Saved output: first.");
   expect(failure).not.toContain("Saved output: second.");
   click(failure, "▾ agent");
-  await waitFor(
-    target,
-    (screen) => screen.includes("▸ agent") && !screen.includes("Saved output:"),
-  );
-  command("send-keys", "-t", target, "C-o");
-  const expanded = await waitFor(
-    target,
+  await wait((screen) => screen.includes("▸ agent") && !screen.includes("Saved output:"));
+  send("C-o");
+  const expanded = await wait(
     (screen) => screen.includes("Saved output: second.") && screen.includes("▾ agent"),
   );
   expect(expanded).toContain("The fixture answer stays visible.");
@@ -303,22 +313,98 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(expanded).toMatch(/▾  ✗ bash[^\n]*failed fixture/);
   expect(expanded).toMatch(/▾  ✓ bash[^\n]*second fixture/);
   click(expanded, "second fixture", 4);
-  const individual = await waitFor(
-    target,
+  const individual = await wait(
     (screen) =>
       /▸  ✓ bash[^\n]*second fixture/.test(screen) && !screen.includes("Saved output: second."),
   );
   expect(individual).toContain("Saved output: first.");
   click(individual, "▾ agent", 3);
-  const hidden = await waitFor(target, (screen) => screen.includes("▸ agent"));
+  const hidden = await wait((screen) => screen.includes("▸ agent"));
   expect(hidden).not.toContain("Saved output:");
-  command("send-keys", "-t", target, "C-o");
-  const compact = await waitFor(
-    target,
+  send("C-o");
+  const compact = await wait(
     (screen) => screen.includes("Tool output: collapsed") && screen.includes("▸ agent"),
   );
   click(compact, "▸ agent", 5);
-  const reopened = await waitFor(target, (screen) => screen.includes("▸  ✗ bash"));
+  const reopened = await wait((screen) => screen.includes("▸  ✗ bash"));
   expect(reopened).not.toContain("Saved output:");
   expect(reopened).toContain("The fixture answer stays visible.");
+});
+
+it("keeps the live viewport coherent through tool handoff, scroll room, and folding", async () => {
+  const terminal = isolatedTmux("pi-live-viewport-");
+  const { click, send, wait } = openFullscreen(
+    terminal,
+    90,
+    34,
+    "-e",
+    fileURLToPath(new URL("./fixtures/viewport-stream.ts", import.meta.url)),
+    "--provider",
+    "viewport-fixture",
+    "--model",
+    "preview",
+    "--tools",
+    "viewport_scan,viewport_validate",
+    "Run both checks and summarize the results.",
+  );
+  const release = (name: string) => writeFileSync(join(terminal.root, name), "");
+  const visible = (text: string) => wait((screen) => screen.includes(text));
+
+  const first = await visible("Scan line 1.");
+  expect(first).toMatch(/viewport_scan[^\n]*\n +Running\s*\n +Scan line 1\./);
+  release("fill-scan");
+  const full = await visible("Scan line 24.");
+  expect(full.match(/^ +Scan line \d+\./gm)).toHaveLength(14);
+  expect(full).not.toContain("Scan line 1.");
+  const overPanel = screenRow(full, "Scan line 24.") + 1;
+  send("-l", `\x1b[<64;12;${overPanel}M`);
+  const browsed = await wait(
+    (screen) => screen.includes("Scan line 23.") && !screen.includes("Scan line 24."),
+  );
+  expect(screenRow(browsed, "viewport_scan")).toBe(screenRow(full, "viewport_scan"));
+  send("-l", `\x1b[<65;12;${overPanel}M`);
+  await visible("Scan line 24.");
+  release("finish-viewport_scan");
+
+  const queued = await visible("viewport_validate");
+  expect(queued).not.toContain("Running");
+  release("show-validation");
+  const next = await visible("Validate-only live output.");
+  expect(next).toMatch(/viewport_validate[^\n]*\n +Running\s*\n +Validate-only live output\./);
+  expect(next).not.toContain("Scan line 24.");
+  release("finish-viewport_validate");
+
+  const pause = "Pause at this line.";
+  await visible(pause);
+  send("-l", "\x1b[<65;12;4M".repeat(48));
+  await wait((screen) => screenRow(screen, pause) === 0);
+  release("fill-room");
+  const filling = await visible("Still room below.");
+  expect(screenRow(filling, pause)).toBe(0);
+  expect(screenRow(filling, "Below the pause.")).toBe(2);
+  release("overflow-room");
+  const following = await visible("Answer detail 24.");
+  expect(following).not.toContain(pause);
+  const anchor = "Answer detail 23.";
+  const before = screenRow(following, anchor);
+  expect(before).toBeGreaterThan(0);
+  release("settle-answer");
+  const settled = await wait(
+    (screen) => screen.includes("Final answer line.") && screen.includes("Fixture settled"),
+  );
+  expect(screenRow(settled, anchor)).toBeGreaterThanOrEqual(0);
+  expect(screenRow(settled, anchor)).toBeLessThanOrEqual(before);
+
+  send("-l", "\x1b[1;5H"); // Ctrl+Home
+  const fold = "agent · 2 tools";
+  const folded = await visible(`▸ ${fold}`);
+  const foldRow = screenRow(folded, fold);
+  click(folded, fold);
+  const opened = await wait(
+    (screen) => screen.includes(`▾ ${fold}`) && screen.includes("viewport_scan"),
+  );
+  click(opened, fold, 13);
+  const closed = await visible(`▸ ${fold}`);
+  expect(screenRow(closed, fold)).toBe(foldRow);
+  expect(closed).not.toContain("viewport_scan");
 });
