@@ -1,7 +1,6 @@
 import { existsSync } from "node:fs";
 import { join } from "node:path";
 import {
-  ExtensionRuntime,
   listExtensionDirs,
   loadExtensionManifest,
   relativeFromRepo,
@@ -49,10 +48,7 @@ export default {
       extensions.map((extension) => [
         extension.packagePath,
         {
-          entry: [
-            ExtensionRuntime.SourceEntry,
-            ...extension.sidecars.map((sidecar) => sidecar.entry),
-          ],
+          entry: extension.artifacts.map(({ entry }) => entry),
           project: ["**/*.ts"],
         },
       ]),
