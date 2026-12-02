@@ -21,6 +21,7 @@ import {
   tool,
   type AssistantView,
   type NativeBlock,
+  type ProseSource,
   type ToolView,
 } from "./pi-host";
 import { disclosureMarker, summaryRow } from "./row";
@@ -47,6 +48,7 @@ type NativeRow = {
   key: Component;
   blockIndex?: number;
   display: () => Component;
+  proseContainer?: Container;
   // An expanded owner keeps its position in the handoff order but needs no second panel.
   preview?: PanelPreview | null;
 };
@@ -188,7 +190,7 @@ function splitAnswer(
     ...assistantWork(row, { blocks: blocks.slice(0, firstProse), outputPad }, false, view),
     {
       kind: "answer",
-      row: { key: row, display: () => answer },
+      row: { key: row, display: () => answer, proseContainer: container },
     },
   ];
 }
@@ -358,10 +360,14 @@ export function bindActivityTranscript(
         Map<number | undefined, { label: string; overrides: typeof opened; toggle: Component }>
       >();
       const precedingUpdate = new WeakMap<Component, Component>();
-      const updateEndsInText = new WeakMap<Component, boolean>();
+      const updateMetrics = new WeakMap<Component, { height: number; endsInText: boolean }>();
+      const updateHeight = (row: Component) => updateMetrics.get(row)?.height;
       const observedUpdate = retainForPaint((row: Component) =>
         observeLines(row, (lines) => {
-          updateEndsInText.set(row, lines.length > 0 && !blank(lines[lines.length - 1]));
+          updateMetrics.set(row, {
+            height: lines.length,
+            endsInText: lines.length > 0 && !blank(lines[lines.length - 1]),
+          });
         }),
       );
       const withGap = retainForPaint((row: Component) =>
@@ -371,7 +377,7 @@ export function bindActivityTranscript(
           return Number(
             lines.length > 0 &&
               !blank(lines[0]) &&
-              (!update || updateEndsInText.get(update) === true),
+              (!update || updateMetrics.get(update)?.endsInText === true),
           );
         }),
       );
@@ -399,6 +405,7 @@ export function bindActivityTranscript(
         a: AssistantView,
       ): ActivityRow<NativeRow>[] => {
         const type = assistantKind(a);
+        if (!a.isStreaming) entry.proseContainer = a.contentContainer;
         if (type === "interrupted" && !a.isStreaming) return [{ kind: type, row: entry }];
         const layout = assistantLayout(a);
         if (!layout) return [{ kind: type === "work" ? "boundary" : type, row: entry }];
@@ -440,6 +447,15 @@ export function bindActivityTranscript(
         controls.set(blockIndex, { label, overrides, toggle });
         return toggle;
       };
+      const rememberProse = (
+        prose: Map<Component, ProseSource>,
+        header: Component,
+        slot: ActivityRow<NativeRow>,
+        nativeRow: Component,
+      ) => {
+        if (slot.kind === "update") prose.set(header, { block: nativeRow, height: updateHeight });
+        else if (slot.row.proseContainer) prose.set(header, { container: slot.row.proseContainer });
+      };
       const project = (native: readonly Component[]) => {
         const expanded = sessionView.toolsExpanded();
         if (!expanded) resetGlobalOverrides();
@@ -470,6 +486,7 @@ export function bindActivityTranscript(
         const preview = target?.preview ?? undefined;
         panel.set(preview, outputPad);
         const slots = planActivity(activity);
+        const prose = new Map<Component, ProseSource>();
         const rows = slots.flatMap((slot, index) => {
           const previous = slots[index - 1];
           const gap = gapBefore(previous?.kind, slot.kind);
@@ -480,6 +497,7 @@ export function bindActivityTranscript(
               precedingUpdate.set(row, previous.row.display());
             } else precedingUpdate.delete(row);
             const header = gap ? withGap.get(row) : row;
+            rememberProse(prose, header, slot, nativeRow);
             return preview && slot.row === target ? [header, previewRow] : [header];
           }
           const { key, blockIndex } = slot.rows[0];
@@ -493,7 +511,7 @@ export function bindActivityTranscript(
             : [header];
         });
         for (const wrapper of wrappers) wrapper.finishFrame();
-        return rows;
+        return { rows, prose };
       };
       const host = attachActivityHost(tui, project, () => {
         resetGlobalOverrides();

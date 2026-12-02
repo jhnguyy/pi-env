@@ -15,7 +15,7 @@ import {
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { attachTranscriptScroll } from "./transcript-scroll";
+import { attachTranscriptScroll, type ReadingSpan } from "./transcript-scroll";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
 
@@ -212,9 +212,79 @@ export function pinTranscriptViewport(tui: TUI): void {
   scroll?.scrollTo(scroll.scrollTop, { disableFollow: true });
 }
 
+export type ProseSource =
+  | { block: Component; height: (block: Component) => number | undefined }
+  | { container: Container };
+
+export type ActivityFrame = {
+  rows: Component[];
+  prose: ReadonlyMap<Component, ProseSource>;
+};
+
+type PaintedChildren = {
+  width: number;
+  children: readonly Component[];
+  parts: readonly (readonly string[])[];
+  lines: readonly string[];
+};
+
+function paintedChildren(container: Container, width: number): PaintedChildren | undefined {
+  const layout = hostShape<{ childLines?: PaintedChildren }>(container).childLines;
+  if (
+    layout?.width === width &&
+    Array.isArray(layout.children) &&
+    Array.isArray(layout.lines) &&
+    Array.isArray(layout.parts) &&
+    layout.parts.length === layout.children.length &&
+    layout.parts.every(Array.isArray)
+  )
+    return layout;
+}
+
+function appendProseSpans(
+  spans: ReadingSpan[],
+  source: ProseSource,
+  top: number,
+  end: number,
+  width: number,
+): void {
+  if ("block" in source) {
+    const height = source.height(source.block) ?? 0;
+    if (height && height <= end - top)
+      spans.push({ block: source.block, start: end - height, height });
+    return;
+  }
+  const layout = paintedChildren(source.container, width);
+  if (!layout || layout.lines.length > end - top) return;
+  let start = end - layout.lines.length;
+  for (const [i, block] of layout.children.entries()) {
+    const height = layout.parts[i].length;
+    if (height && isHost(block, Markdown)) spans.push({ block, start, height });
+    start += height;
+  }
+}
+
+function paintedProse(
+  chat: Container,
+  width: number,
+  prose: ActivityFrame["prose"],
+): ReadingSpan[] {
+  const layout = paintedChildren(chat, width);
+  const spans: ReadingSpan[] = [];
+  if (!layout) return spans;
+  let top = 0;
+  for (const [i, row] of layout.children.entries()) {
+    const end = top + layout.parts[i].length;
+    const source = prose.get(row);
+    if (source) appendProseSpans(spans, source, top, end, width);
+    top = end;
+  }
+  return spans;
+}
+
 export function attachActivityHost(
   tui: TUI,
-  project: (rows: readonly Component[]) => Component[],
+  project: (rows: readonly Component[]) => ActivityFrame,
   leaveFullscreen: () => void,
 ) {
   const chat = chatContainer(tui);
@@ -251,7 +321,7 @@ export function attachActivityHost(
       return paint();
     }
     try {
-      const rows = project(chat.children);
+      const { rows, prose } = project(chat.children);
       painting = true;
       const lines = renderWithChildren(chat, rows, paint);
       if (!viewport) {
@@ -259,7 +329,7 @@ export function attachActivityHost(
         // Pi publishes the primary viewport after the document's first layout.
         if (!viewport) queueMicrotask(attachScroll);
       }
-      return viewport?.paint(lines) ?? lines;
+      return viewport?.paint(lines, { width, spans: paintedProse(chat, width, prose) }) ?? lines;
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;
