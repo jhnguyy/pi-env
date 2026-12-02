@@ -164,19 +164,19 @@ describe("compact tool transcript", () => {
     expect(text(row)).not.toContain("Saved output");
   });
 
-  it("counts Codemode calls by tool and shows one aligned tree on expansion", () => {
+  it("counts Codemode calls and shows their captured arguments in the expanded tree", () => {
     const row = tool("codemode", { code: 'text("from script")' });
-    const read = { name: "read", args: '{"path":"app.ts"}', status: "running" };
+    const search = { name: "search", args: '{"query":"tool rows","limit":2}', status: "running" };
     const bash = {
       name: "bash",
-      args: '{"command":"npm test"}',
+      args: `{"command":"npm test -- ${"窓".repeat(120)}...`,
       status: "error",
       error: "exit 1: test failed because the expected record was unavailable",
       durationMs: 132,
     };
     const invalid = { name: "invalid", args: "{}", status: "unrecognized" };
-    row.updateResult({ content: [], isError: false, details: { calls: [read, invalid] } }, true);
-    expect(text(row)).toMatch(/… codemode +read: 1$/);
+    row.updateResult({ content: [], isError: false, details: { calls: [search, invalid] } }, true);
+    expect(text(row)).toMatch(/… codemode +search: 1$/);
     row.updateResult({
       content: [
         { type: "text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
@@ -185,16 +185,16 @@ describe("compact tool transcript", () => {
       isError: false,
       durationMs: 158,
       details: {
-        calls: [{ ...read, status: "cancelled" }, invalid, { ...read, status: "ok" }, bash],
+        calls: [{ ...search, status: "cancelled" }, invalid, { ...search, status: "ok" }, bash],
       },
     });
     expect(text(row, 110)).toMatch(
-      /✓ codemode +read: 2 · bash: 1 · 1 failed · 1 cancelled +158 ms$/,
+      /✓ codemode +search: 2 · bash: 1 · 1 failed · 1 cancelled +158 ms$/,
     );
     expect(clickRow(row)?.handled).toBe(true);
     const expanded = text(row);
-    expect(expanded).toMatch(/\n {5}├─ ⊘ read +app\.ts/);
-    expect(expanded).toMatch(/\n {5}└─ ✗ bash +npm test +132 ms/);
+    expect(expanded).toMatch(/\n {5}├─ ⊘ search +\{"query":"tool rows","limit":2\}/u);
+    expect(expanded).toMatch(/\n {5}└─ ✗ bash +\{"command":"npm test -- 窓+… +132 ms/u);
     expect(expanded).toMatch(/└─ ✗ bash[^\n]*\n +exit 1/);
     expect(expanded).toMatch(
       /exit 1[\s\S]*\n {3}Script[^\n]*\n {3}text\("from script"\)[\s\S]*\n {3}Output[^\n]*\n {3}script output/,
@@ -206,8 +206,8 @@ describe("compact tool transcript", () => {
       const lines = text(row, width).split("\n");
       const parent = lines.find((line) => line.includes("158 ms"))!;
       const child = lines.find((line) => line.includes("132 ms"))!;
-      expect(parent.indexOf("read: 2")).toBeGreaterThan(0);
-      expect(child.indexOf("npm test")).toBe(parent.indexOf("read: 2"));
+      expect(parent.indexOf("search: 2")).toBeGreaterThan(0);
+      expect(child.indexOf('{"command":')).toBe(parent.indexOf("search: 2"));
       expect(visibleWidth(parent)).toBe(width);
       expect(visibleWidth(child)).toBe(width);
     }
