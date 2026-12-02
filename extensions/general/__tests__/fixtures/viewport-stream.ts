@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 const answer = [
   { lines: ["Answer begins.", "Pause at this line."] },
   { gate: "continue-answer", lines: ["Below the pause.", "Answer continues."] },
-  { gate: "extend-answer", lines: Array.from({ length: 24 }, (_, i) => `Answer detail ${i + 1}.`) },
+  { gate: "extend-answer", lines: Array.from({ length: 54 }, (_, i) => `Answer detail ${i + 1}.`) },
   { gate: "settle-answer", lines: ["Final answer line."] },
 ];
 

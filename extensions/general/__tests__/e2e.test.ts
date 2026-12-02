@@ -331,7 +331,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(reopened).toContain("The fixture answer stays visible.");
 });
 
-it("keeps the live viewport coherent through Codemode handoff and folding without scrolling past the end", async () => {
+it("preserves the reading position through turn-end folding in fullscreen", async () => {
   const terminal = isolatedTmux("pi-live-viewport-");
   const { click, send, wait } = openFullscreen(
     terminal,
@@ -380,18 +380,22 @@ it("keeps the live viewport coherent through Codemode handoff and folding withou
   const continuing = await visible("Answer continues.");
   expect(screenRow(continuing, pause)).toBe(pauseRow);
   release("extend-answer");
-  const following = await visible("Answer detail 24.");
+  const following = await visible("Answer detail 54.");
   expect(following).not.toContain(pause);
-  const anchor = "Answer detail 23.";
-  const before = screenRow(following, anchor);
-  expect(before).toBeGreaterThan(0);
-  release("settle-answer");
-  const settled = await wait(
-    (screen) => screen.includes("Final answer line.") && screen.includes("Fixture settled"),
-  );
-  expect(screenRow(settled, anchor)).toBeGreaterThanOrEqual(0);
-  expect(screenRow(settled, anchor)).toBeLessThanOrEqual(before);
 
+  send("PageUp");
+  const reading = await wait(
+    (screen) => screen.includes("Answer detail ") && !screen.includes("Answer detail 54."),
+  );
+  const anchor = reading.match(/^ +Answer detail \d+\./m)?.[0]?.trim();
+  if (!anchor) throw new Error(`Expected a visible answer paragraph: ${reading}`);
+  release("settle-answer");
+  const settled = await visible("Fixture settled");
+  expect(screenRow(settled, anchor)).toBe(screenRow(reading, anchor));
+  expect(settled).not.toContain("Final answer line.");
+
+  send("-l", "\x1b[1;5F"); // Ctrl+End
+  await visible("Final answer line.");
   send("-l", "\x1b[1;5H"); // Ctrl+Home
   const fold = "agent · 2 tools";
   const folded = await visible(`▸ ${fold}`);

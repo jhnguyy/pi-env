@@ -1,4 +1,22 @@
-import { stripTerminalSequences, type ScrollView } from "@earendil-works/pi-tui";
+import { stripTerminalSequences, type Component, type ScrollView } from "@earendil-works/pi-tui";
+
+export type ReadingSpan = { block: Component; start: number; height: number };
+type ProsePaint = { width: number; spans: readonly ReadingSpan[] };
+type ReadingLayout = ProsePaint & { documentStart: number };
+
+function readingTop(
+  previous: ReadingLayout | undefined,
+  next: ReadingLayout | undefined,
+  top: number,
+): number {
+  if (!previous || !next || previous.width !== next.width) return top;
+  const local = top - previous.documentStart;
+  const from = previous.spans.find(({ start, height }) => start <= local && local < start + height);
+  if (!from) return top;
+  const within = local - from.start;
+  const to = next.spans.find(({ block, height }) => block === from.block && within < height);
+  return to ? next.documentStart + to.start + within : top;
+}
 
 /** Hold the current top after a fold without letting the reader scroll farther past the end. */
 export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => void) {
@@ -7,6 +25,9 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
   let trailingBlanks = 0;
   let measuredSpace = 0;
   let paintedSpace = 0;
+  let prose: ProsePaint | undefined;
+  let chatHeight = 0;
+  let lastReadingLayout: ReadingLayout | undefined;
 
   scroll.scrollToEnd = () => {
     resume = true;
@@ -18,25 +39,32 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
     const realHeight = content - paintedSpace;
     const lastLine = realHeight - trailingBlanks - 1;
     const naturalTop = Math.max(0, realHeight - height);
-    const top = scroll.scrollTop;
     const following = scroll.isFollowingEnd;
+    const layout = prose && { ...prose, documentStart: realHeight - chatHeight };
+    const top =
+      following || resume
+        ? scroll.scrollTop
+        : readingTop(lastReadingLayout, layout, scroll.scrollTop);
+    lastReadingLayout = layout;
     // If a large fold removed the anchor, recover the last page, not just its final line.
     const keepTop = !resume && (top < lastLine || (top === lastLine && !following));
     const extra = keepTop && top > naturalTop ? top + height - realHeight : 0;
     resume = false;
 
     // Correct the range before Pi positions the document, then match the rendered extent
-    // for the scrollbar on repaint. The extra range never goes beyond the old top.
+    // for the scrollbar on repaint. The extra range only reaches the held position.
     updateLayout.call(scroll, realHeight + extra, height, render);
-    if (!following && scroll.isFollowingEnd) {
-      scroll.scrollTo(scroll.scrollTop, { disableFollow: true });
+    if (!following && (scroll.scrollTop !== top || scroll.isFollowingEnd)) {
+      scroll.scrollTo(top, { disableFollow: true });
     }
     measuredSpace = extra;
     if (paintedSpace !== extra) requestRender();
   };
 
   return {
-    paint(lines: readonly string[]): readonly string[] {
+    paint(lines: readonly string[], nextProse?: ProsePaint): readonly string[] {
+      prose = nextProse;
+      chatHeight = lines.length;
       trailingBlanks = 0;
       while (
         trailingBlanks < lines.length &&
