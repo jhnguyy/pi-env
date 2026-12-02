@@ -28,12 +28,6 @@ describe("share destination", () => {
     },
   );
 
-  it("pins the repository default branch when no branch is configured", async () => {
-    const f = fixture();
-    await f.invoke();
-    expect(f.uploads[0]?.["branch"]).toBe("main");
-  });
-
   it("rejects a missing branch before confirmation", async () => {
     const f = fixture();
     writeFileSync(

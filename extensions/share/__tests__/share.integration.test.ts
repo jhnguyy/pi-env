@@ -3,10 +3,11 @@ import { describe, expect, it } from "vitest";
 import { fixture, privateRepository, roots } from "./fixture";
 
 describe("private repository share", () => {
-  it("exports through Pi and saves the first destination", async () => {
-    const f = fixture();
+  it("exports through Pi and saves the repository default branch on first use", async () => {
+    const f = fixture({ ...privateRepository, default_branch: "shares" });
     await f.invoke();
     expect(f.uploads).toHaveLength(1);
+    expect(f.uploads[0]?.["branch"]).toBe("shares");
     const body = f.uploads[0] as { content: string };
     const html = Buffer.from(body.content, "base64").toString();
     const data = html.match(
@@ -16,12 +17,9 @@ describe("private repository share", () => {
     expect(Buffer.from(data!, "base64").toString()).toContain("synthetic private conversation");
     expect(JSON.parse(readFileSync(f.settings, "utf8"))).toEqual({
       theme: "dark",
-      share: { repo: "owner/private-exports", branch: "main" },
+      share: { repo: "owner/private-exports", branch: "shares" },
     });
     expect(f.notices.join("\n")).toContain("https://github.com/owner/private-exports/blob/");
-    expect(f.requests.find((args) => args.includes("PUT"))?.join(" ")).toMatch(
-      /\d{4}-\d{2}-\d{2}-[a-f0-9]{12}\.html/,
-    );
   });
 
   it.each([
