@@ -1,5 +1,6 @@
 import { stripTerminalSequences, visibleWidth } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
+import { LivePanel } from "../transcript/live-panel";
 import { LiveToolTail } from "../transcript/live-tool-tail";
 
 const head = { render: () => ["summary"], invalidate() {} };
@@ -107,6 +108,40 @@ it("pins the inline tail while collecting output for later calls", async () => {
   expect(live.ownsRow("other")).toBe(true);
   expect(row.render(50)).toEqual(["summary"]);
   live.clear();
+});
+
+it("coalesces Codemode status over nested text and updates it within a ten-row panel", () => {
+  const live = new LiveToolTail();
+  live.setView(() => false);
+  live.start({ toolCallId: "script" });
+  live.start({ toolCallId: "nested", parentToolCallId: "script" });
+  live.update(output("nested", "nested stdout"));
+  const calls = Array.from({ length: 12 }, (_, i) => ({
+    name: `child-${i + 1}`,
+    args: "",
+    status: "running",
+  }));
+  const snapshot = (children: typeof calls) =>
+    live.update({
+      toolCallId: "script",
+      toolName: "codemode",
+      partialResult: { content: [], details: { calls: children } },
+    });
+  const panel = new LivePanel(theme, () => 15);
+  const render = () => {
+    panel.set(live.previewFor("script"), 0);
+    return panel.render(60).map((line) => line.trim());
+  };
+  snapshot([]);
+  expect(render()).toEqual(["Running · unexpected-tool", "nested stdout"]);
+  snapshot(calls);
+  const expected = ["Running · Codemode", ...calls.slice(-9).map(({ name }) => `… ${name}`)];
+  expect(render()).toEqual(expected);
+  calls[11].status = "ok";
+  snapshot(calls);
+  expect(render()).toEqual([...expected.slice(0, -1), "✓ child-12"]);
+  live.end("script");
+  expect(render()).toEqual([]);
 });
 
 it("does not attach a later call's tail to a settled row rebuilt with the same ID", () => {

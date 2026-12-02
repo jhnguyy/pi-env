@@ -331,7 +331,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(reopened).toContain("The fixture answer stays visible.");
 });
 
-it("keeps the live viewport coherent through tool handoff, scroll room, and folding", async () => {
+it("keeps the live viewport coherent through Codemode handoff and folding without scrolling past the end", async () => {
   const terminal = isolatedTmux("pi-live-viewport-");
   const { click, send, wait } = openFullscreen(
     terminal,
@@ -344,7 +344,7 @@ it("keeps the live viewport coherent through tool handoff, scroll room, and fold
     "--model",
     "preview",
     "--tools",
-    "bash",
+    "bash,codemode",
     "Run both checks and summarize the results.",
   );
   const release = (name: string) => writeFileSync(join(terminal.root, name), "");
@@ -366,23 +366,20 @@ it("keeps the live viewport coherent through tool handoff, scroll room, and fold
   await visible("Scan line 24.");
   release("finish-scan");
 
-  const queued = await visible("phase=validate");
-  expect(queued).not.toContain("Running");
-  release("show-validation");
-  const next = await wait((screen) => /^ +Validate-only live output\./m.test(screen));
-  expect(next).toMatch(/phase=validate[^\n]*\n +Running\s*\n +Validate-only live output\./);
+  const next = await visible("Running · Codemode");
+  expect(next).toMatch(/codemode[^\n]*\n +Running · Codemode\s*\n +… bash/);
   expect(next).not.toContain("Scan line 24.");
   release("finish-validation");
 
   const pause = "Pause at this line.";
-  await visible(pause);
+  const paused = await visible(pause);
+  const pauseRow = screenRow(paused, pause);
+  expect(pauseRow).toBeGreaterThan(0);
   send("-l", "\x1b[<65;12;4M".repeat(48));
-  await wait((screen) => screenRow(screen, pause) === 0);
-  release("fill-room");
-  const filling = await visible("Still room below.");
-  expect(screenRow(filling, pause)).toBe(0);
-  expect(screenRow(filling, "Below the pause.")).toBe(2);
-  release("overflow-room");
+  release("continue-answer");
+  const continuing = await visible("Answer continues.");
+  expect(screenRow(continuing, pause)).toBe(pauseRow);
+  release("extend-answer");
   const following = await visible("Answer detail 24.");
   expect(following).not.toContain(pause);
   const anchor = "Answer detail 23.";
@@ -403,7 +400,10 @@ it("keeps the live viewport coherent through tool handoff, scroll room, and fold
   const opened = await wait(
     (screen) => screen.includes(`▾ ${fold}`) && screen.includes("phase=scan"),
   );
-  click(opened, fold, 13);
+  click(opened, "✓ codemode");
+  const detail = await wait((screen) => /^ +Validation finished\./m.test(screen));
+  expect(detail).not.toContain("Running · Codemode");
+  click(detail, fold, 13);
   const closed = await visible(`▸ ${fold}`);
   expect(screenRow(closed, fold)).toBe(foldRow);
   expect(closed).not.toContain("phase=scan");
