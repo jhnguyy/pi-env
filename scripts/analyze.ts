@@ -1,7 +1,12 @@
 #!/usr/bin/env node
-import { runPublicAnalyze } from "../src/analyze/public.js";
-import { formatResult, shouldFail } from "../src/analyze/format.js";
-import { FailPolicy, OutputMode, ScopeMode, type AnalysisResult } from "../src/analyze/model.js";
+import { runPublicAnalyze } from "../src/packages/code-analysis/public.js";
+import { formatResult, shouldFail } from "../src/packages/code-analysis/format.js";
+import {
+  FailPolicy,
+  OutputMode,
+  ScopeMode,
+  type AnalysisResult,
+} from "../src/packages/code-analysis/model.js";
 
 const args = process.argv.slice(2);
 const valueFlags = new Set([

@@ -33,5 +33,5 @@ Windows with automatic naming disabled remain unchanged, including old labels.
 The focused integration suite uses real tmux on temporary private servers, an empty tmux configuration, and isolated agent directories. It invokes native lifecycle handlers with a small API adapter; it does not qualify loading a built bundle in Pi's interactive TUI.
 
 ```bash
-nub run test:integration extensions/session-manager/__tests__/naming.integration.test.ts
+nub run test:integration src/extensions/session-manager/__tests__/naming.integration.test.ts
 ```

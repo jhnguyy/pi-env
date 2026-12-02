@@ -1,0 +1,377 @@
+import "../../packages/pi/test-support/tui-setup";
+import { describe, expect, it, onTestFinished } from "vitest";
+import { existsSync, mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
+import {
+  createAgentSession,
+  createCodemodeExtension,
+  createToolSearchExtension,
+  DefaultResourceLoader,
+  ModelRuntime,
+  SessionManager,
+  SettingsManager,
+  ToolExecutionComponent,
+  type AgentSession,
+} from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
+import type { TUI } from "@earendil-works/pi-tui";
+import { resolveNotesProvider } from "../notes/provider-registry";
+import { componentText } from "../../packages/pi/test-support/rendering";
+
+const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
+const bundles = ["analyze", "web-context", "dev-tools", "general", "notes", "subagent"].map(
+  (name) => join(repo, `src/extensions/${name}/dist/index.js`),
+);
+
+function toolText(message: { role: string; content?: unknown } | undefined): string {
+  expect(message?.role).toBe("toolResult");
+  if (!message || !Array.isArray(message.content)) throw new Error("Expected tool result content.");
+  return message.content
+    .filter((block) => block.type === "text")
+    .map((block) => block.text)
+    .join("\n");
+}
+
+function expectCompactAnalyzeSummary(session: AgentSession, cwd: string): void {
+  const renderers = session.extensionRunner.resolveToolRenderers("analyze", () =>
+    session.getToolDefinition("analyze"),
+  );
+  const row = new ToolExecutionComponent(
+    "analyze",
+    "analyze-preview",
+    { checks: ["types"] },
+    { showImages: false },
+    renderers,
+    { requestRender() {} } as TUI,
+    cwd,
+  );
+  expect(componentText(row, 94).trimStart()).toMatch(/^… analyze +diff: types/u);
+}
+
+/** Real Pi session and built bundles, with a scripted provider and synthetic network response. */
+describe("native tool workflows", () => {
+  it("discovers tools and composes safe nested calls through a scripted provider", async () => {
+    const workspace = mkdtempSync(join(tmpdir(), "pi-native-tools-"));
+    onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
+    let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
+    const previousCwd = process.cwd;
+    // Notes discovers project settings from process.cwd(), not the SDK session cwd.
+    process.cwd = () => workspace;
+    const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
+    const previousTelemetry = process.env.PI_TELEMETRY;
+    const previousFetch = globalThis.fetch;
+    process.env.PI_CODING_AGENT_DIR = workspace;
+    process.env.PI_TELEMETRY = "0";
+    let fetchCount = 0;
+    let notesShutdown = false;
+    const failures: unknown[] = [];
+    try {
+      const settingsManager = SettingsManager.inMemory({
+        defaultTools: ["+codemode", "+tool_search"],
+      });
+      const faux = fauxProvider();
+      const modelRuntime = await ModelRuntime.create({
+        authPath: join(workspace, "auth.json"),
+        modelsPath: null,
+        refreshOnCreate: false,
+      });
+      modelRuntime.registerNativeProvider(faux.provider);
+      const vault = join(workspace, "vault");
+      mkdirSync(vault);
+      writeFileSync(
+        join(workspace, "settings.json"),
+        JSON.stringify({ notes: { provider: "obsidian", vaultPath: vault } }),
+      );
+      const resourceLoader = new DefaultResourceLoader({
+        cwd: workspace,
+        agentDir: workspace,
+        settingsManager,
+        noSkills: true,
+        noPromptTemplates: true,
+        noThemes: true,
+        noContextFiles: true,
+        additionalExtensionPaths: bundles,
+        extensionFactories: [createCodemodeExtension({ mode: "on" }), createToolSearchExtension()],
+      });
+      await resourceLoader.reload();
+      ({ session } = await createAgentSession({
+        cwd: workspace,
+        agentDir: workspace,
+        modelRuntime,
+        model: faux.getModel(),
+        resourceLoader,
+        settingsManager,
+        sessionManager: SessionManager.create(workspace, join(workspace, "sessions")),
+      }));
+      await session.bindExtensions({});
+      const activeBefore = session.getActiveToolNames();
+      const callableBefore = session.getCallableToolNames();
+      expect(activeBefore).toEqual(
+        expect.arrayContaining(["codemode", "tool_search", "closeout", "subagent", "notes"]),
+      );
+      for (const name of ["web_fetch", "dev-tools"]) expect(activeBefore).not.toContain(name);
+      expect(callableBefore).toEqual(
+        expect.arrayContaining(["analyze", "web_fetch", "dev-tools", "notes", "subagent"]),
+      );
+      for (const name of ["tool_search", "closeout"]) expect(callableBefore).not.toContain(name);
+      expectCompactAnalyzeSummary(session, workspace);
+
+      const webUrl = "https://example.invalid/pi-env-fixture";
+      globalThis.fetch = async (input) => {
+        const requestedUrl = input instanceof Request ? input.url : String(input);
+        if (requestedUrl !== webUrl) throw new Error(`Unexpected test fetch: ${requestedUrl}`);
+        fetchCount += 1;
+        return new Response("synthetic-web-fixture", {
+          status: 200,
+          headers: { "content-type": "text/plain" },
+        });
+      };
+      const ordinaryPath = join(workspace, "ordinary.txt");
+      writeFileSync(ordinaryPath, "ordinary-fixture");
+      const sessionCommand = `printf 'session=%s' "$PI_SESSION_ID"`;
+      faux.setResponses([
+        fauxAssistantMessage(
+          fauxToolCall("codemode", {
+            code: `text(await tools.web_fetch({ url: ${JSON.stringify(webUrl)}, mode: "raw" }))`,
+          }),
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(fauxToolCall("tool_search", { query: "web fetch", limit: 1 }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(fauxToolCall("web_fetch", { url: webUrl, mode: "raw" }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(fauxToolCall("read", { path: ordinaryPath }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(
+          fauxToolCall("codemode", {
+            code: `const [file, shell] = await Promise.all([tools.read({ path: ${JSON.stringify(ordinaryPath)} }), tools.bash({ command: ${JSON.stringify(sessionCommand)} })]); text(JSON.stringify({ file, output: shell.output, exit_code: shell.exit_code }))`,
+          }),
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(
+          fauxToolCall("codemode", {
+            code: `const status = await tools.bash({ command: "exit 9" }); if (status.exit_code !== 9) throw Error("wrong exit code"); text("nested-bash-exit:" + status.exit_code)`,
+          }),
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(fauxToolCall("bash", { command: "exit 9" }), {
+          stopReason: "toolUse",
+        }),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(
+          fauxToolCall("notes", {
+            collection: "wiki",
+            action: "write",
+            target: "smoke.md",
+            content: "# Smoke\n\nsynthetic-note",
+            revision: null,
+          }),
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(
+          fauxToolCall("notes", { collection: "wiki", action: "read", target: "smoke.md" }),
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+        fauxAssistantMessage(
+          fauxToolCall("notes", {
+            collection: "wiki",
+            action: "write",
+            target: "smoke.md",
+            content: "unguarded overwrite",
+            revision: null,
+          }),
+          { stopReason: "toolUse" },
+        ),
+        fauxAssistantMessage("done"),
+      ]);
+      await session.prompt("Fetch the synthetic web fixture through codemode before discovery.");
+      expect(session.getActiveToolNames()).not.toContain("web_fetch");
+      const deferredFetch = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
+        .at(-1);
+      expect(toolText(deferredFetch)).toContain("synthetic-web-fixture");
+      expect(deferredFetch?.role).toBe("toolResult");
+      if (deferredFetch?.role !== "toolResult") throw new Error("Expected Codemode result.");
+      const exportPath = await session.exportToHtml(join(workspace, "session.html"));
+      const html = readFileSync(exportPath, "utf8");
+      const payload = html.match(
+        /<script id="session-data" type="application\/json">([^<]+)<\/script>/u,
+      )?.[1];
+      if (!payload) throw new Error("Expected the session export payload.");
+      const exportData: {
+        renderedTools: Record<
+          string,
+          {
+            callHtml: string;
+            resultHtmlCollapsed: string;
+            resultHtmlExpanded: string;
+          }
+        >;
+      } = JSON.parse(Buffer.from(payload, "base64").toString("utf8"));
+      const exportedCall = exportData.renderedTools[deferredFetch.toolCallId];
+      expect(exportedCall.callHtml).toContain("tools.web_fetch");
+      expect(exportedCall.callHtml).not.toContain("└─");
+      expect(exportedCall.resultHtmlCollapsed).toContain("web_fetch");
+      expect(exportedCall.resultHtmlExpanded).toContain("synthetic-web-fixture");
+      await session.prompt("Search for the web fetch tool.");
+      const activeAfter = session.getActiveToolNames();
+      const searchResult = session.messages.find(
+        (message) => message.role === "toolResult" && message.toolName === "tool_search",
+      );
+      const searchDetails =
+        searchResult && "details" in searchResult ? searchResult.details : undefined;
+      expect(searchDetails).toEqual({ loaded: ["web_fetch"] });
+      expect(activeAfter).toContain("web_fetch");
+      await session.prompt("Fetch the synthetic web fixture directly.");
+      const directFetch = session.messages.find(
+        (message) => message.role === "toolResult" && message.toolName === "web_fetch",
+      );
+      expect(toolText(directFetch)).toContain("synthetic-web-fixture");
+      await session.prompt("Read the ordinary fixture directly.");
+      const ordinaryRead = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "read")
+        .at(-1);
+      const ordinaryReadText = toolText(ordinaryRead);
+      expect(ordinaryReadText).toBe("ordinary-fixture");
+      await session.prompt("Compose an ordinary read and session-aware Bash call in codemode.");
+      const composedResult = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
+        .at(-1);
+      const composedText = toolText(composedResult);
+      const outputMarker = "Output:\n";
+      expect(composedText).toContain(outputMarker);
+      const composedOutput = JSON.parse(
+        composedText.slice(composedText.indexOf(outputMarker) + outputMarker.length).trim(),
+      );
+      expect(composedOutput).toEqual({
+        file: "ordinary-fixture",
+        output: `session=${session.sessionManager.getSessionId()}`,
+        exit_code: 0,
+      });
+      await session.prompt("Check the structured exit code from Bash in codemode.");
+      const nestedBashResult = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "codemode")
+        .at(-1);
+      await session.prompt("Run a failing Bash command directly.");
+      const directBashResult = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "bash")
+        .at(-1);
+      const notePath = join(vault, "wiki/smoke.md");
+      await session.prompt("Create a synthetic Wiki note in the temporary vault.");
+      const noteCreated = existsSync(notePath);
+      expect(noteCreated).toBe(true);
+      await session.prompt("Read the synthetic Wiki note.");
+      const noteRead = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "notes")
+        .at(-1);
+      const noteReadReturnedContent = toolText(noteRead).includes("synthetic-note");
+      expect(noteReadReturnedContent).toBe(true);
+      await session.prompt("Attempt an unguarded overwrite of the synthetic Wiki note.");
+      const noteConflict = session.messages
+        .filter((message) => message.role === "toolResult" && message.toolName === "notes")
+        .at(-1);
+      const noteConflictIsError =
+        !!noteConflict && "isError" in noteConflict && noteConflict.isError === true;
+      const noteConflictSpecific = toolText(noteConflict).includes(
+        "Note changed since it was read: wiki/smoke.md",
+      );
+      const noteContentPreserved = readFileSync(notePath, "utf8") === "# Smoke\n\nsynthetic-note";
+      expect(noteConflictIsError && noteConflictSpecific && noteContentPreserved).toBe(true);
+      const actual = {
+        webFetches: fetchCount,
+        ordinaryRead: ordinaryReadText === "ordinary-fixture",
+        nestedComposition:
+          composedOutput.file === "ordinary-fixture" &&
+          composedOutput.output === `session=${session.sessionManager.getSessionId()}` &&
+          composedOutput.exit_code === 0,
+        nestedBashExitCode: toolText(nestedBashResult).includes("nested-bash-exit:9") ? 9 : null,
+        directBashIsError:
+          !!directBashResult && "isError" in directBashResult && directBashResult.isError === true,
+        directBashStatusVisible: toolText(directBashResult).includes("Command exited with code 9"),
+        noteCreated,
+        noteReadReturnedContent,
+        noteConflictIsError,
+        noteConflictSpecific,
+        noteContentPreserved,
+      };
+      expect(actual).toEqual(
+        expect.objectContaining({
+          webFetches: 2,
+          ordinaryRead: true,
+          nestedComposition: true,
+          nestedBashExitCode: 9,
+          directBashIsError: true,
+          directBashStatusVisible: true,
+          noteCreated: true,
+          noteReadReturnedContent: true,
+          noteConflictIsError: true,
+          noteConflictSpecific: true,
+          noteContentPreserved: true,
+        }),
+      );
+      writeFileSync(join(workspace, "settings.json"), "{}");
+      await session.reload();
+      notesShutdown = true;
+      const notesUnregistered = !session.getActiveToolNames().includes("notes");
+      let notesProviderUnregistered = false;
+      try {
+        resolveNotesProvider("obsidian");
+      } catch (error) {
+        notesProviderUnregistered =
+          error instanceof Error &&
+          error.message === "Configured notes provider is not registered: obsidian";
+      }
+      expect(notesUnregistered && notesProviderUnregistered).toBe(true);
+    } catch (error) {
+      failures.push(error);
+    } finally {
+      for (const cleanup of [
+        async () => {
+          if (session && !notesShutdown) {
+            writeFileSync(join(workspace, "settings.json"), "{}");
+            await session.reload();
+          }
+        },
+        () => session?.dispose(),
+        () => {
+          process.cwd = previousCwd;
+        },
+        () => {
+          globalThis.fetch = previousFetch;
+        },
+        () => {
+          if (previousAgentDir === undefined) delete process.env.PI_CODING_AGENT_DIR;
+          else process.env.PI_CODING_AGENT_DIR = previousAgentDir;
+        },
+        () => {
+          if (previousTelemetry === undefined) delete process.env.PI_TELEMETRY;
+          else process.env.PI_TELEMETRY = previousTelemetry;
+        },
+      ]) {
+        try {
+          await cleanup();
+        } catch (error) {
+          failures.push(error);
+        }
+      }
+    }
+    if (failures.length === 1) throw failures[0];
+    if (failures.length > 1)
+      throw new AggregateError(failures, "Native tool workflow or cleanup failed.", {
+        cause: failures[0],
+      });
+  });
+});

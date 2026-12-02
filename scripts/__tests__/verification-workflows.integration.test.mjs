@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Effect } from "effect";
 import { expect, test } from "vitest";
-import { runProcess } from "../../src/process/platform.ts";
+import { runProcess } from "../../src/packages/process/platform.ts";
 import { changedVerificationPlan, fullVerificationPlan } from "../verification-plan.mjs";
 
 const repo = process.cwd();

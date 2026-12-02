@@ -1,9 +1,9 @@
 const { readdirSync, statSync } = require("node:fs");
 const { join } = require("node:path");
 
-const extensionRoot = "extensions";
+const extensionRoot = "src/extensions";
 const extensionNames = readdirSync(extensionRoot)
-  .filter((name) => name !== "_shared")
+  .filter((name) => name !== "__tests__")
   .filter((name) => statSync(join(extensionRoot, name)).isDirectory())
   .sort();
 
@@ -24,10 +24,9 @@ module.exports = {
     ...extensionNames.map((name) => ({
       name: `${name}-no-cross-extension-imports`,
       severity: "error",
-      comment:
-        "Extensions should depend on their own files or _shared only; cross-extension reuse belongs in _shared so load order and package boundaries stay explicit.",
-      from: { path: `^extensions/${escapeRegex(name)}/` },
-      to: { path: `^extensions/(?!(_shared|${escapeRegex(name)})/)` },
+      comment: "Extensions may use packages but must not import another extension.",
+      from: { path: `^${extensionRoot}/${escapeRegex(name)}/` },
+      to: { path: `^${extensionRoot}/(?!${escapeRegex(name)}/)` },
     })),
   ],
   options: {

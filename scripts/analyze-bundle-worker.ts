@@ -2,7 +2,7 @@
 import { tmpdir } from "node:os";
 import { isAbsolute, resolve, sep } from "node:path";
 import { build } from "esbuild";
-import type { BundleWorkerRequest } from "../src/analyze/external/bundle-protocol.js";
+import type { BundleWorkerRequest } from "../src/packages/code-analysis/external/bundle-protocol.js";
 
 async function readStdin(maxBytes = 1024 * 1024): Promise<string> {
   const chunks: Buffer[] = [];
@@ -30,7 +30,7 @@ try {
   }
   const outputPrefix = `${resolve(tmpdir(), "pi-analyze-bundle-")}`;
   if (
-    !/^extensions\/[^/]+\/index\.ts$/.test(request.entryPoint) ||
+    !/^(?:src\/)?extensions\/[^/]+\/index\.ts$/.test(request.entryPoint) ||
     isAbsolute(request.entryPoint) ||
     request.entryPoint.split(/[\\/]/).includes("..") ||
     !isAbsolute(request.outputDirectory) ||

@@ -49,4 +49,4 @@ return result.answers.refund;
 
 The models take text only. Baseten accepts images as `image_url` parts in `state.messages`, which Pi's System One client does not send.
 
-The [extension](../extensions/baseten-decisions/index.ts) lists the models, context limits, and prices that Baseten's `/v1/models` reported when it was written. A model Baseten adds later needs a new entry there.
+The [extension](../src/extensions/baseten-decisions/index.ts) lists the models, context limits, and prices that Baseten's `/v1/models` reported when it was written. A model Baseten adds later needs a new entry there.

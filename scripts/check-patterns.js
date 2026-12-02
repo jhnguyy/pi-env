@@ -6,7 +6,7 @@ import { spawnSync } from "node:child_process";
 import ts from "typescript";
 
 const ROOT = process.cwd();
-const SOURCE_ROOTS = ["extensions", "src", "scripts", "setup", "skills"];
+const SOURCE_ROOTS = ["src", "scripts", "setup", "skills"];
 export const GUARDED_EFFECT_COMBINATORS = ["andThen", "catch", "flatMap", "map", "match", "tap"];
 export const TERMINAL_EFFECT_OPERATIONS = [
   "die",
@@ -176,7 +176,7 @@ export function analyzeText(file, text) {
 
   function visit(node) {
     if (
-      file !== "extensions/_shared/errors.ts" &&
+      file !== "src/packages/errors/errors.ts" &&
       ts.isFunctionDeclaration(node) &&
       node.name?.text === "formatError"
     ) {
@@ -184,7 +184,7 @@ export function analyzeText(file, text) {
         file,
         ...location(sourceFile, node.name),
         message:
-          "Local formatError helper found. Prefer extensions/_shared/errors.ts unless this is intentionally domain-specific.",
+          "Local formatError helper found. Prefer src/packages/errors/errors.ts unless this is intentionally domain-specific.",
       });
     }
 

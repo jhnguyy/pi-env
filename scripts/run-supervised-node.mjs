@@ -1,5 +1,5 @@
 import { Effect, Result } from "effect";
-import * as Process from "../src/process/platform.ts";
+import * as Process from "../src/packages/process/platform.ts";
 import * as HeavyweightLock from "./heavyweight-lock.mjs";
 
 const SIGNAL_EXIT_CODE = { SIGINT: 130, SIGTERM: 143 };

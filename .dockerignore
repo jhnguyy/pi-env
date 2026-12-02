@@ -13,7 +13,8 @@ THIRD_PARTY_SOURCES
 *.tsbuildinfo
 
 # Extension bundles are rebuilt inside the image from source.
-extensions/*/dist
+src/extensions/*/dist
+src/packages/pi/durable/dist
 
 # Local pi state/config and credentials must never enter the image. The repository
 # ships no project-local Pi resources, so these directories hold only local state.

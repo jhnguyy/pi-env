@@ -77,7 +77,7 @@ jobs:
         run: |
           docker buildx bake verification
           docker run --rm pi-env:verification bash -euc \
-            'find extensions -type f -path "*/dist/*" -exec sha256sum {} + | sort' \
+            'find src -type f -path "*/dist/*" -exec sha256sum {} + | sort' \
             > "$RUNNER_TEMP/pi-env-reports/component-sha256.txt"
 
       - name: Verify changed-file policy
@@ -99,7 +99,7 @@ jobs:
           cat "$RUNNER_TEMP/pi-env-reports/verification.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify safe Analyze canary
-        run: docker run --rm pi-env:verification nub run --node analyze -- --checks async-risk src/analyze/policy.ts
+        run: docker run --rm pi-env:verification nub run --node analyze -- --checks async-risk src/packages/code-analysis/policy.ts
 
       - name: Check flake
         run: |

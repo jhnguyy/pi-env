@@ -40,10 +40,11 @@ function assertValidPackageSources(settings) {
   }
 }
 
-// Package filters name resource paths inside the package. pi-env moved its resources out of
-// .pi/ and .agents/, so saved selections must follow them to keep the same meaning.
+// Package filters name resource paths inside the package. Migrate old pi-env paths so
+// user selections still refer to the same resources.
 const RelocatedPrefixes = [
-  [".pi/extensions/", "extensions/"],
+  [".pi/extensions/", "src/extensions/"],
+  ["extensions/", "src/extensions/"],
   [".agents/skills/", "skills/"],
 ];
 

@@ -5,8 +5,7 @@ const script = (name, ...args) => ({ label: name, command: "nub", args: ["run", 
 const codeFile = (file) => /\.[cm]?[jt]sx?$/.test(file);
 const formattable = (file) => /\.(?:[cm]?[jt]sx?|jsonc?|ya?ml|md|css|html)$/.test(file);
 function owner(file) {
-  if (file.startsWith("extensions/_shared/")) return undefined;
-  return /^(extensions\/[^/]+|src\/[^/]+|scripts|setup)\//.exec(file)?.[1];
+  return /^(src\/extensions\/[^/]+|src\/packages\/(?:pi\/)?[^/]+|scripts|setup)\//.exec(file)?.[1];
 }
 
 export function unqualifiedGlobalInputs(files) {
@@ -14,7 +13,7 @@ export function unqualifiedGlobalInputs(files) {
     (file) =>
       (!file.includes("/") && !/\.(?:md|txt)$/.test(file)) ||
       /^(?:\.github|nix|patches|tools)\//.test(file) ||
-      (file.startsWith("extensions/_shared/") && !codeFile(file)),
+      (file.startsWith("src/packages/") && !codeFile(file)),
   );
 }
 
@@ -22,7 +21,7 @@ export function additionalVerificationCommands(files) {
   const commands = new Set();
   for (const file of files) {
     if (file.startsWith("setup/") && file.endsWith(".sh")) commands.add("nub run test:setup");
-    const extension = /^(extensions\/[\w-]+)\/__tests__\/fixtures\//.exec(file)?.[1];
+    const extension = /^(src\/extensions\/[\w-]+)\/__tests__\/fixtures\//.exec(file)?.[1];
     if (extension) {
       commands.add(`nub run test:integration ${extension}`);
       commands.add(`nub run test:workflows ${extension}`);

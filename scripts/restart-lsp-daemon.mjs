@@ -5,8 +5,8 @@ import { connect } from "node:net";
 import { resolve } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
-import { daemonPaths } from "../extensions/dev-tools/paths.ts";
-import { resolveNodeCommand } from "../src/process/platform.ts";
+import { daemonPaths } from "../src/extensions/dev-tools/paths.ts";
+import { resolveNodeCommand } from "../src/packages/process/platform.ts";
 
 async function identity(path) {
   try {
