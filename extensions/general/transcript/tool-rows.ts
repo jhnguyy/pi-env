@@ -45,19 +45,6 @@ function argumentPreview(name: string, fields: unknown): string {
   return shortDescription(Object.keys(fields).join(", "), oneLine);
 }
 
-function childPreview(call: CodemodeChild): string {
-  if (!call.args) return "";
-  if (call.name === "models.classify" || call.name === "models.generateImages") {
-    return shortDescription(call.args, oneLine);
-  }
-  try {
-    const args: unknown = JSON.parse(call.args);
-    return argumentPreview(call.name, args);
-  } catch {
-    return "arguments truncated";
-  }
-}
-
 interface RowState {
   interactive?: boolean;
   summary?: string;
@@ -133,7 +120,8 @@ function appendChildren(
     const row = {
       ...call,
       name: shortDescription(call.name, oneLine),
-      args: theme.fg("muted", childPreview(call)),
+      // Pi captures a bounded preview, not necessarily valid JSON. The row clips it to fit.
+      args: theme.fg("muted", displayToolTextLines(call.args).join(" ")),
     };
     const tree = `  ${branch} `;
     container.addChild(summaryRow(() => row, tree, 0, theme, PANEL_INSET));
