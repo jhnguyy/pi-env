@@ -1,5 +1,5 @@
 import type { Theme } from "@earendil-works/pi-coding-agent";
-import { truncateToWidth, type Component } from "@earendil-works/pi-tui";
+import { truncateToWidth, visibleWidth, type Component } from "@earendil-works/pi-tui";
 
 const ROOT_GUTTER = "   ";
 
@@ -43,7 +43,6 @@ function rowLine(
 ): string {
   const tree = branch ?? ROOT_GUTTER;
   const [role, icon] = statusStyle[row.status];
-  // Anchor the grid to the viewport. Tree indentation consumes name space, not preview space.
   const timeWidth = 9;
   const timeStart = width - timeWidth;
   const nameStart = tree.length + 2;
@@ -58,7 +57,13 @@ function rowLine(
   if (compact) {
     return truncateToWidth(`${heading}${theme.fg("toolTitle", row.name)}`, width, "…");
   }
-  const argsStart = Math.min(28, Math.max(15, Math.floor((width + inset) / 3) + 4)) - inset;
+  // Align short names, but let longer ones borrow preview space without pushing it offscreen.
+  const previewColumn = 17 - inset;
+  const maxNameEnd = Math.max(previewColumn, Math.min(32 - inset, timeStart - 1 - 12));
+  const argsStart = Math.min(
+    maxNameEnd,
+    Math.max(previewColumn, nameStart + visibleWidth(row.name) + 1),
+  );
   const argsWidth = timeStart - argsStart - 1;
   const nameEnd = argsWidth > 0 ? argsStart : timeStart;
   const name = truncateToWidth(row.name, nameEnd - nameStart - 1, "…", true);
