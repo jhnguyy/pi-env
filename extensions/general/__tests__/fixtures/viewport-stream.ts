@@ -1,0 +1,51 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+import { setTimeout } from "node:timers/promises";
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@earendil-works/pi-ai";
+
+const answer = [
+  { lines: ["Answer begins.", "Pause at this line."] },
+  { gate: "fill-room", lines: ["Below the pause.", "Still room below."] },
+  { gate: "overflow-room", lines: Array.from({ length: 24 }, (_, i) => `Answer detail ${i + 1}.`) },
+  { gate: "settle-answer", lines: ["Final answer line."] },
+];
+
+const waitForFile = (name: string) => `while [ ! -e ${name} ]; do sleep .05; done`;
+const print = (...lines: string[]) =>
+  `printf '%s\\n' ${lines.map((line) => `'${line}'`).join(" ")}`;
+const bash = (phase: string, ...commands: string[]) =>
+  fauxAssistantMessage(
+    fauxToolCall("bash", { command: [`phase=${phase}`, ...commands].join("; "), timeout: 20 }),
+    { stopReason: "toolUse" },
+  );
+
+export default function viewportFixture(pi: ExtensionAPI): void {
+  const faux = fauxProvider({ provider: "viewport-fixture", models: [{ id: "preview" }] });
+  faux.setResponses([
+    bash(
+      "scan",
+      print("Scan line 1."),
+      waitForFile("fill-scan"),
+      print(...Array.from({ length: 23 }, (_, i) => `Scan line ${i + 2}.`)),
+      waitForFile("finish-scan"),
+    ),
+    bash(
+      "validate",
+      waitForFile("show-validation"),
+      print("Validate-only live output."),
+      waitForFile("finish-validation"),
+    ),
+    fauxAssistantMessage(answer.map(({ lines }) => fauxText(lines.join("\n\n")))),
+  ]);
+  pi.registerProvider(faux.provider);
+
+  // Pi awaits this event before displaying the next block; the provider still owns the stream.
+  pi.on("message_update", async ({ assistantMessageEvent: event }, ctx) => {
+    const gate = event.type === "text_start" && answer[event.contentIndex]?.gate;
+    if (!gate) return;
+    while (!existsSync(join(ctx.cwd, gate)))
+      await setTimeout(20, undefined, { signal: ctx.signal });
+  });
+  pi.on("agent_end", (_event, ctx) => ctx.ui.setStatus("viewport-fixture", "Fixture settled"));
+}
