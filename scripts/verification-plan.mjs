@@ -1,4 +1,5 @@
 import { globSync } from "node:fs";
+import { parseArgs } from "node:util";
 
 const script = (name, ...args) => ({ label: name, command: "nub", args: ["run", name, ...args] });
 const codeFile = (file) => /\.[cm]?[jt]sx?$/.test(file);
@@ -28,6 +29,30 @@ export function additionalVerificationCommands(files) {
     }
   }
   return [...commands];
+}
+
+export function fullVerificationPlan(args) {
+  const {
+    values: { prebuilt, "defer-workflows": deferWorkflows },
+  } = parseArgs({
+    args,
+    options: { prebuilt: { type: "boolean" }, "defer-workflows": { type: "boolean" } },
+  });
+  if (deferWorkflows && !prebuilt) throw new Error("--defer-workflows requires --prebuilt");
+  return [
+    "format:check",
+    "check:patterns",
+    "check:dependencies",
+    "licenses:check",
+    "typecheck",
+    "lint:type",
+    prebuilt ? "verify:install" : "build",
+    "test:setup",
+    "test:unit",
+    "test:integration",
+    ...(!prebuilt ? ["verify:install"] : []),
+    ...(!deferWorkflows ? ["test:workflows"] : []),
+  ].map((name) => script(name));
 }
 
 export function changedVerificationPlan(change, { checksOnly = false, cwd = process.cwd() } = {}) {
