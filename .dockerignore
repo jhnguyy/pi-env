@@ -12,7 +12,8 @@ THIRD_PARTY_LICENSES
 THIRD_PARTY_SOURCES
 *.tsbuildinfo
 
-# Extension bundles are rebuilt inside the image from source.
+# Extension bundles are rebuilt inside the image from source. Ignore old output too.
+extensions/*/dist
 src/extensions/*/dist
 src/packages/pi/durable/dist
 
