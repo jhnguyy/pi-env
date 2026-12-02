@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { expect, test } from "vitest";
 import { runProcess } from "../../src/process/platform.ts";
-import { changedVerificationPlan } from "../verification-plan.mjs";
+import { changedVerificationPlan, fullVerificationPlan } from "../verification-plan.mjs";
 
 const repo = process.cwd();
 const manifest = JSON.parse(await readFile(join(repo, "package.json"), "utf8"));
@@ -209,45 +209,62 @@ for (const exitCode of [7, 0]) {
   );
 }
 
-for (const prebuilt of [false, true]) {
-  it(
-    prebuilt
-      ? "qualifies baked output without replacing it"
-      : "builds output for source qualification",
-    async ({ workspace }) => {
-      const file = join(workspace.root, "package.json");
-      const pkg = JSON.parse(await readFile(file, "utf8"));
-      const artifact = join(workspace.root, "artifact");
-      await writeFile(artifact, "baked");
-      const noop = `node -e 'process.exit(0)'`;
-      for (const name of [
-        "format:check",
-        "check:patterns",
-        "check:dependencies",
-        "licenses:check",
-        "typecheck",
-        "lint:type",
-        "test:setup",
-        "test:unit",
-        "test:integration",
-        "test:workflows",
-      ]) {
-        pkg.scripts[name] = noop;
-      }
-      pkg.scripts.build = `node -e 'require("node:fs").writeFileSync("artifact", "rebuilt")'`;
-      pkg.scripts["verify:install"] = `node -e 'require("node:fs").readFileSync("artifact")'`;
-      await writeFile(file, JSON.stringify(pkg));
-      const result = await workspace.run("verify:full", prebuilt ? ["--prebuilt"] : []);
-      expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
-      expect(await readFile(artifact, "utf8")).toBe(prebuilt ? "baked" : "rebuilt");
-      if (prebuilt) {
-        await rm(artifact);
-        const missing = await workspace.run("verify:full", ["--prebuilt"]);
-        expect(missing.exitCode).not.toBe(0);
-        expect(missing.stderr).toContain("artifact");
-      }
-    },
+test("defers only the workflow suite when explicitly qualifying prebuilt output", () => {
+  const standalone = fullVerificationPlan(["--prebuilt"]);
+  expect(standalone.at(-1)?.label).toBe("test:workflows");
+  expect(fullVerificationPlan(["--prebuilt", "--defer-workflows"])).toEqual(
+    standalone.slice(0, -1),
   );
+  expect(() => fullVerificationPlan(["--defer-workflows"])).toThrow(
+    "--defer-workflows requires --prebuilt",
+  );
+});
+
+for (const { title, args, prebuilt } of [
+  { title: "builds output for source qualification", args: [], prebuilt: false },
+  {
+    title: "defers workflows but still checks baked output for image qualification",
+    args: ["--prebuilt", "--defer-workflows"],
+    prebuilt: true,
+  },
+]) {
+  it(title, async ({ workspace }) => {
+    const file = join(workspace.root, "package.json");
+    const pkg = JSON.parse(await readFile(file, "utf8"));
+    const artifact = join(workspace.root, "artifact");
+    const marker = join(workspace.root, "workflows-ran");
+    await writeFile(artifact, "baked");
+    for (const name of [
+      "format:check",
+      "check:patterns",
+      "check:dependencies",
+      "licenses:check",
+      "typecheck",
+      "lint:type",
+      "test:setup",
+      "test:unit",
+      "test:integration",
+    ]) {
+      pkg.scripts[name] = ":";
+    }
+    pkg.scripts.build = `node -e 'require("node:fs").writeFileSync("artifact", "rebuilt")'`;
+    pkg.scripts["verify:install"] =
+      `node -e 'require("node:fs").copyFileSync("artifact", "verified-artifact")'`;
+    pkg.scripts["test:workflows"] =
+      `node -e 'require("node:fs").writeFileSync("workflows-ran", "yes")'`;
+    await writeFile(file, JSON.stringify(pkg));
+    const result = await workspace.run("verify:full", args);
+    expect(result.exitCode, `${result.stdout}\n${result.stderr}`).toBe(0);
+    expect(await readFile(artifact, "utf8")).toBe(prebuilt ? "baked" : "rebuilt");
+    expect(await readFile(join(workspace.root, "verified-artifact"), "utf8")).toBe(
+      prebuilt ? "baked" : "rebuilt",
+    );
+    if (prebuilt) {
+      await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
+    } else {
+      expect(await readFile(marker, "utf8")).toBe("yes");
+    }
+  });
 }
 
 it("fails clearly on an unknown base instead of fetching or widening the analysis", async ({

@@ -83,12 +83,12 @@ jobs:
       - name: Verify changed-file policy
         run: docker run --rm -e GITHUB_BASE_REF pi-env:verification nub run verify --checks-only
 
-      - name: Verify baked pi-env components
+      - name: Verify baked pi-env components (workflows run in final runtime)
         id: verify
         run: >-
           docker run --init --name pi-env-verification
           -e PI_ENV_REPORT_DIR=/tmp/pi-env-reports
-          pi-env:verification nub run verify:full --prebuilt
+          pi-env:verification nub run verify:full --prebuilt --defer-workflows
 
       - name: Collect verification reports
         if: always() && steps.verify.outcome != 'skipped'

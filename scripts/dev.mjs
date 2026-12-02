@@ -6,6 +6,7 @@ import { changedFiles } from "./changed-files.mjs";
 import {
   additionalVerificationCommands,
   changedVerificationPlan,
+  fullVerificationPlan,
   unqualifiedGlobalInputs,
 } from "./verification-plan.mjs";
 import { listPlan, runPlan } from "./verification-runner.mjs";
@@ -71,9 +72,8 @@ async function main([command, ...args]) {
     case "verify":
       return verify(args);
     case "full":
-      // Validate before the supervisor allocates work; artifact qualification must
-      // not rebuild the components that the image already contains.
-      parseArgs({ args, options: { prebuilt: { type: "boolean" } } });
+      // Validate the mode before the supervisor allocates work.
+      fullVerificationPlan(args);
       return runSupervisedNode([
         "--heavyweight",
         "--command",
