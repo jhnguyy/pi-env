@@ -11,15 +11,17 @@ import {
   shortDescription,
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
+import { codemodeCalls } from "./codemode-calls";
 import { LivePanel, type PanelPreview } from "./live-panel";
 import { PANEL_INSET, insetComponent } from "./panel";
+import { statusMarker } from "./row";
 import type { SessionView } from "./session-view";
 
 const INLINE_OUTPUT_LINES = 10;
 const SOURCE_LIMIT = 4096;
 const BLOCK_LIMIT = 32;
 
-type RunningCall = { rootId: string; invalidate?: () => void };
+type RunningCall = { rootId: string; invalidate?: () => void; status?: ToolPreview };
 type ToolPreview = PanelPreview & { source: string };
 type InlineOwner = { rootId: string; callId: string };
 type RowContext = Pick<
@@ -40,6 +42,16 @@ function outputTail(result: unknown): string {
     if (remaining <= 0) break;
   }
   return displayToolTextLines(parts.reverse().join("\n")).join("\n").trimEnd();
+}
+
+function codemodeStatus(source: string, result: unknown): ToolPreview | undefined {
+  if (!isObject(result)) return;
+  const lines = codemodeCalls(result.details).flatMap(({ status, name }) => {
+    const toolName = shortDescription(name, { oneLine: true });
+    return toolName ? [`${statusMarker(status)} ${toolName}`] : [];
+  });
+  if (lines.length)
+    return { source, label: "Running · Codemode", text: lines.join("\n"), maxRows: 10 };
 }
 
 export class LiveToolTail {
@@ -82,6 +94,9 @@ export class LiveToolTail {
   }: Pick<ToolExecutionUpdateEvent, "toolCallId" | "toolName" | "partialResult">): void {
     const call = this.calls.get(toolCallId);
     if (!call || !this.calls.has(call.rootId)) return;
+    if (call.rootId === toolCallId && toolName === "codemode") {
+      call.status = codemodeStatus(toolCallId, partialResult);
+    }
     const text = outputTail(partialResult);
     if (!text) return;
     let previews = this.previews.get(call.rootId);
@@ -113,6 +128,8 @@ export class LiveToolTail {
 
   previewFor(id: string): ToolPreview | undefined {
     if (this.detailsVisible?.() !== false) return;
+    const status = this.calls.get(id)?.status;
+    if (status) return status;
     let latest: ToolPreview | undefined;
     for (const preview of this.previews.get(id)?.values() ?? []) latest = preview;
     return latest;

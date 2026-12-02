@@ -6,8 +6,8 @@ import { fauxAssistantMessage, fauxProvider, fauxText, fauxToolCall } from "@ear
 
 const answer = [
   { lines: ["Answer begins.", "Pause at this line."] },
-  { gate: "fill-room", lines: ["Below the pause.", "Still room below."] },
-  { gate: "overflow-room", lines: Array.from({ length: 24 }, (_, i) => `Answer detail ${i + 1}.`) },
+  { gate: "continue-answer", lines: ["Below the pause.", "Answer continues."] },
+  { gate: "extend-answer", lines: Array.from({ length: 24 }, (_, i) => `Answer detail ${i + 1}.`) },
   { gate: "settle-answer", lines: ["Final answer line."] },
 ];
 
@@ -30,11 +30,11 @@ export default function viewportFixture(pi: ExtensionAPI): void {
       print(...Array.from({ length: 23 }, (_, i) => `Scan line ${i + 2}.`)),
       waitForFile("finish-scan"),
     ),
-    bash(
-      "validate",
-      waitForFile("show-validation"),
-      print("Validate-only live output."),
-      waitForFile("finish-validation"),
+    fauxAssistantMessage(
+      fauxToolCall("codemode", {
+        code: `await tools.bash({ command: ${JSON.stringify(waitForFile("finish-validation"))}, timeout: 20 }); text("Validation finished.");`,
+      }),
+      { stopReason: "toolUse" },
     ),
     fauxAssistantMessage(answer.map(({ lines }) => fauxText(lines.join("\n\n")))),
   ]);

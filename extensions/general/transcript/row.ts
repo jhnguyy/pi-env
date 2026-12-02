@@ -14,6 +14,10 @@ const statusStyle = {
   cancelled: ["muted", "⊘"],
 } as const;
 
+export function statusMarker(status: keyof typeof statusStyle): string {
+  return statusStyle[status][1];
+}
+
 interface Row {
   status: keyof typeof statusStyle;
   name: string;

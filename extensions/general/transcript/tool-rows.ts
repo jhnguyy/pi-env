@@ -1,7 +1,6 @@
 import {
   highlightCode,
   type AgentToolResult,
-  type CodemodeToolDetails,
   type Theme,
   type ToolRenderers,
   type ToolRendererResolver,
@@ -14,7 +13,6 @@ import {
   imageFallback,
   type Component,
 } from "@earendil-works/pi-tui";
-import { Schema } from "effect";
 import { isObject } from "../../_shared/object";
 import {
   displayToolTextLines,
@@ -22,12 +20,12 @@ import {
   shortDescription,
   type NativeToolRenderContext,
 } from "../../_shared/tool-render";
+import { codemodeCalls, type CodemodeChild } from "./codemode-calls";
 import type { LiveToolTail } from "./live-tool-tail";
 import { PANEL_INSET, insetComponent, toolDetailPanel } from "./panel";
 import { summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
-type ChildCall = Omit<CodemodeToolDetails["calls"][number], "id">;
 const oneLine = { oneLine: true } as const;
 const empty: Component = { render: () => [], invalidate() {} };
 const isShell = (name: string) => name === "bash" || name === "powershell";
@@ -47,7 +45,7 @@ function argumentPreview(name: string, fields: unknown): string {
   return shortDescription(Object.keys(fields).join(", "), oneLine);
 }
 
-function childPreview(call: ChildCall): string {
+function childPreview(call: CodemodeChild): string {
   if (!call.args) return "";
   if (call.name === "models.classify" || call.name === "models.generateImages") {
     return shortDescription(call.args, oneLine);
@@ -77,22 +75,7 @@ function rowState(context: NativeToolRenderContext): RowState {
   return (state[compactState] ??= {});
 }
 
-const isChildCall: (call: unknown) => call is ChildCall = Schema.is(
-  Schema.Struct({
-    name: Schema.String,
-    args: Schema.String,
-    status: Schema.Literals(["running", "ok", "error", "cancelled"]),
-    durationMs: Schema.optional(Schema.Number),
-    error: Schema.optional(Schema.String),
-    cost: Schema.optional(Schema.Number),
-  }),
-);
-
-function codemodeCalls(details: unknown): ChildCall[] {
-  return isObject(details) && Array.isArray(details.calls) ? details.calls.filter(isChildCall) : [];
-}
-
-function callSummary(calls: readonly ChildCall[], theme: Theme): string {
+function callSummary(calls: readonly CodemodeChild[], theme: Theme): string {
   if (!calls.length) return theme.fg("muted", "script");
   const counts = new Map<string, number>();
   let failed = 0;
@@ -139,7 +122,7 @@ function fallbackResult(
 
 function appendChildren(
   container: ReturnType<typeof toolDetailPanel>,
-  calls: readonly ChildCall[],
+  calls: readonly CodemodeChild[],
   theme: Theme,
 ): void {
   let priced = 0;
@@ -175,7 +158,7 @@ const codemodeHeader = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\n
 
 function appendCodemodeDetails(
   panel: ReturnType<typeof toolDetailPanel>,
-  calls: readonly ChildCall[],
+  calls: readonly CodemodeChild[],
   result: AgentToolResult<unknown>,
   theme: Theme,
   context: NativeToolRenderContext,

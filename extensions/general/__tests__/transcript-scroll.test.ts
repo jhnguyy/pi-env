@@ -16,37 +16,13 @@ function transcript(rows: string[]) {
   };
 }
 
-it("fills the room below the last line before automatically following again", () => {
-  const { scroll, frame } = transcript(["one", "two", "three", "four", "five", ""]);
-  expect(frame()).toEqual(["three", "four", "five", ""]);
-  scroll.scrollBy(20);
-  expect(frame()).toEqual(["five", "", "", ""]);
-  expect(frame(["one", "two", "three", "four", "five", "six", ""])).toEqual([
-    "five",
-    "six",
-    "",
-    "",
-  ]);
-  expect(frame(["one", "two", "three", "four", "five", "six", "seven", "eight"])).toEqual([
-    "five",
-    "six",
-    "seven",
-    "eight",
-  ]);
-  expect(frame(["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"])).toEqual([
-    "six",
-    "seven",
-    "eight",
-    "nine",
-  ]);
-  expect(scroll.isFollowingEnd).toBe(true);
-});
-
-it("follows when output fills a request for room before the next layout", () => {
+it("stops at the natural end and still follows new output", () => {
   const initial = ["one", "two", "three", "four", "five", "six"];
   const { scroll, frame } = transcript(initial);
-  expect(frame()).toEqual(["three", "four", "five", "six"]);
-  scroll.scrollBy(1);
+  const end = ["three", "four", "five", "six"];
+  expect(frame()).toEqual(end);
+  scroll.scrollBy(20);
+  expect(frame()).toEqual(end);
   expect(frame([...initial, "seven", "eight"])).toEqual(["five", "six", "seven", "eight"]);
   expect(scroll.isFollowingEnd).toBe(true);
 });
@@ -63,6 +39,8 @@ it("keeps ordinary scrollback pinned when text arrives, but lets a reader jump t
   const { scroll, frame } = transcript(history);
   expect(frame()).toEqual(["three", "four", "five", "six"]);
   scroll.scrollBy(-1);
+  // A fold can bring the natural end to the reader without them asking to follow again.
+  expect(frame(history.slice(0, -1))).toEqual(["two", "three", "four", "five"]);
   const changed = [...history, "seven", "eight", "nine"];
   expect(frame(changed)).toEqual(["two", "three", "four", "five"]);
   scroll.scrollToEnd();
@@ -82,7 +60,12 @@ it("leaves room below an anchored line when manual collapse removes the rows und
     "visible anchor",
   );
   scroll.scrollTo(scroll.scrollTop, { disableFollow: true });
-  expect(frame()).toEqual(["visible anchor", "fold heading", "", ""]);
+  const pinned = ["visible anchor", "fold heading", "", ""];
+  expect(frame()).toEqual(pinned);
+  scroll.scrollBy(20);
+  expect(frame()).toEqual(pinned);
+  scroll.scrollToEnd();
+  expect(frame()).toEqual(["earlier", "visible anchor", "fold heading", ""]);
 });
 
 it("recovers the last page when the old anchor lands exactly on the last line after a fold", () => {

@@ -7,7 +7,12 @@ import {
   type TuiMouseEvent,
 } from "@earendil-works/pi-tui";
 
-export type PanelPreview = { source: string | Component; label: string; text: string };
+export type PanelPreview = {
+  source: string | Component;
+  label: string;
+  text: string;
+  maxRows?: number;
+};
 const EMPTY: readonly string[] = [];
 
 /** The live preview frame shared by regular tool rows and the fullscreen transcript. */
@@ -30,8 +35,9 @@ export class LivePanel implements Component {
   }
 
   render(width: number): readonly string[] {
-    const limit = this.maxRows();
-    if (!this.preview || width < 1 || limit < 2) return EMPTY;
+    if (!this.preview || width < 1) return EMPTY;
+    const limit = Math.min(this.maxRows(), this.preview.maxRows ?? Infinity);
+    if (limit < 2) return EMPTY;
     const padding = Math.min(this.outputPad, Math.max(0, Math.floor((width - 2) / 2)));
     const gutter = " ".repeat(padding);
     const innerWidth = width - padding * 2;
