@@ -48,5 +48,8 @@ export default function viewportFixture(pi: ExtensionAPI): void {
     while (!existsSync(join(ctx.cwd, gate)))
       await setTimeout(20, undefined, { signal: ctx.signal });
   });
-  pi.on("agent_end", (_event, ctx) => ctx.ui.setStatus("viewport-fixture", "Fixture settled"));
+  let turns = 0;
+  pi.on("agent_end", (_event, ctx) => {
+    ctx.ui.setStatus("viewport-fixture", ++turns === 1 ? "Fixture settled" : "Follow-up settled");
+  });
 }

@@ -395,16 +395,27 @@ it("keeps the newest turn unfolded until the next request in fullscreen", async 
   expect(screenRow(settled, anchor)).toBe(screenRow(reading, anchor));
   expect(settled).not.toContain("Final answer line.");
 
-  send("-l", "\x1b[1;5F"); // Ctrl+End
-  await visible("Final answer line.");
   send("-l", "\x1b[1;5H"); // Ctrl+Home
   const fold = "agent · 2 tools";
   const completed = await visible("✓ codemode");
   expect(completed).toContain("✓ bash");
   expect(completed).not.toContain(fold);
 
+  send("-l", "\x1b[1;5F"); // Ctrl+End
+  await visible("Final answer line.");
+  send("PageUp");
+  const reviewing = await wait(
+    (screen) => screen.includes("Answer detail ") && !screen.includes("Final answer line."),
+  );
+  const reviewedLine = reviewing.match(/^ +Answer detail \d+\./m)?.[0]?.trim();
+  if (!reviewedLine) throw new Error(`Expected a visible answer paragraph: ${reviewing}`);
   send("-l", "Show the next result.");
   send("Enter");
+  const afterFold = await visible("Follow-up settled");
+  expect(screenRow(afterFold, reviewedLine)).toBe(screenRow(reviewing, reviewedLine));
+  expect(afterFold).not.toContain("Follow-up answer.");
+
+  send("-l", "\x1b[1;5H"); // Ctrl+Home
   const folded = await visible(`▸ ${fold}`);
   expect(folded).not.toContain("✓ codemode");
   const foldRow = screenRow(folded, fold);
