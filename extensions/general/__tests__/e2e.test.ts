@@ -344,35 +344,35 @@ it("keeps the live viewport coherent through tool handoff, scroll room, and fold
     "--model",
     "preview",
     "--tools",
-    "viewport_scan,viewport_validate",
+    "bash",
     "Run both checks and summarize the results.",
   );
   const release = (name: string) => writeFileSync(join(terminal.root, name), "");
   const visible = (text: string) => wait((screen) => screen.includes(text));
 
-  const first = await visible("Scan line 1.");
-  expect(first).toMatch(/viewport_scan[^\n]*\n +Running\s*\n +Scan line 1\./);
+  const first = await wait((screen) => /^ +Scan line 1\./m.test(screen));
+  expect(first).toMatch(/phase=scan[^\n]*\n +Running\s*\n +Scan line 1\./);
   release("fill-scan");
   const full = await visible("Scan line 24.");
   expect(full.match(/^ +Scan line \d+\./gm)).toHaveLength(14);
-  expect(full).not.toContain("Scan line 1.");
+  expect(full).not.toMatch(/^ +Scan line 1\./m);
   const overPanel = screenRow(full, "Scan line 24.") + 1;
   send("-l", `\x1b[<64;12;${overPanel}M`);
   const browsed = await wait(
     (screen) => screen.includes("Scan line 23.") && !screen.includes("Scan line 24."),
   );
-  expect(screenRow(browsed, "viewport_scan")).toBe(screenRow(full, "viewport_scan"));
+  expect(screenRow(browsed, "phase=scan")).toBe(screenRow(full, "phase=scan"));
   send("-l", `\x1b[<65;12;${overPanel}M`);
   await visible("Scan line 24.");
-  release("finish-viewport_scan");
+  release("finish-scan");
 
-  const queued = await visible("viewport_validate");
+  const queued = await visible("phase=validate");
   expect(queued).not.toContain("Running");
   release("show-validation");
-  const next = await visible("Validate-only live output.");
-  expect(next).toMatch(/viewport_validate[^\n]*\n +Running\s*\n +Validate-only live output\./);
+  const next = await wait((screen) => /^ +Validate-only live output\./m.test(screen));
+  expect(next).toMatch(/phase=validate[^\n]*\n +Running\s*\n +Validate-only live output\./);
   expect(next).not.toContain("Scan line 24.");
-  release("finish-viewport_validate");
+  release("finish-validation");
 
   const pause = "Pause at this line.";
   await visible(pause);
@@ -401,10 +401,10 @@ it("keeps the live viewport coherent through tool handoff, scroll room, and fold
   const foldRow = screenRow(folded, fold);
   click(folded, fold);
   const opened = await wait(
-    (screen) => screen.includes(`▾ ${fold}`) && screen.includes("viewport_scan"),
+    (screen) => screen.includes(`▾ ${fold}`) && screen.includes("phase=scan"),
   );
   click(opened, fold, 13);
   const closed = await visible(`▸ ${fold}`);
   expect(screenRow(closed, fold)).toBe(foldRow);
-  expect(closed).not.toContain("viewport_scan");
+  expect(closed).not.toContain("phase=scan");
 });

@@ -1,8 +1,8 @@
-import {
-  type ExtensionAPI,
-  type Theme,
-  type ToolExecutionStartEvent,
-  type ToolExecutionUpdateEvent,
+import type {
+  ExtensionAPI,
+  Theme,
+  ToolExecutionStartEvent,
+  ToolExecutionUpdateEvent,
 } from "@earendil-works/pi-coding-agent";
 import type { Component } from "@earendil-works/pi-tui";
 import { isObject } from "../../_shared/object";
