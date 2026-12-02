@@ -1,0 +1,1039 @@
+/**
+ * backend.ts — LspBackend: Effect-owned per-language-server subprocess manager.
+ */
+
+import type { ChildProcess } from "node:child_process";
+import { existsSync } from "node:fs";
+import { dirname, extname, join, resolve as resolvePath } from "node:path";
+
+import { Cause, Data, Deferred, Effect, Exit, Fiber, Scope } from "effect";
+
+import { scopedChildProcess } from "../../packages/process/platform.js";
+import { serializeMessage, LspParser, type LspMessage } from "./lsp-transport";
+import { DocumentManager, MAX_OPEN_DOCUMENTS } from "./document-manager";
+import { DiagnosticsCache } from "./diagnostics-cache";
+import { pathToUri, toOneBased, severityLabel, truncateMessage } from "./utils";
+import type { DiagnosticItem, InitializationState, ProjectMode } from "./protocol";
+import type { LspBackendConfig } from "./backend-configs";
+import { findNodeBinaryLite } from "../../packages/process/node-bin-lite";
+import {
+  noopToolingTelemetryRuntime,
+  type ToolingTelemetryRuntime,
+} from "../../packages/telemetry/tooling.js";
+import {
+  DevToolsOperation,
+  DevToolsSpanName,
+  inheritDevToolsParentSpan,
+  withSafeDevToolsSpan,
+} from "./telemetry";
+import {
+  LSP_INIT_TIMEOUT_MS,
+  LSP_REQUEST_TIMEOUT_MS,
+  LSP_SEMANTIC_REQUEST_TIMEOUT_MS,
+} from "./timeouts";
+
+const COLD_SEMANTIC_METHODS = new Set([
+  "textDocument/documentSymbol",
+  "workspace/symbol",
+  "textDocument/hover",
+  "textDocument/definition",
+  "textDocument/implementation",
+  "textDocument/references",
+]);
+
+export function lspRequestTimeoutMs(method: string): number {
+  return COLD_SEMANTIC_METHODS.has(method)
+    ? LSP_SEMANTIC_REQUEST_TIMEOUT_MS
+    : LSP_REQUEST_TIMEOUT_MS;
+}
+
+export async function findBinary(name: string): Promise<string | null> {
+  return findNodeBinaryLite(name, import.meta.url);
+}
+
+type Pending = {
+  deferred: Deferred.Deferred<LspMessage, LspBackendError>;
+  generation: number;
+};
+
+type ListenerSet = {
+  parser: LspParser;
+  onStdout: (chunk: Buffer) => void;
+  onStderr: (chunk: Buffer) => void;
+  onExit: (code: number | null, signal: NodeJS.Signals | null) => void;
+  onError: (err: Error) => void;
+};
+
+type BackendResource = {
+  startup?: Fiber.Fiber<void, LspBackendError>;
+  scope?: Scope.Closeable;
+  process?: ChildProcess;
+  listeners?: ListenerSet;
+  stderrTail: string;
+};
+
+type SemanticRequestSummary = {
+  method: string;
+  itemCount: number;
+};
+
+type SemanticFailureSummary = {
+  method: string;
+  detail: string;
+};
+
+const MAX_STATUS_DETAIL_LENGTH = 256;
+
+function compactStatusDetail(value: string): string {
+  const normalized = value.replace(/\s+/g, " ").trim();
+  return normalized.length <= MAX_STATUS_DETAIL_LENGTH
+    ? normalized
+    : `${normalized.slice(0, MAX_STATUS_DETAIL_LENGTH - 3)}...`;
+}
+
+export type BackendStatusSnapshot = {
+  name: string;
+  running: boolean;
+  initializationState: InitializationState;
+  semanticAvailable: boolean;
+  lastSemanticRequest?: SemanticRequestSummary;
+  semanticFailure?: SemanticFailureSummary;
+  stderrTail?: string;
+  startupFailure?: string;
+  projectMode: ProjectMode;
+  projectRoot?: string;
+  tsconfigPath?: string;
+};
+
+type BackendLifecycle = Data.TaggedEnum<{
+  idle: { generation: number };
+  unavailable: { generation: number; message: string };
+  starting: {
+    generation: number;
+    ready: Deferred.Deferred<void, LspBackendError>;
+    resource: BackendResource;
+  };
+  running: { generation: number; resource: BackendResource };
+  stopping: {
+    generation: number;
+    done: Deferred.Deferred<void>;
+    resource: BackendResource;
+  };
+}>;
+type ActiveBackend = Extract<BackendLifecycle, { _tag: "starting" | "running" }>;
+type StoppingBackend = Extract<BackendLifecycle, { _tag: "stopping" }>;
+
+const BackendLifecycle = Data.taggedEnum<BackendLifecycle>();
+
+export const LspBackendErrorKind = {
+  Unavailable: "unavailable",
+  ShuttingDown: "shutting_down",
+  Lookup: "lookup",
+  Startup: "startup",
+  Cancelled: "cancelled",
+  Initialize: "initialize",
+  Request: "request",
+  ProcessExit: "process_exit",
+  Shutdown: "shutdown",
+  Document: "document",
+} as const;
+export type LspBackendErrorKind = (typeof LspBackendErrorKind)[keyof typeof LspBackendErrorKind];
+
+export class LspBackendError extends Data.TaggedError("LspBackendError")<{
+  readonly kind: LspBackendErrorKind;
+  readonly message: string;
+}> {}
+
+function backendError(kind: LspBackendErrorKind, message: string): LspBackendError {
+  return new LspBackendError({ kind, message });
+}
+
+function backendErrorFromCause(
+  kind: LspBackendErrorKind,
+  prefix: string,
+  cause: unknown,
+): LspBackendError {
+  const detail =
+    cause instanceof Error
+      ? cause.message
+      : typeof cause === "object" && cause !== null && "message" in cause
+        ? String(cause.message)
+        : String(cause);
+  return backendError(kind, `${prefix}: ${detail}`.slice(0, 4_000));
+}
+
+function formatDiagnosticCode(
+  diagnostic: { code?: unknown; source?: unknown },
+  prefix: string,
+): string {
+  const rawCode = diagnostic.code != null ? String(diagnostic.code) : "";
+  if (!rawCode) return "";
+  if (diagnostic.source === "effect") return `effect(${rawCode})`;
+  return prefix && !rawCode.startsWith(prefix) ? `${prefix}${rawCode}` : rawCode;
+}
+
+function emptyResource(): BackendResource {
+  return { stderrTail: "" };
+}
+
+export class LspBackend {
+  private lifecycle: BackendLifecycle = BackendLifecycle.idle({ generation: 0 });
+  private nextLspId = 1;
+  private readonly pendingLsp = new Map<number, Pending>();
+  private initialWorkspaceRoot: string | null = null;
+  private semanticAvailable = false;
+  private lastSemanticRequest: SemanticRequestSummary | undefined;
+  private startupFailureDetail: string | undefined;
+  private semanticFailure: SemanticFailureSummary | undefined;
+
+  readonly diagnostics = new DiagnosticsCache();
+  private readonly docManager: DocumentManager;
+
+  readonly name: string;
+  private readonly binaryName: string;
+  private readonly binaryArgs: string[];
+  private readonly launchCommand: string;
+  private readonly launchArgs: string[];
+  private readonly nodeExecPathShim: string | undefined;
+  private readonly extensionMap: Map<string, string>;
+  private readonly lspCapabilities: object;
+  private readonly initializationOptions: object | undefined;
+  private readonly codePrefix: string;
+  private readonly rootMarkers: string[];
+  readonly supportsWorkspaceSymbols: boolean;
+
+  constructor(
+    config: LspBackendConfig,
+    private readonly telemetry: ToolingTelemetryRuntime = noopToolingTelemetryRuntime,
+  ) {
+    this.name = config.name;
+    this.binaryName = config.binaryName;
+    this.binaryArgs = config.binaryArgs;
+    this.launchCommand = config.launchCommand;
+    this.launchArgs = config.launchArgs;
+    this.nodeExecPathShim = config.nodeExecPathShim;
+    this.extensionMap = config.extensions;
+    this.lspCapabilities = config.capabilities;
+    this.initializationOptions = config.initializationOptions;
+    this.codePrefix = config.codePrefix;
+    this.rootMarkers = config.rootMarkers;
+    this.supportsWorkspaceSymbols = config.supportsWorkspaceSymbols;
+    this.docManager = new DocumentManager(
+      (path) => this.getLanguageId(path),
+      (path) => this.findProjectRoot(path),
+    );
+  }
+
+  private provideTelemetry<A, E>(effect: Effect.Effect<A, E>): Effect.Effect<A, E> {
+    return this.telemetry.provide(inheritDevToolsParentSpan(effect));
+  }
+
+  handles(filePath: string): boolean {
+    return this.extensionMap.has(extname(filePath));
+  }
+
+  getLanguageId(filePath: string): string {
+    return this.extensionMap.get(extname(filePath)) ?? this.name;
+  }
+
+  findProjectRoot(filePath: string): string | null {
+    if (this.rootMarkers.length === 0) return null;
+    const configMarkers = this.rootMarkers.filter(
+      (marker) => marker === "tsconfig.json" || marker === "jsconfig.json",
+    );
+    return (
+      this.findNearestRootMarker(filePath, configMarkers) ??
+      this.findNearestRootMarker(filePath, this.rootMarkers)
+    );
+  }
+
+  private findNearestRootMarker(filePath: string, markers: string[]): string | null {
+    if (markers.length === 0) return null;
+    let dir = dirname(filePath);
+    while (true) {
+      for (const marker of markers) {
+        if (existsSync(resolvePath(dir, marker))) return dir;
+      }
+      const parent = dirname(dir);
+      if (parent === dir) return null;
+      dir = parent;
+    }
+  }
+
+  getProjectRoot(filePath: string): string {
+    return this.docManager.getProjectRoot(filePath);
+  }
+
+  get isRunning(): boolean {
+    return this.lifecycle._tag === "running";
+  }
+
+  get openUris(): string[] {
+    return this.docManager.openUris;
+  }
+
+  getDocumentSnapshot(absolutePath: string): { version: number; content: string } | undefined {
+    const document = this.docManager.getDoc(pathToUri(absolutePath));
+    return document ? { version: document.version, content: document.content } : undefined;
+  }
+
+  get projectRoots(): string[] {
+    return this.docManager.projectRoots;
+  }
+
+  recordSemanticResult(method: string, itemCount: number): void {
+    this.semanticAvailable = true;
+    this.semanticFailure = undefined;
+    this.lastSemanticRequest = { method, itemCount };
+  }
+
+  recordSemanticFailure(method: string, detail: string): void {
+    this.semanticAvailable = false;
+    this.semanticFailure = { method, detail: compactStatusDetail(detail) };
+    this.lastSemanticRequest = { method, itemCount: 0 };
+  }
+
+  didLastSemanticRequestFail(method: string): boolean {
+    return this.semanticFailure?.method === method;
+  }
+
+  private snapshotInitializationState(): InitializationState {
+    if (this.lifecycle._tag === "running") return "initialized";
+    return this.startupFailureDetail || this.lifecycle._tag === "unavailable"
+      ? "failed"
+      : "initializing";
+  }
+
+  private snapshotProject(): {
+    projectMode: ProjectMode;
+    projectRoot?: string;
+    tsconfigPath?: string;
+  } {
+    const projectRoot = this.projectRoots[0];
+    const tsconfigPath = projectRoot ? join(projectRoot, "tsconfig.json") : undefined;
+    const projectMode: ProjectMode =
+      tsconfigPath && existsSync(tsconfigPath)
+        ? "configured"
+        : projectRoot
+          ? "inferred"
+          : "unknown";
+    return {
+      projectMode,
+      ...(projectRoot ? { projectRoot } : {}),
+      ...(projectMode === "configured" && tsconfigPath ? { tsconfigPath } : {}),
+    };
+  }
+
+  getStatusSnapshot(): BackendStatusSnapshot {
+    const resource =
+      this.lifecycle._tag === "starting" ||
+      this.lifecycle._tag === "running" ||
+      this.lifecycle._tag === "stopping"
+        ? this.lifecycle.resource
+        : undefined;
+    const initializationState = this.snapshotInitializationState();
+    const project = this.snapshotProject();
+    return {
+      name: this.name,
+      running: this.lifecycle._tag === "running",
+      initializationState,
+      semanticAvailable: this.lifecycle._tag === "running" && this.semanticAvailable,
+      ...(this.lastSemanticRequest ? { lastSemanticRequest: this.lastSemanticRequest } : {}),
+      ...(this.semanticFailure ? { semanticFailure: this.semanticFailure } : {}),
+      ...(resource?.stderrTail ? { stderrTail: compactStatusDetail(resource.stderrTail) } : {}),
+      ...(this.startupFailureDetail ? { startupFailure: this.startupFailureDetail } : {}),
+      ...project,
+    };
+  }
+
+  ensureStartedEffect(): Effect.Effect<void, LspBackendError> {
+    return Effect.uninterruptibleMask((restore) => {
+      switch (this.lifecycle._tag) {
+        case "running":
+          return Effect.void;
+        case "starting":
+          return restore(Deferred.await(this.lifecycle.ready));
+        case "stopping":
+          return Effect.fail(
+            backendError(LspBackendErrorKind.ShuttingDown, `${this.name} LSP is shutting down`),
+          );
+        case "unavailable":
+          return Effect.fail(backendError(LspBackendErrorKind.Unavailable, this.lifecycle.message));
+        case "idle": {
+          this.resetSemanticState();
+          const ready = Deferred.makeUnsafe<void, LspBackendError>();
+          const generation = this.lifecycle.generation + 1;
+          const resource = emptyResource();
+          this.lifecycle = BackendLifecycle.starting({ generation, ready, resource });
+          const startup = withSafeDevToolsSpan(
+            this.telemetry.diagnostics,
+            DevToolsSpanName.BackendStartup,
+            { operation: DevToolsOperation.Startup, backend: this.name },
+            this.startEffect(generation, ready, resource),
+            (error) => error.kind,
+          ).pipe(Effect.onError((cause) => this.failStartupEffect(generation, cause)));
+          // Publish the backend-owned worker before restoring waiter interruption.
+          return Effect.gen(function* () {
+            resource.startup = yield* Effect.forkDetach(startup);
+            yield* restore(Deferred.await(ready));
+          });
+        }
+      }
+    });
+  }
+
+  ensureStarted(): Promise<void> {
+    return Effect.runPromise(this.provideTelemetry(this.ensureStartedEffect()));
+  }
+
+  private startEffect(
+    generation: number,
+    ready: Deferred.Deferred<void, LspBackendError>,
+    owned: BackendResource,
+  ): Effect.Effect<void, LspBackendError> {
+    return Effect.gen({ self: this }, function* () {
+      let command = this.launchCommand;
+      let args = this.launchArgs;
+      if (command === this.binaryName) {
+        const binary = yield* Effect.tryPromise({
+          try: () => findBinary(this.binaryName),
+          catch: (cause) =>
+            backendErrorFromCause(
+              LspBackendErrorKind.Lookup,
+              `${this.name} language server lookup failed`,
+              cause,
+            ),
+        });
+        if (!binary) {
+          const extension = this.extensionMap.keys().next().value?.slice(1) ?? this.name;
+          const message =
+            `${this.name} language server (${this.binaryName}) is not installed — ` +
+            `.${extension} language intelligence unavailable`;
+          console.warn(`[dev-tools-daemon] WARNING: ${message}`);
+          return yield* backendError(LspBackendErrorKind.Unavailable, message);
+        }
+        command = binary;
+        args = this.binaryArgs;
+      }
+
+      yield* this.assertStartingEffect(generation);
+      const scope = yield* Scope.make();
+      owned.scope = scope;
+      yield* this.assertStartingEffect(generation);
+
+      const env = this.nodeExecPathShim
+        ? {
+            ...process.env,
+            NODE_OPTIONS:
+              `${process.env.NODE_OPTIONS ? `${process.env.NODE_OPTIONS} ` : ""}` +
+              `--import ${this.nodeExecPathShim}`,
+          }
+        : process.env;
+      const child = yield* Scope.provide(
+        scopedChildProcess(command, args, { stdio: ["pipe", "pipe", "pipe"], env }),
+        scope,
+      ).pipe(
+        Effect.mapError((cause) =>
+          backendErrorFromCause(
+            LspBackendErrorKind.Startup,
+            `${this.name} language server failed to start`,
+            cause,
+          ),
+        ),
+      );
+      owned.process = child;
+      yield* this.assertStartingEffect(generation);
+
+      const listeners = yield* Effect.try({
+        try: () => this.attach(child, generation),
+        catch: (cause) =>
+          backendErrorFromCause(
+            LspBackendErrorKind.Startup,
+            `${this.name} language server listener setup failed`,
+            cause,
+          ),
+      });
+      owned.listeners = listeners;
+      yield* this.assertStartingEffect(generation);
+      yield* withSafeDevToolsSpan(
+        this.telemetry.diagnostics,
+        DevToolsSpanName.BackendInitialize,
+        { operation: DevToolsOperation.Initialize, backend: this.name, method: "initialize" },
+        this.initializeEffect(generation),
+        (error) => error.kind,
+      );
+      yield* this.publishRunningEffect(generation, ready);
+    });
+  }
+
+  private assertStartingEffect(generation: number): Effect.Effect<void, LspBackendError> {
+    return Effect.suspend(() =>
+      this.lifecycle._tag === "starting" && this.lifecycle.generation === generation
+        ? Effect.void
+        : Effect.fail(
+            backendError(LspBackendErrorKind.Cancelled, `${this.name} LSP startup cancelled`),
+          ),
+    );
+  }
+
+  private publishRunningEffect(
+    generation: number,
+    ready: Deferred.Deferred<void, LspBackendError>,
+  ): Effect.Effect<void, LspBackendError> {
+    return Effect.suspend(() => {
+      if (this.lifecycle._tag !== "starting" || this.lifecycle.generation !== generation) {
+        return Effect.fail(
+          backendError(LspBackendErrorKind.Cancelled, `${this.name} LSP startup cancelled`),
+        );
+      }
+      this.lifecycle = BackendLifecycle.running({
+        generation,
+        resource: this.lifecycle.resource,
+      });
+      this.startupFailureDetail = undefined;
+      return Deferred.succeed(ready, undefined).pipe(Effect.asVoid);
+    }).pipe(Effect.uninterruptible);
+  }
+
+  private failStartupEffect(
+    generation: number,
+    cause: Cause.Cause<LspBackendError>,
+  ): Effect.Effect<void> {
+    const failure = Cause.squash(cause);
+    const error =
+      failure instanceof LspBackendError
+        ? failure
+        : backendError(LspBackendErrorKind.Startup, `${this.name} LSP startup failed`);
+    return Effect.gen({ self: this }, function* () {
+      const state = this.lifecycle;
+      // Shutdown or process exit may already own cleanup and readiness settlement.
+      if (state._tag !== "starting" || state.generation !== generation) return;
+
+      this.semanticAvailable = false;
+      this.startupFailureDetail = compactStatusDetail(error.message);
+      const stopping = this.beginStopping(state);
+      const unavailable =
+        error.kind === LspBackendErrorKind.Unavailable ? error.message : undefined;
+      yield* Effect.gen({ self: this }, function* () {
+        this.resetCaches();
+        yield* this.failAllPendingEffect(error, generation);
+        yield* this.cleanupResourceEffect(state.resource);
+      }).pipe(
+        Effect.onExit((exit) =>
+          this.finishStopping(stopping, exit, unavailable).pipe(
+            Effect.andThen(Deferred.failCause(state.ready, cause)),
+            Effect.asVoid,
+          ),
+        ),
+      );
+    });
+  }
+
+  private attach(process: ChildProcess, generation: number): ListenerSet {
+    const parser = new LspParser((message) => {
+      Effect.runFork(this.onLspMessageEffect(message, generation));
+    });
+    const onStdout = (chunk: Buffer) => parser.push(chunk);
+    const onStderr = (chunk: Buffer) => this.appendStderr(generation, chunk);
+    const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
+      Effect.runFork(this.onProcessExitEffect(generation, code, signal));
+    };
+    const onError = (error: Error) => {
+      Effect.runFork(
+        this.failAndResetEffect(
+          generation,
+          backendErrorFromCause(
+            LspBackendErrorKind.ProcessExit,
+            `${this.name} LSP process failed`,
+            error,
+          ),
+        ),
+      );
+    };
+    process.stdout?.on("data", onStdout);
+    process.stderr?.on("data", onStderr);
+    process.once("exit", onExit);
+    process.once("error", onError);
+    return { parser, onStdout, onStderr, onExit, onError };
+  }
+
+  private appendStderr(generation: number, chunk: Buffer): void {
+    if (
+      (this.lifecycle._tag === "starting" || this.lifecycle._tag === "running") &&
+      this.lifecycle.generation === generation
+    ) {
+      this.lifecycle.resource.stderrTail = (
+        this.lifecycle.resource.stderrTail + chunk.toString("utf8")
+      ).slice(-4000);
+    }
+  }
+
+  private onProcessExitEffect(
+    generation: number,
+    code: number | null,
+    signal: NodeJS.Signals | null,
+  ): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      if (
+        (this.lifecycle._tag !== "starting" && this.lifecycle._tag !== "running") ||
+        this.lifecycle.generation !== generation
+      ) {
+        return Effect.void;
+      }
+      const stderr = this.lifecycle.resource.stderrTail.trim();
+      return this.failAndResetEffect(
+        generation,
+        backendError(
+          LspBackendErrorKind.ProcessExit,
+          `${this.name} LSP exited${
+            signal ? ` by ${signal}` : code == null ? "" : ` with code ${code}`
+          }${stderr ? `: ${stderr}` : ""}`,
+        ),
+      );
+    });
+  }
+
+  private initializeEffect(generation: number): Effect.Effect<void, LspBackendError> {
+    return Effect.gen({ self: this }, function* () {
+      yield* this.sendRequestEffect(
+        generation,
+        "initialize",
+        () => ({
+          processId: process.pid,
+          rootPath: this.initialWorkspaceRoot,
+          rootUri: this.initialWorkspaceRoot ? pathToUri(this.initialWorkspaceRoot) : null,
+          capabilities: this.lspCapabilities,
+          initializationOptions: this.initializationOptions,
+          workspaceFolders: this.initialWorkspaceRoot
+            ? [
+                {
+                  uri: pathToUri(this.initialWorkspaceRoot),
+                  name: this.initialWorkspaceRoot.split("/").pop() ?? this.initialWorkspaceRoot,
+                },
+              ]
+            : null,
+        }),
+        LspBackendErrorKind.Initialize,
+      );
+      yield* this.assertStartingEffect(generation);
+      this.sendLsp({ jsonrpc: "2.0", method: "initialized", params: {} }, generation);
+    });
+  }
+
+  ensureFileEffect(absolutePath: string): Effect.Effect<string, LspBackendError> {
+    return Effect.suspend(() => {
+      const projectRoot = this.docManager.getProjectRoot(absolutePath);
+      if (this.lifecycle._tag === "idle") this.initialWorkspaceRoot = projectRoot;
+      return this.ensureStartedEffect().pipe(
+        Effect.andThen(
+          Effect.try({
+            try: () => {
+              const { uri, notification, isNewRoot, projectRoot } =
+                this.docManager.ensure(absolutePath);
+              if (isNewRoot && projectRoot !== this.initialWorkspaceRoot) {
+                this.addWorkspaceFolder(projectRoot);
+              }
+              if (notification) {
+                this.diagnostics.delete(uri);
+                this.sendLsp({
+                  jsonrpc: "2.0",
+                  method: `textDocument/${notification.type}`,
+                  params: notification.params,
+                });
+              }
+              for (const evictedUri of this.docManager.evict(MAX_OPEN_DOCUMENTS)) {
+                this.sendLsp({
+                  jsonrpc: "2.0",
+                  method: "textDocument/didClose",
+                  params: { textDocument: { uri: evictedUri } },
+                });
+                this.diagnostics.delete(evictedUri);
+              }
+              return uri;
+            },
+            catch: (cause) =>
+              backendErrorFromCause(
+                LspBackendErrorKind.Document,
+                `${this.name} document open failed`,
+                cause,
+              ),
+          }),
+        ),
+      );
+    });
+  }
+
+  ensureFile(absolutePath: string): Promise<string> {
+    return Effect.runPromise(this.provideTelemetry(this.ensureFileEffect(absolutePath)));
+  }
+
+  closeFile(absolutePath: string): string | null {
+    const uri = this.docManager.close(absolutePath);
+    if (!uri) return null;
+    this.sendLsp({
+      jsonrpc: "2.0",
+      method: "textDocument/didClose",
+      params: { textDocument: { uri } },
+    });
+    this.diagnostics.delete(uri);
+    return uri;
+  }
+
+  ensureReady(): Promise<void> {
+    return Effect.runPromise(this.provideTelemetry(this.ensureStartedEffect()));
+  }
+
+  private addWorkspaceFolder(root: string): void {
+    this.sendLsp({
+      jsonrpc: "2.0",
+      method: "workspace/didChangeWorkspaceFolders",
+      params: {
+        event: {
+          added: [{ uri: pathToUri(root), name: root.split("/").pop() ?? root }],
+          removed: [],
+        },
+      },
+    });
+  }
+
+  waitForDiagnosticsEffect(uri: string): Effect.Effect<void> {
+    return this.diagnostics.waitForSettledEffect(uri);
+  }
+
+  getDiagnostics(uri: string): DiagnosticItem[] {
+    return this.diagnostics.get(uri);
+  }
+
+  lspRequestEffect(
+    method: string,
+    params: unknown,
+  ): Effect.Effect<LspMessage | null, LspBackendError> {
+    return Effect.suspend(() => {
+      if (this.lifecycle._tag !== "running") {
+        return Effect.fail(
+          backendError(LspBackendErrorKind.Request, `${this.name} LSP is not running`),
+        );
+      }
+      const generation = this.lifecycle.generation;
+      const request = this.sendRequestEffect(generation, method, () => params);
+      return withSafeDevToolsSpan(
+        this.telemetry.diagnostics,
+        DevToolsSpanName.BackendRequest,
+        { operation: DevToolsOperation.Request, backend: this.name, method },
+        request,
+        (error) => error.kind,
+      ).pipe(
+        Effect.tapError((error) =>
+          Effect.sync(() => this.recordSemanticFailure(method, error.message)),
+        ),
+      );
+    });
+  }
+
+  lspRequest(method: string, params: unknown): Promise<LspMessage | null> {
+    return Effect.runPromise(this.provideTelemetry(this.lspRequestEffect(method, params)));
+  }
+
+  private onLspMessageEffect(message: LspMessage, generation: number): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      if (
+        (this.lifecycle._tag !== "starting" && this.lifecycle._tag !== "running") ||
+        this.lifecycle.generation !== generation
+      ) {
+        return Effect.void;
+      }
+      if (message.method === "textDocument/publishDiagnostics") {
+        return Effect.sync(() =>
+          this.onDiagnostics(message.params as { uri: string; diagnostics: any[] }),
+        );
+      }
+      if (message.id == null) return Effect.void;
+      if (message.error) {
+        return this.failRequestEffect(
+          message.id as number,
+          backendError(
+            LspBackendErrorKind.Request,
+            `${this.name} LSP request failed (${message.error.code}): ${message.error.message}`,
+          ),
+          generation,
+        );
+      }
+      return this.succeedRequestEffect(message.id as number, message, generation);
+    });
+  }
+
+  private onDiagnostics(params: { uri: string; diagnostics: any[] }): void {
+    const prefix = this.codePrefix;
+    const items: DiagnosticItem[] = params.diagnostics.map((diagnostic) => {
+      const position = toOneBased(diagnostic.range.start.line, diagnostic.range.start.character);
+      const code = formatDiagnosticCode(diagnostic, prefix);
+      return {
+        line: position.line,
+        character: position.character,
+        severity: severityLabel(diagnostic.severity),
+        code,
+        message: truncateMessage(diagnostic.message),
+      };
+    });
+    this.diagnostics.publish(params.uri, items);
+  }
+
+  private sendLsp(message: LspMessage, generation?: number): void {
+    const state = this.lifecycle;
+    if (state._tag !== "starting" && state._tag !== "running") return;
+    if (generation !== undefined && state.generation !== generation) return;
+    const stdin = state.resource.process?.stdin;
+    if (!stdin || stdin.destroyed) return;
+    stdin.write(serializeMessage(message));
+  }
+
+  private sendRequestEffect(
+    generation: number,
+    method: string,
+    params: () => unknown,
+    kind: "initialize" | "request" = LspBackendErrorKind.Request,
+  ): Effect.Effect<LspMessage, LspBackendError> {
+    const initializing = kind === LspBackendErrorKind.Initialize;
+    return Effect.acquireUseRelease(
+      Effect.suspend(() => {
+        const state = this.lifecycle;
+        if (
+          state._tag !== (initializing ? "starting" : "running") ||
+          state.generation !== generation
+        ) {
+          return Effect.fail(
+            backendError(LspBackendErrorKind.Shutdown, `${this.name} LSP shutdown`),
+          );
+        }
+        const id = this.nextLspId++;
+        const deferred = Deferred.makeUnsafe<LspMessage, LspBackendError>();
+        this.pendingLsp.set(id, { deferred, generation });
+        return Effect.succeed({ id, deferred });
+      }),
+      ({ id, deferred }) =>
+        Effect.try({
+          try: () => this.sendLsp({ jsonrpc: "2.0", id, method, params: params() }, generation),
+          catch: (cause) =>
+            backendErrorFromCause(kind, `${this.name} LSP ${kind} write failed`, cause),
+        }).pipe(
+          Effect.andThen(Deferred.await(deferred)),
+          Effect.timeoutOrElse({
+            duration: initializing ? LSP_INIT_TIMEOUT_MS : lspRequestTimeoutMs(method),
+            orElse: () =>
+              Effect.fail(
+                backendError(
+                  kind,
+                  `${this.name} LSP ${kind} timed out${initializing ? "" : `: ${method}`}`,
+                ),
+              ),
+          }),
+        ),
+      ({ id }) =>
+        Effect.sync(() => {
+          this.pendingLsp.delete(id);
+        }),
+    );
+  }
+
+  private takePending(id: number, generation: number): Pending | undefined {
+    const pending = this.pendingLsp.get(id);
+    if (!pending || pending.generation !== generation) {
+      return undefined;
+    }
+    this.pendingLsp.delete(id);
+    return pending;
+  }
+
+  private completePendingEffect(
+    id: number,
+    generation: number,
+    complete: (pending: Pending) => Effect.Effect<unknown>,
+  ): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const pending = this.takePending(id, generation);
+      return pending ? complete(pending).pipe(Effect.asVoid) : Effect.void;
+    });
+  }
+
+  private succeedRequestEffect(
+    id: number,
+    message: LspMessage,
+    generation: number,
+  ): Effect.Effect<void> {
+    return this.completePendingEffect(id, generation, (pending) =>
+      Deferred.succeed(pending.deferred, message),
+    );
+  }
+
+  private failRequestEffect(
+    id: number,
+    error: LspBackendError,
+    generation: number,
+  ): Effect.Effect<void> {
+    return this.completePendingEffect(id, generation, (pending) =>
+      Deferred.fail(pending.deferred, error),
+    );
+  }
+
+  private failAllPendingEffect(error: LspBackendError, generation?: number): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const completions: Effect.Effect<unknown>[] = [];
+      for (const [id, pending] of this.pendingLsp) {
+        if (generation !== undefined && pending.generation !== generation) continue;
+        this.pendingLsp.delete(id);
+        completions.push(Deferred.fail(pending.deferred, error));
+      }
+      return Effect.all(completions, { discard: true });
+    });
+  }
+
+  private detach(resource: BackendResource): void {
+    const process = resource.process;
+    const listeners = resource.listeners;
+    if (!process || !listeners) return;
+    process.stdout?.off("data", listeners.onStdout);
+    process.stderr?.off("data", listeners.onStderr);
+    process.off("exit", listeners.onExit);
+    process.off("error", listeners.onError);
+  }
+
+  private cleanupResourceEffect(resource: BackendResource): Effect.Effect<void> {
+    const detach = Effect.sync(() => this.detach(resource));
+    return resource.scope
+      ? Scope.close(resource.scope, Exit.void).pipe(Effect.ensuring(detach))
+      : detach;
+  }
+
+  private stopBackendResourceEffect(resource: BackendResource): Effect.Effect<void> {
+    return Effect.gen({ self: this }, function* () {
+      // Only external stops join startup; startup failure releases its own resources.
+      if (resource.startup) yield* Fiber.interrupt(resource.startup);
+      yield* this.cleanupResourceEffect(resource);
+    });
+  }
+
+  private resetCaches(): void {
+    this.docManager.clear();
+    this.diagnostics.clear();
+  }
+
+  private resetSemanticState(): void {
+    this.semanticAvailable = false;
+    this.lastSemanticRequest = undefined;
+    this.semanticFailure = undefined;
+  }
+
+  private beginStopping(state: ActiveBackend): StoppingBackend {
+    const stopping = BackendLifecycle.stopping({
+      generation: state.generation + 1,
+      done: Deferred.makeUnsafe<void>(),
+      resource: state.resource,
+    });
+    this.lifecycle = stopping;
+    return stopping;
+  }
+
+  private finishStopping(
+    stopping: StoppingBackend,
+    exit: Exit.Exit<void>,
+    unavailable?: string,
+  ): Effect.Effect<void> {
+    return Effect.sync(() => {
+      if (this.lifecycle === stopping) {
+        this.lifecycle =
+          unavailable === undefined
+            ? BackendLifecycle.idle({ generation: stopping.generation })
+            : BackendLifecycle.unavailable({
+                generation: stopping.generation,
+                message: unavailable,
+              });
+      }
+      Deferred.doneUnsafe(stopping.done, exit);
+    });
+  }
+
+  private failAndResetEffect(generation: number, error: LspBackendError): Effect.Effect<void> {
+    return Effect.suspend(() => {
+      const state = this.lifecycle;
+      if (
+        (state._tag !== "starting" && state._tag !== "running") ||
+        state.generation !== generation
+      ) {
+        return Effect.void;
+      }
+      this.semanticAvailable = false;
+      if (state._tag === "starting") {
+        this.startupFailureDetail = compactStatusDetail(error.message);
+      }
+      const stopping = this.beginStopping(state);
+      return Effect.gen({ self: this }, function* () {
+        this.resetCaches();
+        yield* this.failAllPendingEffect(error, generation);
+        if (state._tag === "starting") {
+          yield* Deferred.fail(state.ready, error).pipe(Effect.ignore);
+        }
+        yield* this.stopBackendResourceEffect(state.resource);
+      }).pipe(Effect.onExit((exit) => this.finishStopping(stopping, exit)));
+    }).pipe(Effect.uninterruptible);
+  }
+
+  shutdownEffect(): Effect.Effect<void> {
+    return Effect.uninterruptibleMask((restore) => {
+      const state = this.lifecycle;
+      if (state._tag === "idle" || state._tag === "unavailable") return Effect.void;
+      if (state._tag === "stopping") return restore(Deferred.await(state.done));
+
+      const stopping = this.beginStopping(state);
+      const shutdown = Effect.gen({ self: this }, function* () {
+        if (state._tag === "starting") {
+          yield* Deferred.fail(
+            state.ready,
+            backendError(LspBackendErrorKind.Cancelled, `${this.name} LSP startup cancelled`),
+          );
+        } else {
+          yield* Effect.sync(() => {
+            try {
+              const stdin = stopping.resource.process?.stdin;
+              if (stdin && !stdin.destroyed) {
+                stdin.write(
+                  serializeMessage({
+                    jsonrpc: "2.0",
+                    id: this.nextLspId++,
+                    method: "shutdown",
+                    params: null,
+                  }),
+                );
+                stdin.write(serializeMessage({ jsonrpc: "2.0", method: "exit", params: null }));
+              }
+            } catch {
+              // Scope cleanup below owns process termination.
+            }
+          });
+        }
+        yield* this.failAllPendingEffect(
+          backendError(LspBackendErrorKind.Shutdown, `${this.name} LSP shutdown`),
+        );
+        yield* this.stopBackendResourceEffect(stopping.resource);
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            this.resetCaches();
+            this.resetSemanticState();
+          }),
+        ),
+        Effect.onExit((exit) => this.finishStopping(stopping, exit)),
+      );
+      return withSafeDevToolsSpan(
+        this.telemetry.diagnostics,
+        DevToolsSpanName.BackendShutdown,
+        { operation: DevToolsOperation.Shutdown, backend: this.name },
+        shutdown,
+        () => LspBackendErrorKind.Shutdown,
+      );
+    });
+  }
+
+  shutdown(): Promise<void> {
+    return Effect.runPromise(this.provideTelemetry(this.shutdownEffect()));
+  }
+}

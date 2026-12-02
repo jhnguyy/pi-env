@@ -7,20 +7,20 @@
   ],
   "license": "MIT",
   "workspaces": [
-    "extensions/analyze",
-    "extensions/baseten-decisions",
-    "extensions/general",
-    "extensions/web-context",
-    "extensions/dev-tools",
-    "extensions/notes",
-    "extensions/review",
-    "extensions/session-manager",
-    "extensions/share",
-    "extensions/subagent"
+    "src/extensions/analyze",
+    "src/extensions/baseten-decisions",
+    "src/extensions/general",
+    "src/extensions/web-context",
+    "src/extensions/dev-tools",
+    "src/extensions/notes",
+    "src/extensions/review",
+    "src/extensions/session-manager",
+    "src/extensions/share",
+    "src/extensions/subagent"
   ],
   "type": "module",
   "exports": {
-    "./pi-durable-contract": "./extensions/_shared/dist/pi-durable-contract.js"
+    "./pi-durable-contract": "./src/packages/pi/durable/dist/pi-durable-contract.js"
   },
   "scripts": {
     "check:node": "node scripts/check-node-version.mjs",
@@ -41,14 +41,14 @@
     "format:files": "scripts/tool-node-run.sh node_modules/oxfmt/bin/oxfmt --threads=1",
     "format": "nub run format:files 'scripts/*.{js,mjs}' '.dependency-cruiser*.{cjs,json}' '.ox*.json'",
     "format:check": "nub run format --check",
-    "analyze": "node extensions/analyze/dist/cli.js",
+    "analyze": "node src/extensions/analyze/dist/cli.js",
     "lint:sensors": "scripts/tool-node-run.sh node_modules/oxlint/bin/oxlint -c .oxlintrc-sensors.json --threads=1",
     "lint:changed": "scripts/tool-node-run.sh node_modules/oxlint/bin/oxlint -c .oxlintrc-sensors.json --threads=1 --allow no-await-in-loop --deny-warnings --no-error-on-unmatched-pattern",
-    "check:duplicates:changed": "node extensions/analyze/dist/cli.js --diff --checks duplicates --fail-on warning",
-    "check:async-risk:changed": "node extensions/analyze/dist/cli.js --diff --checks async-risk --fail-on error",
+    "check:duplicates:changed": "node src/extensions/analyze/dist/cli.js --diff --checks duplicates --fail-on warning",
+    "check:async-risk:changed": "node src/extensions/analyze/dist/cli.js --diff --checks async-risk --fail-on error",
     "sensors": "nub run lint:sensors .",
-    "check:duplicates": "node extensions/analyze/dist/cli.js --checks duplicates . --fail-on error",
-    "check:quality": "node extensions/analyze/dist/cli.js --all --checks duplicates,dependencies,knip --fail-on error && nub run check:patterns",
+    "check:duplicates": "node src/extensions/analyze/dist/cli.js --checks duplicates . --fail-on error",
+    "check:quality": "node src/extensions/analyze/dist/cli.js --all --checks duplicates,dependencies,knip --fail-on error && nub run check:patterns",
     "verify": "scripts/node-run.sh scripts/dev.mjs verify",
     "verify:full": "scripts/node-run.sh scripts/dev.mjs full",
     "verify:integration": "node scripts/verify-integration.mjs",
@@ -139,16 +139,16 @@
   },
   "pi": {
     "extensions": [
-      "extensions/analyze",
-      "extensions/baseten-decisions",
-      "extensions/general",
-      "extensions/web-context",
-      "extensions/dev-tools",
-      "extensions/notes",
-      "extensions/review",
-      "extensions/session-manager",
-      "extensions/share",
-      "extensions/subagent"
+      "src/extensions/analyze",
+      "src/extensions/baseten-decisions",
+      "src/extensions/general",
+      "src/extensions/web-context",
+      "src/extensions/dev-tools",
+      "src/extensions/notes",
+      "src/extensions/review",
+      "src/extensions/session-manager",
+      "src/extensions/share",
+      "src/extensions/subagent"
     ],
     "skills": [
       "skills"

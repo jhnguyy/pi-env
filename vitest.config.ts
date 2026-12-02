@@ -3,13 +3,11 @@ import { tmpdir } from "node:os";
 import { defineConfig } from "vitest/config";
 
 const testRoots = [
-  "extensions/**/__tests__/**/*.test.ts",
   "src/**/__tests__/**/*.test.ts",
   "scripts/__tests__/**/*.test.mjs",
   "setup/__tests__/**/*.test.mjs",
 ];
 const integrationTestRoots = [
-  "extensions/**/__tests__/**/*.integration.test.ts",
   "src/**/__tests__/**/*.integration.test.ts",
   "scripts/__tests__/**/*.integration.test.mjs",
   "setup/__tests__/**/*.integration.test.mjs",
@@ -56,14 +54,14 @@ export default defineConfig({
         extends: true,
         test: {
           name: "e2e",
-          include: ["extensions/**/__tests__/e2e.test.ts"],
+          include: ["src/extensions/**/__tests__/e2e.test.ts"],
         },
       },
       {
         extends: true,
         test: {
           name: "real-workspace-canary",
-          include: ["extensions/dev-tools/__tests__/real-workspace-canary.e2e.test.ts"],
+          include: ["src/extensions/dev-tools/__tests__/real-workspace-canary.e2e.test.ts"],
         },
       },
     ],

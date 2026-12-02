@@ -14,8 +14,8 @@ it("reports global runtime inputs without treating documentation or component so
       "Dockerfile",
       "nix/packages.nix",
       ".github/workflows/verify.yml",
-      "extensions/_shared/policy.json",
-      "extensions/_shared/value.ts",
+      "src/packages/pi/settings/policy.json",
+      "src/packages/pi/settings/value.ts",
       "src/feature/value.ts",
     ]),
   ).toEqual([
@@ -27,6 +27,6 @@ it("reports global runtime inputs without treating documentation or component so
     "Dockerfile",
     "nix/packages.nix",
     ".github/workflows/verify.yml",
-    "extensions/_shared/policy.json",
+    "src/packages/pi/settings/policy.json",
   ]);
 });

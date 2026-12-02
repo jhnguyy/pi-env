@@ -4,7 +4,7 @@ For installation modes and commands, start with [README](../README.md#setup-choi
 
 [Managed settings](../setup/managed-settings-core.mjs) owns the initial baseline and managed keys; use `pi config` to select package resources.
 
-Package resource selections name paths inside pi-env. Setup moves pi-env's selections in your user settings from `.pi/extensions/` and `.agents/skills/` to `extensions/` and `skills/`. Update any project settings that select pi-env resources by those older paths yourself.
+Package resource selections name paths inside pi-env. Setup moves pi-env's selections in your user settings from `.pi/extensions/` or `extensions/` to `src/extensions/`, and from `.agents/skills/` to `skills/`. Update any project settings that select pi-env resources by those older paths yourself.
 
 For optional shell/session capture, see [Atuin](atuin.md).
 

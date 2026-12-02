@@ -40,19 +40,23 @@ function assertValidPackageSources(settings) {
   }
 }
 
-// Package filters name resource paths inside the package. pi-env moved its resources out of
-// .pi/ and .agents/, so saved selections must follow them to keep the same meaning.
-const RelocatedPrefixes = [
-  [".pi/extensions/", "extensions/"],
-  [".agents/skills/", "skills/"],
-];
+function registersUnder(entries, root) {
+  return (
+    Array.isArray(entries) &&
+    entries.some((entry) => {
+      if (typeof entry !== "string") return false;
+      const resource = entry.replace(/^\.\//, "");
+      return resource === root || resource.startsWith(`${root}/`);
+    })
+  );
+}
 
-function relocateFilter(pattern) {
+function relocateFilter(pattern, from, to) {
   if (typeof pattern !== "string") return pattern;
   // Pi accepts an optional ./ before package-relative paths; keep the original spelling.
   const [, operator, dot, target] = /^([+\-!]?)(\.\/)?(.*)$/s.exec(pattern);
-  const match = RelocatedPrefixes.find(([from]) => target.startsWith(from));
-  return match ? `${operator}${dot ?? ""}${match[1]}${target.slice(match[0].length)}` : pattern;
+  const prefix = from.find((candidate) => target.startsWith(candidate));
+  return prefix ? `${operator}${dot ?? ""}${to}${target.slice(prefix.length)}` : pattern;
 }
 
 // Pi expands a leading ~ in package sources; other relative sources resolve from settings.
@@ -62,12 +66,27 @@ function resolveSource(source) {
   return path.resolve(path.dirname(settingsFile), source);
 }
 
-function relocatePiEnvFilters(entry, piEnvSources) {
-  if (typeof entry !== "object") return entry;
-  if (!piEnvSources.has(resolveSource(entry.source))) return entry;
+function relocatePiEnvFilters(entry, packagePath) {
+  if (typeof entry !== "object" || resolveSource(entry.source) !== path.resolve(packagePath))
+    return entry;
+  // The registered primary checkout can be on an older layout than this worktree.
+  const pi = readJson(path.join(packagePath, "package.json"))?.pi;
   const relocated = { ...entry };
-  for (const key of ["extensions", "skills"]) {
-    if (Array.isArray(entry[key])) relocated[key] = entry[key].map(relocateFilter);
+  if (Array.isArray(entry.extensions)) {
+    if (registersUnder(pi?.extensions, "src/extensions")) {
+      relocated.extensions = entry.extensions.map((pattern) =>
+        relocateFilter(pattern, [".pi/extensions/", "extensions/"], "src/extensions/"),
+      );
+    } else if (registersUnder(pi?.extensions, "extensions")) {
+      relocated.extensions = entry.extensions.map((pattern) =>
+        relocateFilter(pattern, [".pi/extensions/"], "extensions/"),
+      );
+    }
+  }
+  if (Array.isArray(entry.skills) && registersUnder(pi?.skills, "skills")) {
+    relocated.skills = entry.skills.map((pattern) =>
+      relocateFilter(pattern, [".agents/skills/"], "skills/"),
+    );
   }
   return relocated;
 }
@@ -101,11 +120,11 @@ if (baseSettings === null || typeof baseSettings !== "object" || Array.isArray(b
   throw new Error("settings must be a JSON object");
 }
 const settings = applyManagedSettings(baseSettings);
+const packagePath = packageRepoPath();
 if (settings.packages !== undefined) {
   if (!Array.isArray(settings.packages)) throw new Error("settings.packages must be an array");
   assertValidPackageSources(settings);
-  const piEnvSources = new Set([path.resolve(repoPath), path.resolve(packageRepoPath())]);
-  settings.packages = settings.packages.map((entry) => relocatePiEnvFilters(entry, piEnvSources));
+  settings.packages = settings.packages.map((entry) => relocatePiEnvFilters(entry, packagePath));
 }
 
 fs.mkdirSync(path.dirname(settingsFile), { recursive: true });
@@ -122,7 +141,6 @@ try {
     fs.writeFileSync(settingsFile, renderSettings(settings));
   settingsManager = SettingsManager.create(repoPath, agentDir, { projectTrusted: false });
   const packageManager = new DefaultPackageManager({ cwd: repoPath, agentDir, settingsManager });
-  const packagePath = packageRepoPath();
   await packageManager.installAndPersist(packagePath);
   if (packagePath !== repoPath) packageManager.removeSourceFromSettings(repoPath);
   await settingsManager.flush();

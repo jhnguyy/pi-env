@@ -39,7 +39,6 @@ export default {
         "scripts/**/*.ts",
         "src/**/*.ts",
         "setup/**/*.mjs",
-        "extensions/**/*.ts",
         "skills/**/*.ts",
         "*.config.ts",
       ],
@@ -55,7 +54,7 @@ export default {
     ),
   },
   ignore: [
-    "extensions/**/dist/**",
+    "src/**/dist/**",
     ...listExtensionDirs(extensionsDir)
       .filter((dir) => !activeNames.has(dir.name) && existsSync(join(dir.absPath, "package.json")))
       .map((dir) => `${relativeFromRepo(dir.absPath)}/**`),

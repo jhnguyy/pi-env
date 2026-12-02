@@ -75,9 +75,12 @@ jobs:
 
       - name: Build pi-env components once
         run: |
+          # Model an in-place checkout upgrade that still has a pre-move bundle.
+          mkdir -p extensions/analyze/dist
+          printf '// stale pre-move bundle\n' > extensions/analyze/dist/legacy-bundle.js
           docker buildx bake verification
           docker run --rm pi-env:verification bash -euc \
-            'find extensions -type f -path "*/dist/*" -exec sha256sum {} + | sort' \
+            'find src -type f -path "*/dist/*" -exec sha256sum {} + | sort' \
             > "$RUNNER_TEMP/pi-env-reports/component-sha256.txt"
 
       - name: Verify changed-file policy
@@ -99,7 +102,7 @@ jobs:
           cat "$RUNNER_TEMP/pi-env-reports/verification.md" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Verify safe Analyze canary
-        run: docker run --rm pi-env:verification nub run --node analyze -- --checks async-risk src/analyze/policy.ts
+        run: docker run --rm pi-env:verification nub run --node analyze -- --checks async-risk src/packages/code-analysis/policy.ts
 
       - name: Check flake
         run: |
@@ -127,7 +130,10 @@ jobs:
 
       - name: Verify runtime artifact and component identity
         run: |
-          docker run --rm "$CANDIDATE_TAG" nub run verify:image-artifact
+          docker run --rm "$CANDIDATE_TAG" bash -euc '
+            test ! -e extensions/analyze/dist/legacy-bundle.js
+            nub run verify:image-artifact
+          '
           docker run --rm -i "$CANDIDATE_TAG" sha256sum --check \
             < "$RUNNER_TEMP/pi-env-reports/component-sha256.txt"
 

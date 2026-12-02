@@ -9,9 +9,18 @@ import {
   relativeFromRepo,
 } from "./extension-manifest.mjs";
 
-const { extensionsDir, activeNames, libraryOutputDirs } = loadExtensionManifest();
+const { extensionsDir, activeNames, libraries, libraryOutputDirs } = loadExtensionManifest();
 const staleOnly = process.argv.includes("--stale-only");
 let removed = 0;
+
+if (!staleOnly) {
+  for (const { absOutfile } of libraries) {
+    if (!existsSync(absOutfile)) continue;
+    rmSync(absOutfile);
+    console.log(`removed ${relativeFromRepo(absOutfile)}`);
+    removed += 1;
+  }
+}
 
 for (const dir of listExtensionDirs(extensionsDir)) {
   const dist = join(dir.absPath, "dist");

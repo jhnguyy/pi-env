@@ -5,12 +5,12 @@ import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
-import * as TempDir from "../../src/testing/temp-dir.ts";
-import { resolveNodeCommand, runProcess } from "../../src/process/platform.ts";
-import { LspDaemon } from "../../extensions/dev-tools/daemon.ts";
-import { LspClient } from "../../extensions/dev-tools/client.ts";
-import { daemonPaths } from "../../extensions/dev-tools/paths.ts";
-import { ControlledBackend } from "../../extensions/dev-tools/__tests__/controlled-backend.ts";
+import * as TempDir from "../../src/packages/test-support/temp-dir.ts";
+import { resolveNodeCommand, runProcess } from "../../src/packages/process/platform.ts";
+import { LspDaemon } from "../../src/extensions/dev-tools/daemon.ts";
+import { LspClient } from "../../src/extensions/dev-tools/client.ts";
+import { daemonPaths } from "../../src/extensions/dev-tools/paths.ts";
+import { ControlledBackend } from "../../src/extensions/dev-tools/__tests__/controlled-backend.ts";
 import { restartDaemon } from "../restart-lsp-daemon.mjs";
 
 const script = fileURLToPath(new URL("../restart-lsp-daemon.mjs", import.meta.url));
@@ -100,7 +100,7 @@ it("isolates built CLI owners and recovers after a crash using runtime configura
     PI_LSP_IDLE_TIMEOUT_MS: "60000",
   };
   const entry = fileURLToPath(
-    new URL("../../extensions/dev-tools/dist/daemon.js", import.meta.url),
+    new URL("../../src/extensions/dev-tools/dist/daemon.js", import.meta.url),
   );
   const owners = [];
   const clients = [];

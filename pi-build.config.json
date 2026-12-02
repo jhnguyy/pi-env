@@ -1,5 +1,5 @@
 {
-  "extensionsDir": "extensions",
+  "extensionsDir": "src/extensions",
   "externals": [
     "@earendil-works/pi-coding-agent",
     "@earendil-works/pi-durable",
@@ -18,8 +18,8 @@
   ],
   "libraries": {
     "pi-durable-contract": {
-      "entry": "extensions/_shared/pi-durable-contract.ts",
-      "outfile": "extensions/_shared/dist/pi-durable-contract.js",
+      "entry": "src/packages/pi/durable/pi-durable-contract.ts",
+      "outfile": "src/packages/pi/durable/dist/pi-durable-contract.js",
       "banner": false
     }
   },

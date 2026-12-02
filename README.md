@@ -29,6 +29,12 @@ Setup uses Pi's package manager to register `pi-env` in your user settings. Ordi
 
 Use `pi config` to select package resources. Use `/skill:dependency-update` to assess a proposed dependency update.
 
+## Source layout
+
+- [`src/extensions/`](src/extensions/) contains Pi-loadable entry points and extension-local code.
+- [`src/packages/`](src/packages/) contains named source modules. Modules under `src/packages/pi/` integrate with Pi but are not themselves extensions.
+- [`skills/`](skills/) and [`themes/`](themes/) are package resources. [`setup/`](setup/) and [`nix/`](nix/) assemble the workbench; [`scripts/`](scripts/) builds and verifies it.
+
 ## Documentation
 
 Repository conventions and area-specific documentation live under `docs/`.

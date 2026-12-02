@@ -4,13 +4,13 @@ Subagents run as native Pi sessions inside the parent process. Each child loads 
 
 ## Delegating
 
-Call `subagent` directly or through codemode with `tools.subagent(...)`. Use the tool's description for available operations and inputs; the [parameter schema](../extensions/subagent/index.ts) owns that interface.
+Call `subagent` directly or through codemode with `tools.subagent(...)`. Use the tool's description for available operations and inputs; the [parameter schema](../src/extensions/subagent/index.ts) owns that interface.
 
 Omit `model` and `tools` to use the child's defaults. The parent's advertised model hints do not determine availability in the child. `system_prompt` adds delegated instructions without replacing native context. A selection failure does not guarantee that startup hooks caused no effects.
 
-A different target directory needs its own saved project-trust decision; child startup does not prompt for new grants. See [target trust resolution](../extensions/subagent/resolver.ts).
+A different target directory needs its own saved project-trust decision; child startup does not prompt for new grants. See [target trust resolution](../src/extensions/subagent/resolver.ts).
 
-Operations in the same Git workspace serialize, even when launched as separate background jobs. Configure concurrency, deadlines, and retention in the `subagent` settings block; [configuration](../extensions/subagent/config.ts) owns the keys and defaults.
+Operations in the same Git workspace serialize, even when launched as separate background jobs. Configure concurrency, deadlines, and retention in the `subagent` settings block; [configuration](../src/extensions/subagent/config.ts) owns the keys and defaults.
 
 ## Interacting with children
 
