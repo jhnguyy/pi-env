@@ -30,11 +30,12 @@ function summarize(rows: readonly Work<unknown>[]): string {
     .join(" · ");
 }
 
-/** Plan from visible rows; an answer authorizes folding work, not moving it across a notice. */
+/** Fold answered work only after a newer request, without moving it across a notice. */
 export function planActivity<Row>(rows: readonly ActivityRow<Row>[]): ActivitySlot<Row>[] {
   const reversed: ActivitySlot<Row>[] = [];
   let pending: Work<Row>[] = [];
-  let answered = false;
+  let canFold = false;
+  let hasLaterRequest = false;
   const flush = () => {
     if (!pending.length) return;
     const summary = summarize(pending);
@@ -45,14 +46,17 @@ export function planActivity<Row>(rows: readonly ActivityRow<Row>[]): ActivitySl
   };
   for (let i = rows.length - 1; i >= 0; i--) {
     const entry = rows[i];
-    if (entry.kind === "work" && answered) {
+    if (entry.kind === "work" && canFold) {
       pending.push(entry);
       continue;
     }
     flush();
     reversed.push(entry);
-    if (entry.kind === "answer") answered = true;
-    else if (entry.kind === "user" || entry.kind === "interrupted") answered = false;
+    if (entry.kind === "answer") canFold = hasLaterRequest;
+    else if (entry.kind === "user") {
+      hasLaterRequest = true;
+      canFold = false;
+    } else if (entry.kind === "interrupted") canFold = false;
   }
   flush();
   return reversed.reverse();

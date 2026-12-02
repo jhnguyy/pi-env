@@ -259,6 +259,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
       fauxText("**The fixture answer** stays visible."),
     ]),
   );
+  session.appendMessage({ role: "user", content: "Synthetic follow-up", timestamp: Date.now() });
   const sessionFile = session.getSessionFile();
   if (!sessionFile) throw new Error("Expected a persisted fixture session");
   const { click, send, wait } = openFullscreen(terminal, 110, 55, "--session", sessionFile);
@@ -331,7 +332,7 @@ it("keeps a restored tool failure in the agent fold with independent native disc
   expect(reopened).toContain("The fixture answer stays visible.");
 });
 
-it("preserves the reading position through turn-end folding in fullscreen", async () => {
+it("keeps the newest turn unfolded until the next request in fullscreen", async () => {
   const terminal = isolatedTmux("pi-live-viewport-");
   const { click, send, wait } = openFullscreen(
     terminal,
@@ -394,11 +395,29 @@ it("preserves the reading position through turn-end folding in fullscreen", asyn
   expect(screenRow(settled, anchor)).toBe(screenRow(reading, anchor));
   expect(settled).not.toContain("Final answer line.");
 
-  send("-l", "\x1b[1;5F"); // Ctrl+End
-  await visible("Final answer line.");
   send("-l", "\x1b[1;5H"); // Ctrl+Home
   const fold = "agent · 2 tools";
+  const completed = await visible("✓ codemode");
+  expect(completed).toContain("✓ bash");
+  expect(completed).not.toContain(fold);
+
+  send("-l", "\x1b[1;5F"); // Ctrl+End
+  await visible("Final answer line.");
+  send("PageUp");
+  const reviewing = await wait(
+    (screen) => screen.includes("Answer detail ") && !screen.includes("Final answer line."),
+  );
+  const reviewedLine = reviewing.match(/^ +Answer detail \d+\./m)?.[0]?.trim();
+  if (!reviewedLine) throw new Error(`Expected a visible answer paragraph: ${reviewing}`);
+  send("-l", "Show the next result.");
+  send("Enter");
+  const afterFold = await visible("Follow-up settled");
+  expect(screenRow(afterFold, reviewedLine)).toBe(screenRow(reviewing, reviewedLine));
+  expect(afterFold).not.toContain("Follow-up answer.");
+
+  send("-l", "\x1b[1;5H"); // Ctrl+Home
   const folded = await visible(`▸ ${fold}`);
+  expect(folded).not.toContain("✓ codemode");
   const foldRow = screenRow(folded, fold);
   click(folded, fold);
   const opened = await wait(
@@ -411,4 +430,6 @@ it("preserves the reading position through turn-end folding in fullscreen", asyn
   const closed = await visible(`▸ ${fold}`);
   expect(screenRow(closed, fold)).toBe(foldRow);
   expect(closed).not.toContain("phase=scan");
+  send("-l", "\x1b[1;5F"); // Ctrl+End
+  await visible("Follow-up answer.");
 });
