@@ -6,13 +6,12 @@ export const repoRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 
 export const ExtensionRuntime = Object.freeze({
   SourceEntry: "index.ts",
-  BundleEntry: "dist/index.js",
   PackageRuntimeEntry: "./dist/index.js",
 });
 
-export const DEFAULT_DISABLED_EXTENSIONS = Object.freeze(["playwright-client"]);
+const DEFAULT_DISABLED_EXTENSIONS = Object.freeze(["playwright-client"]);
 
-export function loadJson(path) {
+function loadJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
 
@@ -20,11 +19,7 @@ export function normalizePackagePath(path) {
   return path.replaceAll("\\", "/").replace(/^\.\//, "").replace(/\/$/, "");
 }
 
-export function extensionNameFromPath(path) {
-  return posix.basename(normalizePackagePath(path));
-}
-
-export function extensionAbsPath(root, packagePath) {
+function extensionAbsPath(root, packagePath) {
   return join(root, ...normalizePackagePath(packagePath).split("/"));
 }
 
@@ -35,12 +30,10 @@ export function extensionPaths(root, packagePath) {
     packagePath: normalized,
     absPath,
     packageJson: join(absPath, "package.json"),
-    sourceEntry: join(absPath, ExtensionRuntime.SourceEntry),
-    bundleEntry: join(absPath, ExtensionRuntime.BundleEntry),
   };
 }
 
-export function normalizedPathSet(paths = []) {
+function normalizedPathSet(paths = []) {
   return new Set(paths.map((path) => normalizePackagePath(path)));
 }
 
@@ -49,28 +42,37 @@ function loadExtensionPackage(paths) {
   return loadJson(paths.packageJson);
 }
 
-function normalizeSidecars(config, name, absPath) {
-  return (config.sidecars?.[name] ?? []).map((sidecar) => ({
-    ...sidecar,
-    absEntry: join(absPath, sidecar.entry),
-    absOutfile: join(absPath, sidecar.outfile),
-  }));
+function buildArtifact(root, artifact) {
+  return {
+    ...artifact,
+    absEntry: join(root, artifact.entry),
+    absOutfile: join(root, artifact.outfile),
+  };
 }
 
-export function createExtensionRecord(root, config, packagePath) {
+function createExtensionRecord(root, config, packagePath) {
   const paths = extensionPaths(root, packagePath);
-  const name = extensionNameFromPath(paths.packagePath);
+  const name = posix.basename(paths.packagePath);
   const packageJson = loadExtensionPackage(paths);
+  const bundle = buildArtifact(paths.absPath, {
+    kind: "bundle",
+    entry: ExtensionRuntime.SourceEntry,
+    outfile: ExtensionRuntime.PackageRuntimeEntry,
+  });
   return {
     name,
     ...paths,
-    packageJson,
     runtimeEntries: packageJson?.pi?.extensions ?? [],
-    sidecars: normalizeSidecars(config, name, paths.absPath),
+    artifacts: [
+      bundle,
+      ...(config.sidecars?.[name] ?? []).map((sidecar) =>
+        buildArtifact(paths.absPath, { ...sidecar, kind: "sidecar" }),
+      ),
+    ],
     defaultDisabled: DEFAULT_DISABLED_EXTENSIONS.includes(name),
     hasPackageJson: packageJson !== null,
-    hasSourceEntry: existsSync(paths.sourceEntry),
-    hasBundleEntry: existsSync(paths.bundleEntry),
+    sourceEntry: bundle.absEntry,
+    hasSourceEntry: existsSync(bundle.absEntry),
   };
 }
 
@@ -83,12 +85,9 @@ export function loadExtensionManifest() {
   const extensionsDir = normalizePackagePath(config.extensionsDir ?? "extensions");
   const packageExtensions = pkg.pi?.extensions ?? [];
   const workspacePaths = normalizedPathSet(pkg.workspaces ?? []);
-  const libraries = Object.entries(config.libraries ?? {}).map(([name, artifact]) => ({
-    name,
-    ...artifact,
-    absEntry: join(root, artifact.entry),
-    absOutfile: join(root, artifact.outfile),
-  }));
+  const libraries = Object.entries(config.libraries ?? {}).map(([name, artifact]) =>
+    buildArtifact(root, { name, ...artifact }),
+  );
   const extensions = packageExtensions
     .map((path) => normalizePackagePath(path))
     .filter((path) => path.startsWith(`${extensionsDir}/`))

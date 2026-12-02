@@ -3,7 +3,6 @@ import {
   ExtensionRuntime,
   extensionPaths,
   listExtensionDirs,
-  loadExtensionManifest,
   normalizePackagePath,
   relativeFromRepo,
 } from "./extension-manifest.mjs";
@@ -47,14 +46,9 @@ function requireBuiltExtension(ext, errors, root) {
   if (!ext.hasSourceEntry) {
     errors.push(`${ext.name}: missing source entry ${relativeFromRepo(ext.sourceEntry, root)}`);
   }
-  if (!ext.hasBundleEntry) {
-    errors.push(`${ext.name}: missing built bundle ${relativeFromRepo(ext.bundleEntry, root)}`);
-  }
-  for (const sidecar of ext.sidecars) {
-    if (!existsSync(sidecar.absOutfile)) {
-      errors.push(
-        `${ext.name}: missing built sidecar ${relativeFromRepo(sidecar.absOutfile, root)}`,
-      );
+  for (const { absOutfile, kind } of ext.artifacts) {
+    if (!existsSync(absOutfile)) {
+      errors.push(`${ext.name}: missing built ${kind} ${relativeFromRepo(absOutfile, root)}`);
     }
   }
 }
@@ -105,7 +99,7 @@ function rejectStaleIgnoredArtifacts(manifest, errors) {
   }
 }
 
-export function validateExtensionInstall(manifest = loadExtensionManifest()) {
+export function validateExtensionInstall(manifest) {
   const errors = [];
   requireUniqueActiveExtensions(manifest, errors);
   rejectDefaultDisabledActiveExtensions(manifest, errors);

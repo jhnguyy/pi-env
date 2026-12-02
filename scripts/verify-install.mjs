@@ -1,10 +1,11 @@
 #!/usr/bin/env node
 // verify-install.mjs runs quick setup readiness checks. It is not a full test suite.
+import { validateExtensionInstall } from "./extension-contract.mjs";
 import { loadExtensionManifest } from "./extension-manifest.mjs";
-import { validateInstall } from "./install-contract.mjs";
+import { validatePackageInstall } from "./package-contract.mjs";
 
 const manifest = loadExtensionManifest();
-const errors = validateInstall(manifest);
+const errors = [...validateExtensionInstall(manifest), ...validatePackageInstall(manifest)];
 
 if (errors.length > 0) {
   console.error("Install readiness check failed.");

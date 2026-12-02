@@ -11,7 +11,6 @@ cp "$ROOT_DIR/scripts/extension-manifest.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/extension-contract.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/clean-extension-artifacts.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/package-contract.mjs" "$TMP_DIR/scripts/"
-cp "$ROOT_DIR/scripts/install-contract.mjs" "$TMP_DIR/scripts/"
 cp "$ROOT_DIR/scripts/verify-install.mjs" "$TMP_DIR/scripts/"
 
 touch "$TMP_DIR/extensions/active/index.ts" "$TMP_DIR/extensions/active/dist/index.js"
