@@ -1,10 +1,10 @@
 #!/usr/bin/env node
 // build-extensions.mjs — Compile each package-registered extension to single-file Node ESM bundles.
 import { build } from "esbuild";
-import { loadExtensionManifest, relativeFromRepo } from "./extension-manifest.mjs";
+import { loadExtensionManifest } from "./extension-manifest.mjs";
 import { esbuildNodeTarget } from "./node-policy.mjs";
 
-const { config, extensions, libraries, repoRoot } = loadExtensionManifest();
+const { config, extensions, libraries } = loadExtensionManifest();
 const targets = [...extensions, ...libraries];
 const requestedNames = new Set(process.argv.slice(2));
 const unknownNames = [...requestedNames].filter(
@@ -42,10 +42,8 @@ async function buildFile({ absEntry, absOutfile, banner = true }) {
 
 /* oxlint-disable no-await-in-loop -- Serial builds bound peak memory. */
 for (const target of targets.filter(selected)) {
-  if (target.hasSourceEntry === false) {
-    console.error(
-      `  FAIL  ${target.name}: missing source entry ${relativeFromRepo(target.sourceEntry, repoRoot)}`,
-    );
+  if (target.sourceIssue) {
+    console.error(`  FAIL  ${target.sourceIssue}`);
     fail += 1;
     continue;
   }

@@ -1,11 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
-import {
-  ExtensionRuntime,
-  extensionPaths,
-  listExtensionDirs,
-  normalizePackagePath,
-  relativeFromRepo,
-} from "./extension-manifest.mjs";
+import { ExtensionRuntime, listExtensionDirs, relativeFromRepo } from "./extension-manifest.mjs";
 
 function requireUniqueActiveExtensions(manifest, errors) {
   const seenNames = new Set();
@@ -33,19 +27,16 @@ function rejectDefaultDisabledActiveExtensions(manifest, errors) {
 }
 
 function requireBuiltExtension(ext, errors, root) {
-  if (ext.hasPackageJson) {
-    if (
-      !Array.isArray(ext.runtimeEntries) ||
-      !ext.runtimeEntries.includes(ExtensionRuntime.PackageRuntimeEntry)
-    ) {
-      errors.push(
-        `${ext.name}: package.json pi.extensions must include ${ExtensionRuntime.PackageRuntimeEntry}`,
-      );
-    }
+  if (
+    ext.runtimeEntries !== undefined &&
+    (!Array.isArray(ext.runtimeEntries) ||
+      !ext.runtimeEntries.includes(ExtensionRuntime.PackageRuntimeEntry))
+  ) {
+    errors.push(
+      `${ext.name}: package.json pi.extensions must include ${ExtensionRuntime.PackageRuntimeEntry}`,
+    );
   }
-  if (!ext.hasSourceEntry) {
-    errors.push(`${ext.name}: missing source entry ${relativeFromRepo(ext.sourceEntry, root)}`);
-  }
+  if (ext.sourceIssue) errors.push(ext.sourceIssue);
   for (const { absOutfile, kind } of ext.artifacts) {
     if (!existsSync(absOutfile)) {
       errors.push(`${ext.name}: missing built ${kind} ${relativeFromRepo(absOutfile, root)}`);
@@ -54,12 +45,8 @@ function requireBuiltExtension(ext, errors, root) {
 }
 
 function requireRegisteredPackageFiles(manifest, errors) {
-  for (const packagePath of manifest.packageExtensions) {
-    const normalized = normalizePackagePath(packagePath);
-    const paths = extensionPaths(manifest.repoRoot, normalized);
-    if (!existsSync(paths.packageJson)) {
-      errors.push(`package extension is missing package.json: ${normalized}`);
-    }
+  for (const { hasPackageJson, packagePath } of manifest.registrations) {
+    if (!hasPackageJson) errors.push(`package extension is missing package.json: ${packagePath}`);
   }
 }
 
