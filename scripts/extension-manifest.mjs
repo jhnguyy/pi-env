@@ -83,6 +83,7 @@ export function loadExtensionManifest() {
     registrations,
     workspacePaths,
     libraries,
+    libraryOutputDirs: new Set(libraries.map(({ absOutfile }) => dirname(absOutfile))),
     extensions,
     activeNames: new Set(extensions.map((ext) => ext.name)),
     activePackagePaths: new Set(extensions.map((ext) => ext.packagePath)),

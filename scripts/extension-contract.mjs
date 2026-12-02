@@ -1,4 +1,5 @@
 import { existsSync, readdirSync } from "node:fs";
+import { join } from "node:path";
 import { ExtensionRuntime, listExtensionDirs, relativeFromRepo } from "./extension-manifest.mjs";
 
 function requireUniqueActiveExtensions(manifest, errors) {
@@ -76,7 +77,12 @@ function requireActiveSidecarTargets(manifest, errors) {
 
 function rejectStaleIgnoredArtifacts(manifest, errors) {
   for (const dir of listExtensionDirs(manifest.extensionsDir, manifest.repoRoot)) {
-    if (dir.name.startsWith("_") || manifest.activeNames.has(dir.name)) continue;
+    if (
+      dir.name.startsWith("_") ||
+      manifest.activeNames.has(dir.name) ||
+      manifest.libraryOutputDirs.has(join(dir.absPath, "dist"))
+    )
+      continue;
     const entries = readdirSync(dir.absPath);
     if (entries.includes("dist") && !entries.includes(ExtensionRuntime.SourceEntry)) {
       errors.push(

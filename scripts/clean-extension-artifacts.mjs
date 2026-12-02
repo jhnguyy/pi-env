@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // clean-extension-artifacts.mjs — remove generated extension bundles and empty stale extension dirs.
 import { existsSync, readdirSync, rmSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import {
   ExtensionRuntime,
   listExtensionDirs,
@@ -9,8 +9,7 @@ import {
   relativeFromRepo,
 } from "./extension-manifest.mjs";
 
-const { extensionsDir, activeNames, libraries } = loadExtensionManifest();
-const libraryDistDirs = new Set(libraries.map(({ absOutfile }) => dirname(absOutfile)));
+const { extensionsDir, activeNames, libraryOutputDirs } = loadExtensionManifest();
 const staleOnly = process.argv.includes("--stale-only");
 let removed = 0;
 
@@ -19,7 +18,7 @@ for (const dir of listExtensionDirs(extensionsDir)) {
   if (
     staleOnly &&
     (activeNames.has(dir.name) ||
-      libraryDistDirs.has(dist) ||
+      libraryOutputDirs.has(dist) ||
       existsSync(join(dir.absPath, ExtensionRuntime.SourceEntry)))
   )
     continue;
