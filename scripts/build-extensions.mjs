@@ -1,12 +1,12 @@
 #!/usr/bin/env node
 // build-extensions.mjs — Compile each package-registered extension to single-file Node ESM bundles.
-import { existsSync, mkdirSync } from "node:fs";
+import { mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { build } from "esbuild";
-import { loadExtensionManifest } from "./extension-manifest.mjs";
+import { loadExtensionManifest, relativeFromRepo } from "./extension-manifest.mjs";
 import { esbuildNodeTarget } from "./node-policy.mjs";
 
-const { config, extensions, libraries } = loadExtensionManifest();
+const { config, extensions, libraries, repoRoot } = loadExtensionManifest();
 const requestedNames = new Set(process.argv.slice(2));
 const unknownNames = [...requestedNames].filter(
   (name) => ![...extensions, ...libraries].some((artifact) => artifact.name === name),
@@ -44,8 +44,11 @@ async function buildFile(entry, outfile, { banner = true } = {}) {
 /* oxlint-disable no-await-in-loop -- Serial builds bound peak memory. */
 for (const ext of extensions.filter(selected)) {
   const outdir = join(ext.absPath, "dist");
-  if (!existsSync(ext.sourceEntry)) {
-    console.log(`  skip  ${ext.name} (no index.ts)`);
+  if (!ext.hasSourceEntry) {
+    console.error(
+      `  FAIL  ${ext.name}: missing source entry ${relativeFromRepo(ext.sourceEntry, repoRoot)}`,
+    );
+    fail += 1;
     continue;
   }
   mkdirSync(outdir, { recursive: true });

@@ -3,7 +3,11 @@ import { constants as osConstants } from "node:os";
 import { parseArgs } from "node:util";
 import * as HeavyweightLock from "./heavyweight-lock.mjs";
 import { changedFiles } from "./changed-files.mjs";
-import { changedVerificationPlan, unqualifiedGlobalInputs } from "./verification-plan.mjs";
+import {
+  additionalVerificationCommands,
+  changedVerificationPlan,
+  unqualifiedGlobalInputs,
+} from "./verification-plan.mjs";
 import { listPlan, runPlan } from "./verification-runner.mjs";
 
 async function verify(args) {
@@ -25,6 +29,12 @@ async function verify(args) {
   if (unqualified.length) {
     console.log(
       `Global inputs not qualified by local test selection:\n${unqualified.map((file) => `  ${file}`).join("\n")}`,
+    );
+  }
+  const additional = checksOnly ? [] : additionalVerificationCommands(change.files);
+  if (additional.length) {
+    console.log(
+      `Setup and fixture coverage to consider (not run by verify):\n${additional.map((command) => `  ${command}`).join("\n")}`,
     );
   }
   if (list) {
