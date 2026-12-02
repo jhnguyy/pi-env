@@ -18,6 +18,7 @@ it("plans contiguous folds without moving work across a visible notice", () => {
       work("codemode", { tools: 1 }),
       work("final-message thought", { thoughts: 1 }),
       { kind: "answer", row: "answer" },
+      { kind: "user", row: "next request" },
     ]),
   ).toEqual([
     { kind: "user", row: "request" },
@@ -29,6 +30,7 @@ it("plans contiguous folds without moving work across a visible notice", () => {
     { kind: "boundary", row: "cache notice" },
     { kind: "fold", summary: "1 tool · 1 thought", rows: ["codemode", "final-message thought"] },
     { kind: "answer", row: "answer" },
+    { kind: "user", row: "next request" },
   ]);
 });
 

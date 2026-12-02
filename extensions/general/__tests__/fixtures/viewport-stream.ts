@@ -37,6 +37,7 @@ export default function viewportFixture(pi: ExtensionAPI): void {
       { stopReason: "toolUse" },
     ),
     fauxAssistantMessage(answer.map(({ lines }) => fauxText(lines.join("\n\n")))),
+    fauxAssistantMessage("Follow-up answer."),
   ]);
   pi.registerProvider(faux.provider);
 

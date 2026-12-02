@@ -205,7 +205,7 @@ it("grows the inline panel to 15 rows and scrolls the output in place", () => {
   expect(view.render()).toHaveLength(baseHeight + 15);
 });
 
-it("keeps newest prose visible when a fold replaces more than one viewport of work", () => {
+it("keeps a short answer in place at completion while following the end", () => {
   const tools = Array.from({ length: 40 }, (_, i) => {
     const row = new ToolExecutionComponent(
       "bash",
@@ -224,13 +224,14 @@ it("keeps newest prose visible when a fold replaces more than one viewport of wo
   const latest = fauxAssistantMessage(fauxText("Answer start.\n\nAnswer middle.\n\nAnswer end."));
   view.textStarted();
   answer.updateContent(latest, true);
-  expect(view.screen(12)).toContain("Answer end.");
+  const streaming = view.screen(12).split("\n");
+  const lastLine = streaming.findIndex((line) => line.includes("Answer end."));
+  expect(lastLine).toBeGreaterThanOrEqual(0);
 
   answer.updateContent(latest, false);
-  const settled = view.screen(12);
-  expect(settled).toMatch(
-    /▸ agent · 40 tools[\s\S]*Answer start\.[\s\S]*Answer middle\.[\s\S]*Answer end\./,
-  );
+  const settled = view.screen(12).split("\n");
+  expect(settled[lastLine]).toContain("Answer end.");
+  expect(settled.join("\n")).not.toContain("agent ·");
 });
 
 it.each([false, true])(
@@ -252,6 +253,8 @@ it.each([false, true])(
     expect(live.text()).toContain("Final thought detail.");
     row.updateContent(complete, false);
 
+    expect(live.text()).toContain("Final thought detail.");
+    live.append(new UserMessageComponent("Follow up."));
     expect(live.text()).toMatch(/agent · 1 thought[\s\S]*Fixture answer remains native\./);
     expect(live.text()).not.toContain("Final thought detail.");
     live.click("agent · 1 thought");
@@ -266,7 +269,7 @@ it.each([false, true])(
 it("uses the rebuilt native layout when a setting omits settled thinking", () => {
   const message = fauxAssistantMessage([fauxThinking("Settled thought."), fauxText("Answer.")]);
   const row = new AssistantMessageComponent(message, false);
-  const view = transcript(row);
+  const view = transcript(row, new UserMessageComponent("Follow up."));
   expect(view.text()).toContain("agent · 1 thought");
 
   row.setHiddenThinkingLabel("");
@@ -345,6 +348,7 @@ it("uses one non-clickable gap between progress and an unfinished tool", () => {
   expect(view.text()).toContain("Partial output");
   pending.updateResult({ content: [{ type: "text", text: "Finished output" }], isError: false });
   view.append(new AssistantMessageComponent(fauxAssistantMessage("Done.")));
+  view.append(new UserMessageComponent("Follow up."));
   view.click("▸ agent");
   expect(view.text()).toMatch(/▾ agent · 1 tool[^\n]*\n[^\S\n]*▾ {2}✓ bash/);
   expect(view.text()).toContain("Finished output");
@@ -378,6 +382,7 @@ it("keeps updates and answers visibly separate from collapsed folds", () => {
     ...turn("first", ""),
     ...turn("second", "Visible progress."),
     answer,
+    new UserMessageComponent("Follow up."),
   );
   const lines = () =>
     view
@@ -396,6 +401,8 @@ it("keeps updates and answers visibly separate from collapsed folds", () => {
     "▸ agent · 1 tool",
     "",
     "The final answer.",
+    "",
+    "Follow up.",
   ]);
 });
 
@@ -420,7 +427,11 @@ it("preserves update paragraphs and independent thinking folds within one assist
   );
 
   work.updateContent(message, false);
-  const settled = transcript(work, new AssistantMessageComponent(fauxAssistantMessage("Done.")));
+  const settled = transcript(
+    work,
+    new AssistantMessageComponent(fauxAssistantMessage("Done.")),
+    new UserMessageComponent("Follow up."),
+  );
   expect(settled.text()).toMatch(
     /▸ agent · 1 thought[\s\S]*progress update\.[\s\S]*▸ agent · 1 thought/,
   );
@@ -435,7 +446,7 @@ it("does not carry a global fold override across a return from regular mode", ()
   const row = new AssistantMessageComponent(
     fauxAssistantMessage([fauxThinking("Private thought."), fauxText("Answer.")]),
   );
-  const view = transcript(row);
+  const view = transcript(row, new UserMessageComponent("Follow up."));
   view.click("▸ agent");
   view.setToolsExpanded(true);
   view.click("▾ agent");
@@ -479,6 +490,7 @@ it("reuses a settled expanded frame without keeping stale output or hit targets"
     new AssistantMessageComponent(
       fauxAssistantMessage([fauxThinking("Thought.\n\nPrivate detail."), fauxText("Done.")]),
     ),
+    new UserMessageComponent("Follow up."),
   );
   view.click("▸ agent");
   view.click("▸  ✓ read");
@@ -510,9 +522,9 @@ it("moves the projection on rebind even if the old widget is disposed later", ()
       fauxAssistantMessage([fauxThinking("Thought."), fauxText("Answer.")]),
       true,
     );
-  const first = mount(answer());
+  const first = mount(answer(), new UserMessageComponent("Follow up."));
   expect(first.text()).toContain("agent · 1 thought");
-  const second = mount(answer());
+  const second = mount(answer(), new UserMessageComponent("Follow up."));
   expect(first.text()).not.toContain("agent ·");
   first.dispose();
   expect(second.text()).toContain("agent · 1 thought");
