@@ -43,6 +43,7 @@ export class NativeChildOwner implements ChildTypes.NativeChildSession {
   private closing?: Promise<void>;
   private teardown?: Promise<void>;
   private unsubscribeChanges?: () => void;
+  private reportedEntries?: number;
   private readonly pendingInputs = new Set<Promise<ChildTypes.NativeInputResult>>();
 
   constructor(
@@ -58,14 +59,13 @@ export class NativeChildOwner implements ChildTypes.NativeChildSession {
   }
 
   private publishUsage(): void {
-    this.options.onChildUsage?.({
-      childSessionId: this.id,
-      name: this.run.name,
-      sessionFile: this.manager.getSessionFile(),
-      usage: this.session
-        ? Usage.usageFromSessionStats(this.session.getSessionStats())
-        : Usage.zeroUsage(),
-    });
+    if (!this.options.onChildUsage || this.reportedEntries === this.manager.getEntryCount()) return;
+    const entries = this.manager.getEntries();
+    this.options.onChildUsage(
+      { childSessionId: this.id, name: this.run.name, sessionFile: this.manager.getSessionFile() },
+      entries.slice(this.reportedEntries ?? 0),
+    );
+    this.reportedEntries = entries.length;
   }
 
   checkpointUsage(): void {
@@ -215,6 +215,7 @@ export class NativeChildOwner implements ChildTypes.NativeChildSession {
           break;
       }
       if (
+        event.type === "entry_appended" ||
         event.type === "tool_execution_start" ||
         event.type === "turn_end" ||
         event.type === "compaction_end" ||

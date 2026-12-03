@@ -8,6 +8,7 @@ export function createSubagentHarness(dependencies: SubagentSessionRuntimeDepend
   const pi = {
     getAllTools: () => [],
     appendEntry: () => {},
+    appendUsage: () => {},
     registerTool: (tool: any) => tools.set(tool.name, tool),
     registerCommand: (name: string, command: any) => commands.set(name, command),
     on: (event: string, handler: (...args: any[]) => any) => handlers.set(event, handler),
