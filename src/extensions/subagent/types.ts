@@ -25,7 +25,6 @@ export type SubagentJobToolStatus =
   (typeof SubagentJobToolStatus)[keyof typeof SubagentJobToolStatus];
 
 export const ResolutionErrorReason = {
-  InvalidTools: "invalid_tools",
   InvalidCwd: "invalid_cwd",
 } as const;
 export type ResolutionErrorReason =

@@ -1,6 +1,6 @@
 import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
-import { Effect } from "effect";
+import { Effect, Result } from "effect";
 import { createHash } from "node:crypto";
 import { join } from "node:path";
 import * as Tooling from "../../packages/telemetry/tooling";
@@ -9,7 +9,7 @@ import * as Config from "./config";
 import * as Control from "./control";
 import * as Errors from "./errors";
 import * as Resolver from "./resolver";
-import type * as Types from "./types";
+import * as Types from "./types";
 import * as Usage from "./usage";
 import * as NativeChild from "./native-child";
 export type { NativeChildSession } from "./child-types";
@@ -217,28 +217,17 @@ export function runSubagentEffect(
   Errors.SubagentExecutionError | Control.SubagentAdmissionError
 > {
   return Effect.suspend(() => {
-    const plan = Resolver.resolveSubagentExecutionPlan(params, ctx);
-    if (!Resolver.isResolutionOk(plan))
+    const run = Resolver.resolveSubagentRun(params, ctx.cwd);
+    if (Result.isFailure(run))
       return Effect.succeed({
-        content: [{ type: "text" as const, text: plan.error.message }],
+        content: [{ type: "text" as const, text: run.failure }],
         details: buildErrorDetails(
           params,
-          plan.error.toolNames,
-          plan.error.modelOverride,
-          plan.error.reason,
+          params.tools ?? [],
+          params.model,
+          Types.ResolutionErrorReason.InvalidCwd,
         ),
       });
-    return runResolvedSubagentEffect(
-      {
-        name: params.name ?? "unnamed",
-        task: params.task,
-        cwd: plan.value.effectiveCwd,
-        modelOverride: plan.value.modelOverride,
-        systemPrompt: plan.value.systemPrompt,
-        toolNames: plan.value.toolNames,
-      },
-      ctx,
-      options,
-    );
+    return runResolvedSubagentEffect(run.success, ctx, options);
   });
 }

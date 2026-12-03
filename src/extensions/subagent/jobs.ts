@@ -1,7 +1,7 @@
 /** Session-scoped asynchronous subagent jobs with bounded retention and shared admission. */
 
 import { randomUUID } from "node:crypto";
-import { truncateHead, type ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { truncateHead } from "@earendil-works/pi-coding-agent";
 import { Cause, Deferred, Effect } from "effect";
 
 import type { ToolingTelemetryRuntime } from "../../packages/telemetry/tooling";
@@ -17,8 +17,12 @@ import {
   type SubagentRunSupervisor,
 } from "./control";
 import { SubagentJobWaitInterrupted } from "./errors";
-import { runSubagentEffect, type RunSubagentOptions } from "./execute";
-import type { SubagentParams } from "./resolver";
+import {
+  runResolvedSubagentEffect,
+  type ResolvedSubagentRun,
+  type RunSubagentOptions,
+  type SubagentParentContext,
+} from "./execute";
 import {
   SubagentJobStatus,
   type SubagentDetails,
@@ -125,16 +129,16 @@ export class SubagentJobManager {
       supervisor ?? getOrCreateSubagentRunSupervisor(`jobs-${randomUUID()}`, this.config);
   }
 
-  start(params: SubagentParams, ctx: ExtensionContext): SubagentJob {
+  start(run: ResolvedSubagentRun, ctx: SubagentParentContext): SubagentJob {
     const id = randomUUID();
     const done = Deferred.makeUnsafe<void>();
     const controller = new AbortController();
     const rejected = this.shutdownStarted;
     const job: SubagentJob = {
       id,
-      name: params.name ?? "unnamed",
-      task: boundedTask(params.task),
-      cwd: params.cwd ?? ctx.cwd,
+      name: run.name,
+      task: boundedTask(run.task),
+      cwd: run.cwd,
       status: rejected ? SubagentJobStatus.Rejected : SubagentJobStatus.Queued,
       errorMessage: rejected ? "Parent subagent session is shutting down." : undefined,
       done,
@@ -150,7 +154,7 @@ export class SubagentJobManager {
     this.notifyJobsChanged();
 
     // Jobs belong to the session, not the parent tool call; shutdown cancels and awaits them.
-    Effect.runFork(this.runEffect(job, params, ctx));
+    Effect.runFork(this.runEffect(job, run, ctx));
     return job;
   }
 
@@ -227,8 +231,8 @@ export class SubagentJobManager {
 
   private runEffect(
     job: SubagentJob,
-    params: SubagentParams,
-    ctx: ExtensionContext,
+    run: ResolvedSubagentRun,
+    ctx: SubagentParentContext,
   ): Effect.Effect<void> {
     const onAdmitted = () => {
       if (job.status !== SubagentJobStatus.Queued) return;
@@ -249,10 +253,10 @@ export class SubagentJobManager {
       onUsage,
       onChildUsage: this.onChildUsage,
     };
-    const run = runSubagentEffect(params, ctx, options);
+    const execution = runResolvedSubagentEffect(run, ctx, options);
 
     return Effect.ensuring(
-      Effect.match(Effect.sandbox(run), {
+      Effect.match(Effect.sandbox(execution), {
         onSuccess: (result) => {
           if (job.status === SubagentJobStatus.Cancelled) return;
           const bounded = boundedText(

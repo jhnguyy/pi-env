@@ -1,5 +1,6 @@
-import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
+import { noopToolingTelemetryRuntime } from "../../../packages/telemetry/tooling";
 import { DEFAULT_SUBAGENT_CONFIG } from "../config";
 import { SubagentRunSupervisor } from "../control";
 import { SubagentJobManager, SubagentJobStatus } from "../jobs";
@@ -17,16 +18,21 @@ it("settles wait and shutdown when terminal job notification throws", async () =
   const supervisor = new SubagentRunSupervisor("job-observation-test", DEFAULT_SUBAGENT_CONFIG);
   const manager = new SubagentJobManager(
     undefined,
-    undefined,
+    noopToolingTelemetryRuntime,
     DEFAULT_SUBAGENT_CONFIG,
     supervisor,
     notify,
   );
+  const cwd = process.cwd();
+  const sessionManager = SessionManager.inMemory(cwd);
+  const storage = vi.spyOn(sessionManager, "getSessionDir").mockImplementation(() => {
+    throw new Error("Session storage unavailable");
+  });
   try {
-    // An invalid explicit cwd terminates before creating a native child.
-    const job = manager.start({ task: "fixture", cwd: "relative-path" }, {
-      cwd: process.cwd(),
-    } as ExtensionContext);
+    const job = manager.start(
+      { name: "fixture", task: "fixture", cwd },
+      { cwd, sessionManager, isProjectTrusted: () => false },
+    );
     await expect(manager.wait(job.id, AbortSignal.timeout(1_000))).resolves.toMatchObject({
       id: job.id,
       status: SubagentJobStatus.Failed,
@@ -38,6 +44,7 @@ it("settles wait and shutdown when terminal job notification throws", async () =
     expect(notify.mock.results).toContainEqual({ type: "throw", value: error });
   } finally {
     warning.mockRestore();
+    storage.mockRestore();
     await supervisor.shutdown();
   }
 });

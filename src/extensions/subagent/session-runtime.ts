@@ -26,8 +26,9 @@ import {
 } from "./control";
 import { buildErrorDetails, runSubagentEffect, SUBAGENT_TELEMETRY_SERVICE_NAME } from "./execute";
 import { SubagentJobManager, type SubagentJob } from "./jobs";
-import { isResolutionOk, resolveEffectiveCwd, type SubagentParams } from "./resolver";
+import { resolveSubagentRun, type SubagentParams } from "./resolver";
 import {
+  ResolutionErrorReason,
   SubagentJobStatus,
   SubagentSessionState,
   type SubagentDetails,
@@ -292,15 +293,14 @@ export class SubagentSessionRuntime {
         details: { status: this.sessionState, name: params.name, task: params.task },
       };
     }
-    const cwd = resolveEffectiveCwd(params, ctx.cwd);
-    if (!isResolutionOk(cwd)) {
+    const run = resolveSubagentRun(params, ctx.cwd);
+    if (Result.isFailure(run)) {
       return {
-        content: [{ type: "text", text: cwd.error.message }],
-        details: { status: cwd.error.reason, name: params.name, task: params.task },
+        content: [{ type: "text", text: run.failure }],
+        details: { status: ResolutionErrorReason.InvalidCwd, name: params.name, task: params.task },
       };
     }
-    const normalizedParams = { ...params, cwd: cwd.value };
-    const job = this.jobs.start(normalizedParams, ctx);
+    const job = this.jobs.start(run.success, ctx);
     const message =
       job.status === SubagentJobStatus.Rejected
         ? `Rejected subagent job ${job.id} (${job.name}): ${job.errorMessage ?? "capacity unavailable"}.`
