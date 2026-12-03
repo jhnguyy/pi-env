@@ -321,101 +321,61 @@ describe("diff scope integrity", () => {
 });
 
 describe("analysis budgets and capability loading", () => {
-  it("rejects impossible analyzer budgets before capability loading while allowing eligible checks", async () => {
-    const runtime = zeroRuntime;
-    const rejectedInternal = await Effect.runPromise(
-      analyzeEffect(
-        {
-          cwd: fixtureRoot(),
-          scope: ScopeMode.All,
-          maxMemoryMb: 1023,
-          checks: [AnalyzerName.Types],
-        },
-        { runtime },
-      ),
-    );
-    expect(rejectedInternal.analyzerFailures[0]).toMatchObject({ analyzer: AnalyzerName.Types });
-
-    const cwd = writeProject({ "src/a.ts": "export const a = 1;" });
-    let launches = 0;
-    const result = await Effect.runPromise(
-      analyzeEffect(
-        {
-          cwd,
-          scope: ScopeMode.All,
-          maxMemoryMb: 512,
-          checks: [AnalyzerName.Duplicates, AnalyzerName.Types],
-        },
-        {
-          processRunner: () => {
-            launches++;
-            return Effect.succeed({ stdout: "", stderr: "" });
+  it.each([
+    { budget: 1023, rejected: AnalyzerName.Types, minimum: 1024, allowed: [], launches: 0 },
+    {
+      budget: 512,
+      rejected: AnalyzerName.Types,
+      minimum: 1024,
+      allowed: [AnalyzerName.Duplicates],
+      launches: 0,
+    },
+    { budget: 1535, rejected: AnalyzerName.Eslint, minimum: 1536, allowed: [], launches: 0 },
+    {
+      budget: 1535,
+      rejected: AnalyzerName.Eslint,
+      minimum: 1536,
+      allowed: [AnalyzerName.Dependencies],
+      launches: 1,
+    },
+  ])(
+    "rejects $rejected at $budget MiB without skipping $allowed",
+    async ({ budget, rejected, minimum, allowed, launches }) => {
+      const cwd = writeProject({ "src/a.ts": "export const a = 1;" });
+      let launched = 0;
+      const result = await Effect.runPromise(
+        analyzeEffect(
+          {
+            cwd,
+            scope: ScopeMode.All,
+            maxMemoryMb: budget,
+            checks: [...allowed, rejected],
+            profile: true,
           },
-          runtime,
-        },
-      ),
-    );
-    expect(launches).toBe(0);
-    expect(result.analyzerFailures).toEqual(
-      expect.arrayContaining([
+          {
+            processRunner: () => {
+              launched++;
+              return Effect.succeed({
+                stdout: JSON.stringify({ summary: { violations: [] } }),
+                stderr: "",
+              });
+            },
+            runtime: zeroRuntime,
+          },
+        ),
+      );
+      expect(launched).toBe(launches);
+      expect(result.analyzerFailures).toEqual([
         expect.objectContaining({
-          analyzer: AnalyzerName.Types,
-          message: expect.stringContaining("512 MiB"),
+          analyzer: rejected,
+          message: expect.stringContaining(`${minimum} MiB minimum`),
         }),
-      ]),
-    );
-
-    launches = 0;
-    const rejectedExternal = await Effect.runPromise(
-      analyzeEffect(
-        {
-          cwd,
-          scope: ScopeMode.All,
-          maxMemoryMb: 1535,
-          checks: [AnalyzerName.Eslint],
-        },
-        {
-          processRunner: () => {
-            launches++;
-            return Effect.succeed({ stdout: "", stderr: "" });
-          },
-          runtime,
-        },
-      ),
-    );
-    expect(launches).toBe(0); // preflight rejects before Oxlint can be spawned
-    expect(rejectedExternal.analyzerFailures[0]).toMatchObject({ analyzer: AnalyzerName.Eslint });
-
-    const external = await Effect.runPromise(
-      analyzeEffect(
-        {
-          cwd,
-          scope: ScopeMode.All,
-          maxMemoryMb: 1535,
-          checks: [AnalyzerName.Eslint, AnalyzerName.Dependencies],
-        },
-        {
-          processRunner: () => {
-            launches++;
-            return Effect.succeed({
-              stdout: JSON.stringify({ summary: { violations: [] } }),
-              stderr: "",
-            });
-          },
-          runtime,
-        },
-      ),
-    );
-    expect(launches).toBe(1); // dependencies remains eligible at 768 MiB
-    expect(external.analyzerFailures).toEqual(
-      expect.arrayContaining([
-        expect.objectContaining({
-          analyzer: AnalyzerName.Eslint,
-          message: expect.stringContaining("1536 MiB"),
-        }),
-      ]),
-    );
-  });
+      ]);
+      if (allowed.some((name) => name === AnalyzerName.Duplicates))
+        expect(result.profile?.timings["program:scoped-syntax"]).toBe(0);
+      else expect(result.profile?.timings.program).toBeUndefined();
+    },
+  );
 
   it.each([false, true])(
     "runs capabilities in order and stops after a memory breach (%s)",
