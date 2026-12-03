@@ -213,15 +213,16 @@ function validateEnvelope(
   return Effect.succeed(value.runId);
 }
 
-type ValidRequestLimits = Pick<AnalyzeWorkerRequest, "maxMemoryMb" | "maxSourceFiles" | "maxSourceFileBytes" | "maxSourceBytes" | "timeoutMs">;
+type ValidRequestLimits = Pick<
+  AnalyzeWorkerRequest,
+  "maxMemoryMb" | "maxSourceFiles" | "maxSourceFileBytes" | "maxSourceBytes" | "timeoutMs"
+>;
 
 function validRequestCwd(value: unknown): value is string {
   return isBoundedString(value, ANALYZE_LIMITS.cwdLength) && isAbsolute(value);
 }
 
-function parseRequestChecks(
-  value: unknown,
-): NonEmptyReadonlyArray<SafeAnalyzerName> | undefined {
+function parseRequestChecks(value: unknown): NonEmptyReadonlyArray<SafeAnalyzerName> | undefined {
   if (
     !Array.isArray(value) ||
     value.length === 0 ||
@@ -235,7 +236,9 @@ function parseRequestChecks(
   return first === undefined ? undefined : [first, ...rest];
 }
 
-function validRequestLimits(value: Record<string, unknown>): value is Record<string, unknown> & ValidRequestLimits {
+function validRequestLimits(
+  value: Record<string, unknown>,
+): value is Record<string, unknown> & ValidRequestLimits {
   return (
     value.maxMemoryMb === ANALYZE_LIMITS.maxMemoryMb &&
     value.maxSourceFiles === ANALYZE_LIMITS.sourceFiles &&
@@ -253,8 +256,7 @@ function parseRequestDiffScope(
   ref: unknown,
 ): Extract<SafeScopeSelection, { readonly scope: typeof ScopeMode.Diff }> | undefined {
   return paths === undefined &&
-    (ref === undefined ||
-      (isBoundedString(ref, ANALYZE_LIMITS.refLength) && !ref.startsWith("-")))
+    (ref === undefined || (isBoundedString(ref, ANALYZE_LIMITS.refLength) && !ref.startsWith("-")))
     ? {
         scope: ScopeMode.Diff,
         ...(ref === undefined ? {} : { ref }),
@@ -274,8 +276,7 @@ function parseRequestPathsScope(
   return typeof first === "string" &&
     isBoundedWorkspaceRelativePath(first) &&
     rest.every(
-      (path): path is string =>
-        typeof path === "string" && isBoundedWorkspaceRelativePath(path),
+      (path): path is string => typeof path === "string" && isBoundedWorkspaceRelativePath(path),
     )
     ? { scope: ScopeMode.Paths, paths: [first, ...rest] }
     : undefined;
@@ -353,7 +354,6 @@ function validOptionalPositiveInteger(value: number | undefined): boolean {
 }
 
 function parseLocation(value: AnalyzeWorkerLocation): Location | undefined {
-  if (!isBoundedString(value.path, ANALYZE_LIMITS.pathLength)) return undefined;
   if (!isBoundedWorkspaceRelativePath(value.path)) return undefined;
   if (!isPositiveInteger(value.line) || !isPositiveInteger(value.column)) return undefined;
   if (!validOptionalPositiveInteger(value.endLine)) return undefined;
@@ -443,21 +443,6 @@ function parseBoundedArray<Input, Output>(
   return output;
 }
 
-function parseSummary(
-  value: AnalyzeWorkerResultPayload["summary"],
-): AnalysisResult["summary"] | undefined {
-  const counts = [value.info, value.warning, value.error, value.failures];
-  if (counts.some((count) => !Number.isInteger(count) || count < 0 || count > 1_000_000)) {
-    return undefined;
-  }
-  return {
-    info: value.info,
-    warning: value.warning,
-    error: value.error,
-    failures: value.failures,
-  };
-}
-
 function trustedSummaryFor(
   findings: readonly Finding[],
   failures: readonly AnalyzerFailure[],
@@ -494,18 +479,17 @@ function parseAnalysisResult(value: unknown): Effect.Effect<AnalysisResult, Anal
     const result = yield* Schema.decodeUnknownEffect(AnalyzeWorkerResultPayloadSchema)(value).pipe(
       Effect.catch(invalidAnalysisResult),
     );
-    const summary = parseSummary(result.summary);
     const findings = parseBoundedArray(result.findings, ANALYZE_LIMITS.findings, parseFinding);
     const analyzerFailures = parseBoundedArray(
       result.analyzerFailures,
       ANALYZE_LIMITS.failures,
       parseFailure,
     );
-    if (!validResultEnvelope(result) || !summary || !findings || !analyzerFailures) {
+    if (!validResultEnvelope(result) || !findings || !analyzerFailures) {
       return yield* invalidAnalysisResult();
     }
     const trustedSummary = trustedSummaryFor(findings, analyzerFailures);
-    if (!summariesMatch(summary, trustedSummary)) {
+    if (!summariesMatch(result.summary, trustedSummary)) {
       return yield* invalidAnalysisResult();
     }
     const trusted: AnalysisResult = {
