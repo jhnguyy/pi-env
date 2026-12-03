@@ -4,7 +4,6 @@
  * Transforms structured `details` into themed Text components for pi TUI.
  * LLM never sees this — it's purely for human display.
  *
- * Individual action renderers are registered in register-actions.ts.
  * This file provides the top-level renderDevToolsResult + renderDevToolsCall.
  */
 
@@ -16,7 +15,7 @@ import {
 } from "../../packages/pi/tool-rendering/tool-render";
 import { Text } from "@earendil-works/pi-tui";
 import type { LspResult } from "./protocol";
-import { getAction } from "./action-registry";
+import { getActionPresentation } from "./action-presentation";
 import type { RenderTheme } from "./render-contracts";
 export type { RenderTheme } from "./render-contracts";
 
@@ -24,7 +23,6 @@ export type { RenderTheme } from "./render-contracts";
 
 /**
  * Render an LSP tool result for human TUI display.
- * Dispatches to per-action renderers via the action registry.
  */
 export function renderDevToolsResult(
   result: AgentToolResult<LspResult | null>,
@@ -42,7 +40,7 @@ export function renderDevToolsResult(
     return new Text(theme.fg("muted", toolResultText(result)), 0, 0);
   }
 
-  const entry = getAction(details.action);
+  const entry = getActionPresentation(details.action);
   if (entry) return entry.renderer(details, opts, theme, context);
 
   // Fallback for unknown action types

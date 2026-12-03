@@ -7,9 +7,8 @@
 
 import type { Static } from "typebox";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import "./register-actions"; // side-effect: populate action formatters/renderers for this bundle
+import { formatResult } from "./action-presentation";
 import { LspClient } from "./client";
-import { formatResult } from "./formatters";
 import { registerDevToolsLifecycle } from "./lifecycle";
 import { renderDevToolsCall, renderDevToolsResult } from "./renderers";
 import { txt } from "../../packages/tool-contract/result";
