@@ -731,18 +731,21 @@ export class LspBackend {
           this.onDiagnostics(message.params as { uri: string; diagnostics: any[] }),
         );
       }
-      if (message.id == null) return Effect.void;
-      if (message.error) {
-        return this.failRequestEffect(
-          message.id as number,
-          backendError(
-            LspBackendErrorKind.Request,
-            `${this.name} LSP request failed (${message.error.code}): ${message.error.message}`,
-          ),
-          generation,
-        );
-      }
-      return this.succeedRequestEffect(message.id as number, message, generation);
+      if (typeof message.id !== "number") return Effect.void;
+      const pending = this.takePending(message.id, generation);
+      if (!pending) return Effect.void;
+      const { error } = message;
+      return (
+        error
+          ? Deferred.fail(
+              pending.deferred,
+              backendError(
+                LspBackendErrorKind.Request,
+                `${this.name} LSP request failed (${error.code}): ${error.message}`,
+              ),
+            )
+          : Deferred.succeed(pending.deferred, message)
+      ).pipe(Effect.asVoid);
     });
   }
 
@@ -826,37 +829,6 @@ export class LspBackend {
     }
     this.pendingLsp.delete(id);
     return pending;
-  }
-
-  private completePendingEffect(
-    id: number,
-    generation: number,
-    complete: (pending: Pending) => Effect.Effect<unknown>,
-  ): Effect.Effect<void> {
-    return Effect.suspend(() => {
-      const pending = this.takePending(id, generation);
-      return pending ? complete(pending).pipe(Effect.asVoid) : Effect.void;
-    });
-  }
-
-  private succeedRequestEffect(
-    id: number,
-    message: LspMessage,
-    generation: number,
-  ): Effect.Effect<void> {
-    return this.completePendingEffect(id, generation, (pending) =>
-      Deferred.succeed(pending.deferred, message),
-    );
-  }
-
-  private failRequestEffect(
-    id: number,
-    error: LspBackendError,
-    generation: number,
-  ): Effect.Effect<void> {
-    return this.completePendingEffect(id, generation, (pending) =>
-      Deferred.fail(pending.deferred, error),
-    );
   }
 
   private failAllPendingEffect(error: LspBackendError, generation?: number): Effect.Effect<void> {

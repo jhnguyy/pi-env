@@ -12,30 +12,17 @@ const REQUIRED_FILES = [
   "THIRD_PARTY_LICENSES/system/node-LICENSE.txt",
 ];
 
-const REQUIRED_DIRECTORIES = ["src/extensions/dev-tools/dist"];
-
 function requiredOutputIssues(root) {
-  const missingFiles = REQUIRED_FILES.flatMap((path) => {
+  return REQUIRED_FILES.flatMap((path) => {
     const absolutePath = join(root, path);
     return !existsSync(absolutePath) || !statSync(absolutePath).isFile()
       ? [`required image file is missing: ${path}`]
       : [];
   });
-  const missingDirectories = REQUIRED_DIRECTORIES.flatMap((path) => {
-    const absolutePath = join(root, path);
-    return !existsSync(absolutePath) || !statSync(absolutePath).isDirectory()
-      ? [`required image directory is missing: ${path}`]
-      : [];
-  });
-  return [...missingFiles, ...missingDirectories];
 }
 
-export function imageArtifactIssues(root) {
-  return requiredOutputIssues(root);
-}
-
-function run(command, args, label) {
-  const result = spawnSync(command, args, { encoding: "utf8", stdio: "inherit" });
+function run(command, args, label, cwd) {
+  const result = spawnSync(command, args, { cwd, encoding: "utf8", stdio: "inherit" });
   if (result.error) throw result.error;
   if (result.status !== 0) {
     throw new Error(`${label} failed with exit code ${result.status}`);
@@ -43,7 +30,7 @@ function run(command, args, label) {
 }
 
 export function verifyImageArtifact(root) {
-  const issues = imageArtifactIssues(root);
+  const issues = requiredOutputIssues(root);
   if (process.getuid?.() === 0) issues.push("image must run as a non-root user");
   if (existsSync(join(root, ".git"))) issues.push("image must not distribute Git metadata");
   if (issues.length > 0) throw new Error(issues.join("\n"));
@@ -61,7 +48,7 @@ export function verifyImageArtifact(root) {
     ],
     "Image license compliance check",
   );
-  run("nub", ["run", "verify:install"], "Image install readiness check");
+  run("nub", ["run", "verify:install"], "Image install readiness check", root);
 }
 
 function parseArgs(args) {

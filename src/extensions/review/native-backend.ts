@@ -20,12 +20,10 @@ query PiPrReviewContext(
 ) {
   repository(owner: $owner, name: $repo) {
     pullRequest(number: $number) {
-      url
       title
       body
       state
       isDraft
-      createdAt
       updatedAt
       author { login }
       baseRefName
@@ -41,7 +39,6 @@ query PiPrReviewContext(
           authorAssociation
           body
           createdAt
-          updatedAt
           url
         }
       }
@@ -56,7 +53,6 @@ query PiPrReviewContext(
           state
           submittedAt
           url
-          commit { oid }
         }
       }
       reviewThreads(first: $pageSize, after: $inlineCursor) @include(if: $includeInline) {
@@ -68,28 +64,20 @@ query PiPrReviewContext(
           path
           line
           originalLine
-          startLine
-          originalStartLine
           diffSide
-          startDiffSide
           comments(first: $inlineCommentLimit) {
             totalCount
             pageInfo { hasNextPage endCursor }
             nodes {
               databaseId
               author { login }
-              authorAssociation
               body
               createdAt
-              updatedAt
               url
               state
               outdated
-              path
-              line
-              originalLine
               replyTo { databaseId }
-              pullRequestReview { databaseId state }
+              pullRequestReview { state }
             }
           }
         }

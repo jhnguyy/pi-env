@@ -31,9 +31,7 @@ import {
   createSyntaxProjectEffect,
   createTypeProjectEffect,
   SyntaxSourceSelection,
-  type SyntaxProject,
   type SyntaxSourceBudget,
-  type TypeProject,
 } from "./program.js";
 import { processServiceLayer, type ProcessService } from "./process.js";
 import {
@@ -580,102 +578,6 @@ function runAnalyzerStage(
   });
 }
 
-function runSyntaxStage(
-  options: AnalyzeOptions,
-  descriptors: readonly SyntaxAnalyzerDescriptor[],
-  scope: Scope,
-  project: SyntaxProject,
-  budget: number,
-  initial: AnalysisState,
-  diagnostics: AnalysisDiagnostics,
-  runId: string,
-): Effect.Effect<AnalysisState, never, ProcessService | AnalysisRuntime> {
-  return Effect.gen(function* () {
-    let state = initial;
-    for (const descriptor of descriptors) {
-      if (state.stopped) break;
-      state = yield* runAnalyzerStage(
-        options,
-        descriptor.name,
-        () => descriptor.run({ cwd: options.cwd, scope, project }),
-        budget,
-        state,
-        diagnostics,
-        runId,
-      );
-    }
-    return state;
-  });
-}
-
-function runTypeStage(
-  options: AnalyzeOptions,
-  descriptors: readonly TypeAnalyzerDescriptor[],
-  scope: Scope,
-  project: TypeProject,
-  budget: number,
-  initial: AnalysisState,
-  diagnostics: AnalysisDiagnostics,
-  runId: string,
-): Effect.Effect<AnalysisState, never, ProcessService | AnalysisRuntime> {
-  return Effect.gen(function* () {
-    let state = initial;
-    for (const descriptor of descriptors) {
-      if (state.stopped) break;
-      state = yield* runAnalyzerStage(
-        options,
-        descriptor.name,
-        () =>
-          descriptor.run({
-            cwd: options.cwd,
-            scope,
-            project,
-            typeSimilarityThreshold: options.typeSimilarityThreshold,
-          }),
-        budget,
-        state,
-        diagnostics,
-        runId,
-      );
-    }
-    return state;
-  });
-}
-
-function runExternalStage(
-  options: AnalyzeOptions,
-  descriptors: readonly ExternalAnalyzerDescriptor[],
-  scope: Scope,
-  budget: number,
-  initial: AnalysisState,
-  diagnostics: AnalysisDiagnostics,
-  runId: string,
-): Effect.Effect<AnalysisState, never, ProcessService | AnalysisRuntime> {
-  return Effect.gen(function* () {
-    let state = initial;
-    for (const descriptor of descriptors) {
-      if (state.stopped) break;
-      state = yield* runAnalyzerStage(
-        options,
-        descriptor.name,
-        (beforeBundleEntry) =>
-          descriptor.run({
-            cwd: options.cwd,
-            scope,
-            maxMemoryMb: budget,
-            externalTimeoutMs: options.externalTimeoutMs,
-            beforeBundleEntry,
-          }),
-        budget,
-        state,
-        diagnostics,
-        runId,
-      );
-    }
-    return state;
-  });
-}
-
 function syntaxSourceSelection(
   descriptors: readonly SyntaxAnalyzerDescriptor[],
 ): SyntaxSourceSelection {
@@ -692,107 +594,84 @@ function syntaxSourceSelection(
       : SyntaxSourceSelection.Production;
 }
 
-function runSyntaxCapability(
-  options: AnalyzeOptions,
-  plan: AnalysisPlan,
-  descriptors: readonly SyntaxAnalyzerDescriptor[],
-  initial: AnalysisState,
-  diagnostics: AnalysisDiagnostics,
-  runId: string,
-): Effect.Effect<AnalysisState, ProgramError, ProcessService | AnalysisRuntime> {
-  if (descriptors.length === 0) return Effect.succeed(initial);
-  return Effect.gen(function* () {
-    const loaded = yield* loadProject(
-      options,
-      { ...plan, state: initial },
-      descriptors[0].name,
-      "scoped-syntax",
-      createSyntaxProjectEffect(
-        options.cwd,
-        plan.scope,
-        options.sourceBudget,
-        syntaxSourceSelection(descriptors),
-      ),
-      diagnostics,
-      runId,
-    );
-    if (loaded._tag === "stopped") return loaded.state;
-    return yield* runSyntaxStage(
-      options,
-      descriptors,
-      plan.scope,
-      loaded.project,
-      plan.budget,
-      loaded.state,
-      diagnostics,
-      runId,
-    );
-  });
-}
-
-function runTypeCapability(
-  options: AnalyzeOptions,
-  plan: AnalysisPlan,
-  descriptors: readonly TypeAnalyzerDescriptor[],
-  initial: AnalysisState,
-  diagnostics: AnalysisDiagnostics,
-  runId: string,
-): Effect.Effect<AnalysisState, ProgramError, ProcessService | AnalysisRuntime> {
-  if (descriptors.length === 0) return Effect.succeed(initial);
-  return Effect.gen(function* () {
-    const loaded = yield* loadProject(
-      options,
-      { ...plan, state: initial },
-      descriptors[0].name,
-      "types",
-      createTypeProjectEffect(options.cwd),
-      diagnostics,
-      runId,
-    );
-    if (loaded._tag === "stopped") return loaded.state;
-    return yield* runTypeStage(
-      options,
-      descriptors,
-      plan.scope,
-      loaded.project,
-      plan.budget,
-      loaded.state,
-      diagnostics,
-      runId,
-    );
-  });
-}
-
 function runCapabilityStages(
   options: AnalyzeOptions,
   plan: AnalysisPlan,
-  syntax: readonly SyntaxAnalyzerDescriptor[],
-  types: readonly TypeAnalyzerDescriptor[],
-  external: readonly ExternalAnalyzerDescriptor[],
   diagnostics: AnalysisDiagnostics,
   runId: string,
 ): Effect.Effect<AnalysisState, ProgramError, ProcessService | AnalysisRuntime> {
   return Effect.gen(function* () {
-    const afterSyntax = yield* runSyntaxCapability(
-      options,
-      plan,
-      syntax,
-      plan.state,
-      diagnostics,
-      runId,
-    );
-    const afterTypes = afterSyntax.stopped
-      ? afterSyntax
-      : yield* runTypeCapability(options, plan, types, afterSyntax, diagnostics, runId);
-    return yield* runExternalStage(
-      options,
-      external,
-      plan.scope,
-      plan.budget,
-      afterTypes,
-      diagnostics,
-      runId,
-    );
+    const { syntax, types, external } = partitionDescriptors(plan.descriptors);
+    const { scope, budget } = plan;
+    const { cwd, sourceBudget, typeSimilarityThreshold, externalTimeoutMs } = options;
+    let state = plan.state;
+
+    if (syntax.length > 0) {
+      const loaded = yield* loadProject(
+        options,
+        plan,
+        syntax[0].name,
+        "scoped-syntax",
+        createSyntaxProjectEffect(cwd, scope, sourceBudget, syntaxSourceSelection(syntax)),
+        diagnostics,
+        runId,
+      );
+      state = loaded.state;
+      if (loaded._tag === "stopped") return state;
+      for (const descriptor of syntax) {
+        state = yield* runAnalyzerStage(
+          options,
+          descriptor.name,
+          () => descriptor.run({ cwd, scope, project: loaded.project }),
+          budget,
+          state,
+          diagnostics,
+          runId,
+        );
+        if (state.stopped) return state;
+      }
+    }
+
+    if (types.length > 0) {
+      const loaded = yield* loadProject(
+        options,
+        { ...plan, state },
+        types[0].name,
+        "types",
+        createTypeProjectEffect(cwd),
+        diagnostics,
+        runId,
+      );
+      state = loaded.state;
+      if (loaded._tag === "stopped") return state;
+      for (const descriptor of types) {
+        state = yield* runAnalyzerStage(
+          options,
+          descriptor.name,
+          () => descriptor.run({ cwd, scope, project: loaded.project, typeSimilarityThreshold }),
+          budget,
+          state,
+          diagnostics,
+          runId,
+        );
+        if (state.stopped) return state;
+      }
+    }
+
+    for (const descriptor of external) {
+      state = yield* runAnalyzerStage(
+        options,
+        descriptor.name,
+        (beforeBundleEntry) =>
+          descriptor.run({ cwd, scope, maxMemoryMb: budget, externalTimeoutMs, beforeBundleEntry }),
+        budget,
+        state,
+        diagnostics,
+        runId,
+      );
+      if (state.stopped) return state;
+    }
+    return state;
   });
 }
 
@@ -872,57 +751,22 @@ export function analyzeEffect(
       analysisRunAttributes(options),
       setupAnalysis(options, diagnostics, runId),
     );
-    if (!("scope" in plan)) {
-      let state = timing(
-        plan.state,
-        options.profile === true,
-        "totalMs",
-        plan.started,
-        runtime.now(),
-      );
-      state = snapshot(state, options.profile === true, "complete", runtime.memory());
-      const result = finalizeResult(state, options);
-      yield* recordDiagnostic(
-        diagnostics,
-        runtime,
-        runId,
-        AnalyzeDiagnosticEventType.RunCompleted,
-        {
-          outcome: result.summary.failures === 0 ? AnalyzeOutcome.Success : AnalyzeOutcome.Failure,
-          termination_reason: AnalyzeTerminationReason.Completed,
-          duration_ms: runtime.now() - runStarted,
-          finding_count: result.findings.length,
-          failure_count: result.summary.failures,
-        },
-      );
-      return result;
+    let state = plan.state;
+    const hasScope = "scope" in plan;
+    if (hasScope) {
+      state = yield* runCapabilityStages(options, plan, diagnostics, runId);
+      if (!state.stopped) state = yield* runBenchmarks(options, state);
     }
-    const descriptors = partitionDescriptors(plan.descriptors);
-    const afterExternal = yield* runCapabilityStages(
-      options,
-      plan,
-      descriptors.syntax,
-      descriptors.types,
-      descriptors.external,
-      diagnostics,
-      runId,
-    );
-    const afterBenchmarks = afterExternal.stopped
-      ? afterExternal
-      : yield* runBenchmarks(options, afterExternal);
-    let state = timing(
-      afterBenchmarks,
-      options.profile === true,
-      "totalMs",
-      plan.started,
-      runtime.now(),
-    );
+    state = timing(state, options.profile === true, "totalMs", plan.started, runtime.now());
     state = snapshot(state, options.profile === true, "complete", runtime.memory());
-    const result = yield* diagnostics.span(
-      AnalyzeSpanName.Result,
-      { finding_count: state.findings.length, failure_count: state.failures.length },
-      Effect.succeed(finalizeResult(state, options)),
-    );
+    const finalized = finalizeResult(state, options);
+    const result = hasScope
+      ? yield* diagnostics.span(
+          AnalyzeSpanName.Result,
+          { finding_count: state.findings.length, failure_count: state.failures.length },
+          Effect.succeed(finalized),
+        )
+      : finalized;
     yield* recordDiagnostic(diagnostics, runtime, runId, AnalyzeDiagnosticEventType.RunCompleted, {
       outcome: result.summary.failures === 0 ? AnalyzeOutcome.Success : AnalyzeOutcome.Failure,
       termination_reason: AnalyzeTerminationReason.Completed,
