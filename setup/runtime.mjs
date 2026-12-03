@@ -68,8 +68,9 @@ function shSingleQuote(value) {
   return String(value).replaceAll("'", "'\\''");
 }
 
-function readPiPackageEntry(piPackageDir) {
+function readPiPackageEntry(piPackageDir, expectedVersion) {
   const packageJsonPath = join(piPackageDir, "package.json");
+  if (!existsSync(packageJsonPath)) fail(`  ✗  missing pi package after install: ${piPackageDir}`);
   const pkg = JSON.parse(readFileSync(packageJsonPath, "utf8"));
   if (pkg.name !== PiPackage.Name) fail(`invalid Pi package at ${packageJsonPath}`);
   const entry = typeof pkg.bin === "string" ? pkg.bin : pkg.bin?.[PiPackage.Bin];
@@ -81,6 +82,14 @@ function readPiPackageEntry(piPackageDir) {
   const relativeEntry = relative(resolve(piPackageDir), resolve(piPackageDir, entry));
   if (!relativeEntry || relativeEntry.startsWith("..") || isAbsolute(relativeEntry)) {
     fail(`Pi bin must be inside its package: ${entry}`);
+  }
+  if (pkg.version !== expectedVersion) {
+    const source = process.env.PI_PACKAGE_DIR
+      ? " PI_PACKAGE_DIR supplies it; update its provisioner (Home Manager: ./setup.sh --sync-home-manager)."
+      : "";
+    fail(
+      `Pi package version ${pkg.version} does not match the workbench (${expectedVersion}).${source}`,
+    );
   }
   return relativeEntry;
 }
@@ -168,30 +177,13 @@ function ensureLocalNixPathInShellProfiles() {
   }
 }
 
-function assertPiVersion(piPackageDir, version) {
-  const installedVersion = JSON.parse(
-    readFileSync(join(piPackageDir, "package.json"), "utf8"),
-  ).version;
-  if (installedVersion === version) return;
-  const source = process.env.PI_PACKAGE_DIR
-    ? " PI_PACKAGE_DIR supplies it; update its provisioner (Home Manager: ./setup.sh --sync-home-manager)."
-    : "";
-  fail(
-    `Pi package version ${installedVersion} does not match the workbench (${version}).${source}`,
-  );
-}
-
 function installPiCli(policy) {
   section("Pi CLI");
   const version = readPiVersion();
   const piPackageDir = process.env.PI_PACKAGE_DIR
     ? resolve(process.env.PI_PACKAGE_DIR)
     : join(repo, "node_modules", ...PiPackage.Name.split("/"));
-  if (!existsSync(join(piPackageDir, "package.json"))) {
-    fail(`  ✗  missing pi package after install: ${piPackageDir}`);
-  }
-  const piPackageEntry = readPiPackageEntry(piPackageDir);
-  assertPiVersion(piPackageDir, version);
+  const piPackageEntry = readPiPackageEntry(piPackageDir, version);
   const piEntry = join(piPackageDir, piPackageEntry);
   if (!existsSync(piEntry) || !statSync(piEntry).isFile()) {
     fail(`  ✗  missing pi entrypoint after install: ${piEntry}`);
