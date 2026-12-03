@@ -425,7 +425,7 @@ export class LspBackend {
               `--import ${this.nodeExecPathShim}`,
           }
         : process.env;
-      const child = yield* Scope.provide(
+      const { child } = yield* Scope.provide(
         scopedChildProcess(command, args, { stdio: ["pipe", "pipe", "pipe"], env }),
         scope,
       ).pipe(

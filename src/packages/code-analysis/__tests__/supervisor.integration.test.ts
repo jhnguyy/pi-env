@@ -410,6 +410,39 @@ emit({ version: 1, type: "complete", runId: request.runId });`,
     expect(isAlive(pids.grandchildPid)).toBe(false);
   });
 
+  it.runIf(process.platform !== "win32")(
+    "cancels after worker exit while a descendant holds stdout open",
+    async () => {
+      const cwd = fixtureRoot();
+      const controller = new AbortController();
+      const run = superviseAnalyze(safeRequest(cwd), {
+        workerPath: lifecycleWorker,
+        env: { ...disabledEnv, PI_TEST_ANALYZE_SCENARIO: "inherited-output" },
+        signal: controller.signal,
+      });
+      const outcome = run.then(
+        () => ({ kind: "completed" }),
+        (error: unknown) => error,
+      );
+      try {
+        const workerPath = join(cwd, "worker.pid");
+        const descendantPath = join(cwd, "descendant.pid");
+        await vi.waitFor(() => expect(existsSync(descendantPath)).toBe(true), { timeout: 3_000 });
+        const workerPid = Number(readFileSync(workerPath, "utf8"));
+        await vi.waitFor(() => expect(isAlive(workerPid)).toBe(false), { timeout: 3_000 });
+        const descendantPid = Number(readFileSync(descendantPath, "utf8"));
+        expect(isAlive(descendantPid)).toBe(true);
+
+        controller.abort();
+        await vi.waitFor(() => expect(isAlive(descendantPid)).toBe(false), { timeout: 3_000 });
+        expect(await outcome).toMatchObject({ kind: "cancelled" });
+      } finally {
+        controller.abort();
+        await outcome;
+      }
+    },
+  );
+
   it("kills the complete process group on timeout", async () => {
     const pids = await processTreeFixture("timeout");
     expect(isAlive(pids.workerPid)).toBe(false);

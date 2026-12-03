@@ -1,10 +1,17 @@
+import { once } from "node:events";
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Effect, Fiber, Result } from "effect";
+import { Effect, Exit, Fiber, Result, Scope } from "effect";
 import { describe, expect, it, live } from "@effect/vitest";
 import { onTestFinished } from "vitest";
-import { ProcessFailureKind, resolveNodeCommand, runProcess, streamProcess } from "../platform";
+import {
+  ProcessFailureKind,
+  resolveNodeCommand,
+  runProcess,
+  scopedChildProcess,
+  streamProcess,
+} from "../platform";
 import * as TempDir from "../../test-support/temp-dir";
 
 const node = resolveNodeCommand();
@@ -31,6 +38,28 @@ function isAlive(pid: number): boolean {
     return false;
   }
 }
+
+it.runIf(process.platform !== "win32")(
+  "observes scoped child close after inherited output drains, not when the child exits",
+  async () => {
+    const releasePath = join(TempDir.forTestSync("pi-inherited-output-"), "release");
+    const scope = Scope.makeUnsafe();
+    onTestFinished(() => Effect.runPromise(Scope.close(scope, Exit.void)));
+    const fixture = fileURLToPath(new URL("./fixtures/inherited-output.ts", import.meta.url));
+    const { child, closed } = await Effect.runPromise(
+      Scope.provide(scopedChildProcess(node, [fixture, releasePath]), scope),
+    );
+    let output = "";
+    child.stdout?.setEncoding("utf8").on("data", (chunk: string) => (output += chunk));
+
+    await expect(once(child, "exit")).resolves.toEqual([0, null]);
+    expect(await Promise.race([closed, Promise.resolve("open")])).toBe("open");
+
+    writeFileSync(releasePath, "");
+    await closed;
+    expect(output).toBe("after exit\n");
+  },
+);
 
 describe("process platform streamProcess", () => {
   it("captures normal stdout/stderr exit", async () => {

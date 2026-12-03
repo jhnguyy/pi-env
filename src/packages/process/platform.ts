@@ -43,6 +43,12 @@ export interface StreamProcessOptions extends ProcessOptions {
 export interface ScopedChildProcessOptions extends ProcessOptions {
   readonly stdio?: SpawnOptions["stdio"];
 }
+
+export interface ScopedProcess {
+  readonly child: ChildProcess;
+  /** Resolves when the child's stdio closes, which can be later than exit. */
+  readonly closed: Promise<void>;
+}
 export interface ProcessOutput {
   readonly stdout: string;
   readonly stderr: string;
@@ -168,18 +174,19 @@ function spawnStarted(
   command: string,
   args: readonly string[],
   options: ScopedChildProcessOptions,
-): Effect.Effect<ChildProcess, ProcessFailure> {
-  return Effect.callback<ChildProcess, ProcessFailure>((resume, signal) => {
+): Effect.Effect<ScopedProcess, ProcessFailure> {
+  return Effect.callback<ScopedProcess, ProcessFailure>((resume, signal) => {
     let proc: ChildProcess;
+    let owned: ScopedProcess;
     let settled = false;
-    const finish = (effect: Effect.Effect<ChildProcess, ProcessFailure>): void => {
+    const finish = (effect: Effect.Effect<ScopedProcess, ProcessFailure>): void => {
       if (settled) return;
       settled = true;
       proc?.off("spawn", onSpawn);
       proc?.off("error", onError);
       resume(effect);
     };
-    const onSpawn = (): void => finish(Effect.succeed(proc));
+    const onSpawn = (): void => finish(Effect.succeed(owned));
     const onError = (cause: Error): void =>
       finish(
         Effect.fail(
@@ -197,6 +204,10 @@ function spawnStarted(
         [...args],
         spawnOptions(options, options.stdio ?? ["pipe", "pipe", "pipe"]),
       );
+      owned = {
+        child: proc,
+        closed: new Promise<void>((resolve) => proc.once("close", () => resolve())),
+      };
       proc.once("spawn", onSpawn);
       proc.once("error", onError);
     } catch (cause) {
@@ -225,12 +236,12 @@ export function scopedChildProcess(
   command: string,
   args: readonly string[],
   options: ScopedChildProcessOptions = {},
-): Effect.Effect<ChildProcess, ProcessFailure, Scope> {
+): Effect.Effect<ScopedProcess, ProcessFailure, Scope> {
   const killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
   const invalid = validateNonNegativeInteger(killGraceMs, "killGraceMs", command);
   if (invalid) return Effect.fail(invalid);
-  return Effect.acquireRelease(spawnStarted(command, args, options), (proc) =>
-    Effect.promise(() => terminateAndWait(proc, killGraceMs)),
+  return Effect.acquireRelease(spawnStarted(command, args, options), ({ child }) =>
+    Effect.promise(() => terminateAndWait(child, killGraceMs)),
   );
 }
 
@@ -285,7 +296,7 @@ export function runInheritedProcess(
     if (invalid) return Effect.fail(invalid);
   }
   const running = scopedChildProcess(command, args, { ...options, stdio: "inherit" }).pipe(
-    Effect.flatMap((proc) => waitForExit(command, proc)),
+    Effect.flatMap(({ child }) => waitForExit(command, child)),
   );
   return Effect.scoped(
     timeoutMs === undefined

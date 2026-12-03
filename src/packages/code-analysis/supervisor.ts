@@ -26,7 +26,7 @@ import {
 } from "./diagnostics.js";
 import { AnalysisJournal, journalSink } from "./journal.js";
 import { analyzeOtelLayer, resolveAnalyzeOtelConfig } from "./otel.js";
-import { scopedChildProcess } from "../process/platform.js";
+import { scopedChildProcess, type ScopedProcess } from "../process/platform.js";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
@@ -87,16 +87,6 @@ function terminationReason(error: AnalyzeSupervisorError): AnalyzeTerminationRea
     case "process":
       return AnalyzeTerminationReason.Unknown;
   }
-}
-
-async function waitForClose(child: ChildProcess): Promise<void> {
-  await new Promise<void>((resolve) => {
-    if (child.exitCode !== null || child.signalCode !== null) {
-      resolve();
-      return;
-    }
-    child.once("close", () => resolve());
-  });
 }
 
 interface AnalyzeRunControl {
@@ -253,7 +243,7 @@ async function runAnalyze(
 
     const node = env.PI_ENV_NODE_BIN ?? process.execPath;
     const processScope = Scope.makeUnsafe();
-    let acquisition: Promise<ChildProcess> | undefined;
+    let acquisition: Promise<ScopedProcess> | undefined;
     let processScopeClosed: Promise<void> | undefined;
     const closeProcessScope = (): Promise<void> => {
       processScopeClosed ??= (async () => {
@@ -263,7 +253,7 @@ async function runAnalyze(
       return processScopeClosed;
     };
     control.terminateProcess = closeProcessScope;
-    let child: ChildProcess;
+    let owned: ScopedProcess;
     try {
       acquisition = Effect.runPromise(
         Scope.provide(
@@ -283,7 +273,7 @@ async function runAnalyze(
           processScope,
         ),
       );
-      child = await acquisition;
+      owned = await acquisition;
     } catch {
       const failure = (control.failure ??= new AnalyzeSupervisorError(
         "process",
@@ -293,6 +283,7 @@ async function runAnalyze(
       return fail(failure);
     }
 
+    const { child, closed } = owned;
     let pendingStdout = "";
     let stdoutBytes = 0;
     let stderrBytes = 0;
@@ -351,7 +342,7 @@ async function runAnalyze(
 
     if (!control.interrupted) await sendRequest(child, stop);
 
-    await waitForClose(child);
+    await closed;
     await closeProcessScope().catch(() => undefined);
     return settle(await protocolQueue, pendingStdout.length > 0);
   };

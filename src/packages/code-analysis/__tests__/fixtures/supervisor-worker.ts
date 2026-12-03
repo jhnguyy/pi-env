@@ -1,6 +1,13 @@
+import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { AnalyzeWorkerEvent, AnalyzeWorkerRequest } from "../../protocol.js";
+
+if (process.argv[2] === "hold-stdout") {
+  // Bound the fixture if cleanup fails; the test requires termination before this deadline.
+  await new Promise<void>((resolve) => setTimeout(resolve, 15_000));
+  process.exit(88);
+}
 
 let input = "";
 for await (const chunk of process.stdin) input += String(chunk);
@@ -47,4 +54,11 @@ if (scenario === "invalid") {
   frames = [started, diagnostic, result, complete];
 }
 process.stdout.write(frames.map((frame) => JSON.stringify(frame) + "\n").join(""));
+if (scenario === "inherited-output") {
+  const descendant = spawn(process.execPath, [import.meta.filename, "hold-stdout"], {
+    stdio: ["ignore", "inherit", "ignore"],
+  });
+  writeFileSync(join(request.cwd, "descendant.pid"), String(descendant.pid));
+  descendant.unref();
+}
 if (scenario === "live" || scenario === "invalid") setInterval(() => {}, 1_000);
