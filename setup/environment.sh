@@ -36,11 +36,13 @@ setup_detect_environment() {
 }
 
 setup_check_prerequisites() {
+  local node_bin
+  node_bin=$(resolve_setup_node_bin) || exit 1
   section "Prerequisites"
 
   check_required_commands git nub
   ok "nub ($(nub --version 2>/dev/null | head -n 1))"
-  ok "node ($(resolve_setup_node_bin))"
+  ok "node ($node_bin)"
   setup_detect_environment
 
   echo "  —  platform: $os_label"

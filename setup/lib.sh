@@ -17,18 +17,8 @@ section() {
   printf '%s\n' "$underline"
 }
 
-setup_node_bin_works() {
-  pi_env_node_candidate_works "${1:-}" "$REPO"
-}
-
 resolve_setup_node_bin() {
   pi_env_select_node_bin "$REPO"
-}
-
-require_node() {
-  local node_bin
-  node_bin=$(resolve_setup_node_bin) || exit 1
-  setup_node_bin_works "$node_bin" || exit 1
 }
 
 check_required_commands() {

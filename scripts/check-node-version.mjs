@@ -1,22 +1,13 @@
 #!/usr/bin/env node
-import { assertNodePolicy, readNodeRequirement, nodeVersionSatisfies } from "./node-policy.mjs";
-
-const repo = process.argv[2] || process.cwd();
+import { minimumNodeVersion, readNodeRequirement, nodeVersionSatisfies } from "./node-policy.mjs";
 
 try {
-  assertNodePolicy(repo);
+  const requirement = readNodeRequirement(process.argv[2] || process.cwd());
+  if (!nodeVersionSatisfies(process.versions.node, minimumNodeVersion(requirement))) {
+    console.error(`Node.js ${requirement} is required; found ${process.version}`);
+    process.exitCode = 1;
+  }
 } catch (err) {
   console.error(err instanceof Error ? err.message : String(err));
-  process.exit(1);
-}
-
-const requirement = readNodeRequirement(repo);
-
-if (!requirement) {
-  process.exit(0);
-}
-
-if (!nodeVersionSatisfies(process.versions.node, repo)) {
-  console.error(`Node.js ${requirement} is required; found ${process.version}`);
-  process.exit(1);
+  process.exitCode = 1;
 }
