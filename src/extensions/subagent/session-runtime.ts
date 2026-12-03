@@ -25,7 +25,7 @@ import {
   type SubagentRunSupervisor,
 } from "./control";
 import { buildErrorDetails, runSubagentEffect, SUBAGENT_TELEMETRY_SERVICE_NAME } from "./execute";
-import { SubagentJobManager, type SubagentJob } from "./jobs";
+import { isActiveJobStatus, SubagentJobManager, type SubagentJob } from "./jobs";
 import { resolveSubagentRun, type SubagentParams } from "./resolver";
 import {
   ResolutionErrorReason,
@@ -43,12 +43,6 @@ export interface SubagentSessionRuntimeDependencies {
   readonly telemetryRuntimeFactory?: typeof createToolingTelemetryRuntime;
 }
 
-const ACTIVE_JOB_STATUSES = new Set<SubagentJobStatus>([
-  SubagentJobStatus.Queued,
-  SubagentJobStatus.Running,
-  SubagentJobStatus.Cancelling,
-]);
-
 function briefJobName(name: string): string {
   const singleLine = name
     .replace(/[\r\n\t]/g, " ")
@@ -62,7 +56,7 @@ export function formatActiveJobStatusLines(
   theme: ExtensionContext["ui"]["theme"],
 ): string[] {
   return jobs
-    .filter((job) => ACTIVE_JOB_STATUSES.has(job.status))
+    .filter((job) => isActiveJobStatus(job.status))
     .sort((left, right) => left.createdAt.localeCompare(right.createdAt))
     .map((job) => {
       const color =
@@ -81,7 +75,7 @@ export function renderActiveJobStatusSlot(
 ): void {
   if (!ctx.hasUI) return;
   const options = { placement: "belowEditor" } as const;
-  if (!jobs.some((job) => ACTIVE_JOB_STATUSES.has(job.status))) {
+  if (!jobs.some((job) => isActiveJobStatus(job.status))) {
     ctx.ui.setWidget("subagents", undefined, options);
     return;
   }

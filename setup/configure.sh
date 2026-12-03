@@ -42,10 +42,6 @@ setup_sync_home_manager() {
   fi
 }
 
-setup_configure_all() {
-  setup_run_configure all
-}
-
 setup_print_done() {
   echo ""
   echo "Done."

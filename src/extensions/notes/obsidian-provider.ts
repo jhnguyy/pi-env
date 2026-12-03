@@ -48,7 +48,6 @@ export interface ObsidianProviderOptions {
 }
 
 interface ResolvedNote {
-  readonly lexical: string;
   readonly canonical: string;
   readonly device: number;
   readonly inode: number;
@@ -134,7 +133,7 @@ class ObsidianProvider implements NotesProvider {
       const normalized = normalizeNotePath(notePath);
       const target = await this.resolveExistingNote(normalized);
       await this.options.afterReadTargetResolved?.(normalized, target.canonical);
-      return await readDocument(target.canonical, normalized, signal, target);
+      return await readDocument(target, normalized, signal);
     } catch (cause) {
       throw providerError(cause, `Cannot read note: ${notePath}`);
     }
@@ -206,7 +205,7 @@ class ObsidianProvider implements NotesProvider {
       return await withFileMutationQueue(initial.canonical, async () => {
         const current = await this.resolveExistingNote(normalized);
         if (!sameTarget(current, initial)) throw conflict(normalized);
-        const document = await readDocument(current.canonical, normalized, signal, current);
+        const document = await readDocument(current, normalized, signal);
         if (document.revision !== expectedRevision) throw conflict(normalized);
         const metadata = await stat(current.canonical);
         await atomicReplace(current.canonical, request.content, metadata, signal, async () => {
@@ -214,12 +213,7 @@ class ObsidianProvider implements NotesProvider {
           await this.verifyCurrent(normalized, current, expectedRevision);
         });
         const writtenTarget = await this.resolveExistingNote(normalized);
-        const written = await readDocument(
-          writtenTarget.canonical,
-          normalized,
-          signal,
-          writtenTarget,
-        );
+        const written = await readDocument(writtenTarget, normalized, signal);
         return { path: normalized, revision: written.revision };
       });
     } catch (cause) {
@@ -236,7 +230,7 @@ class ObsidianProvider implements NotesProvider {
         signal?.throwIfAborted();
         const current = await this.resolveExistingNote(normalized);
         if (!sameTarget(current, initial)) throw conflict(normalized);
-        const document = await readDocument(current.canonical, normalized, signal, current);
+        const document = await readDocument(current, normalized, signal);
         if (document.revision !== request.expectedRevision) throw conflict(normalized);
         await this.options.beforeCommit?.(current.canonical, "delete");
         await this.verifyCurrent(normalized, current, request.expectedRevision);
@@ -268,12 +262,7 @@ class ObsidianProvider implements NotesProvider {
           await this.options.beforeCommit?.(target, "create");
         });
         const writtenTarget = await this.resolveExistingNote(normalized);
-        const written = await readDocument(
-          writtenTarget.canonical,
-          normalized,
-          signal,
-          writtenTarget,
-        );
+        const written = await readDocument(writtenTarget, normalized, signal);
         return { path: normalized, revision: written.revision };
       } catch (cause) {
         if (isAlreadyExistsError(cause)) throw conflict(normalized);
@@ -299,7 +288,7 @@ class ObsidianProvider implements NotesProvider {
   ): Promise<void> {
     const current = await this.resolveExistingNote(notePath);
     if (!sameTarget(current, expectedTarget)) throw conflict(notePath);
-    const document = await readDocument(current.canonical, notePath, undefined, current);
+    const document = await readDocument(current, notePath);
     if (document.revision !== expectedRevision) throw conflict(notePath);
   }
 
@@ -340,7 +329,6 @@ class ObsidianProvider implements NotesProvider {
       throw new NotesProviderError({ code: "not-a-note", message: `Not a note file: ${notePath}` });
     }
     return {
-      lexical,
       canonical,
       device: metadata.dev,
       inode: metadata.ino,
@@ -367,69 +355,20 @@ class ObsidianProvider implements NotesProvider {
 }
 
 async function readDocument(
-  target: string,
+  target: ResolvedNote,
   notePath: string,
   signal?: AbortSignal,
-  expectedTarget?: ResolvedNote,
 ): Promise<NoteDocument> {
-  const { content, contentDigest, size, modifiedAt, changedAt, device, inode, mode, owner, group } =
-    await readBoundedText(
-      target,
-      MAX_NOTE_BYTES,
-      `Note ${notePath}`,
-      signal,
-      expectedTarget,
-      notePath,
-    );
-  return {
-    path: notePath,
-    content,
-    revision: revisionOf({
-      contentDigest,
-      notePath,
-      device,
-      inode,
-      mode,
-      owner,
-      group,
-      changedAt,
-    }),
-    size,
-    modifiedAt,
-  };
-}
-
-// oxlint-disable-next-line eslint/complexity -- Preserve existing control flow in the source move.
-async function readBoundedText(
-  target: string,
-  maxBytes: number,
-  label: string,
-  signal?: AbortSignal,
-  expectedTarget?: ResolvedNote,
-  identityPath = label,
-): Promise<{
-  content: string;
-  contentDigest: string;
-  size: number;
-  modifiedAt: number;
-  device: number;
-  inode: number;
-  mode: number;
-  owner: number;
-  group: number;
-  changedAt: number;
-}> {
-  const handle = await open(target, "r");
+  const handle = await open(target.canonical, "r");
   try {
     const initial = await handle.stat();
-    if (
-      expectedTarget &&
-      (initial.dev !== expectedTarget.device || initial.ino !== expectedTarget.inode)
-    ) {
-      throw conflict(identityPath);
+    if (initial.dev !== target.device || initial.ino !== target.inode) {
+      throw conflict(notePath);
     }
-    if (initial.size > maxBytes) throw resourceLimit(`${label} exceeds ${maxBytes} bytes.`);
-    const buffer = Buffer.allocUnsafe(Math.min(maxBytes + 1, initial.size + 1));
+    if (initial.size > MAX_NOTE_BYTES) {
+      throw resourceLimit(`Note ${notePath} exceeds ${MAX_NOTE_BYTES} bytes.`);
+    }
+    const buffer = Buffer.allocUnsafe(initial.size + 1);
     let total = 0;
     while (total < buffer.length) {
       signal?.throwIfAborted();
@@ -437,7 +376,7 @@ async function readBoundedText(
       if (bytesRead === 0) break;
       total += bytesRead;
     }
-    if (total > initial.size) throw conflict(identityPath);
+    if (total > initial.size) throw conflict(notePath);
     const metadata = await handle.stat();
     if (
       metadata.dev !== initial.dev ||
@@ -446,20 +385,20 @@ async function readBoundedText(
       metadata.mtimeMs !== initial.mtimeMs ||
       metadata.ctimeMs !== initial.ctimeMs
     ) {
-      throw conflict(identityPath);
+      throw conflict(notePath);
     }
     const bytes = buffer.subarray(0, total);
+    const contentDigest = createHash("sha256").update(bytes).digest("base64url");
+    const { dev, ino, mode, uid, gid, ctimeMs, mtimeMs } = metadata;
+    const revision = createHash("sha256")
+      .update(`${notePath}\0${dev}\0${ino}\0${mode}\0${uid}\0${gid}\0${ctimeMs}\0${contentDigest}`)
+      .digest("base64url");
     return {
+      path: notePath,
       content: bytes.toString("utf8"),
-      contentDigest: createHash("sha256").update(bytes).digest("base64url"),
+      revision,
       size: total,
-      modifiedAt: metadata.mtimeMs,
-      changedAt: metadata.ctimeMs,
-      device: metadata.dev,
-      inode: metadata.ino,
-      mode: metadata.mode,
-      owner: metadata.uid,
-      group: metadata.gid,
+      modifiedAt: mtimeMs,
     };
   } finally {
     await handle.close();
@@ -470,23 +409,6 @@ function assertContentSize(content: string): void {
   if (Buffer.byteLength(content) > MAX_NOTE_BYTES) {
     throw resourceLimit(`Note content exceeds ${MAX_NOTE_BYTES} bytes.`);
   }
-}
-
-function revisionOf(input: {
-  contentDigest: string;
-  notePath: string;
-  device: number;
-  inode: number;
-  mode: number;
-  owner: number;
-  group: number;
-  changedAt: number;
-}): string {
-  return createHash("sha256")
-    .update(
-      `${input.notePath}\0${input.device}\0${input.inode}\0${input.mode}\0${input.owner}\0${input.group}\0${input.changedAt}\0${input.contentDigest}`,
-    )
-    .digest("base64url");
 }
 
 function sameTarget(left: ResolvedNote, right: ResolvedNote): boolean {

@@ -1,6 +1,6 @@
-import { Result } from "effect";
 import { describe, expect, it } from "vitest";
-import { buildClientRequest, buildClientRequestResult, DevToolsAction } from "../request";
+import { DevToolsAction } from "../action-contract";
+import { buildClientRequest } from "../request";
 
 describe("request builder", () => {
   const positionActions = [
@@ -13,16 +13,13 @@ describe("request builder", () => {
     DevToolsAction.Rename,
   ] as const;
 
-  function failureMessage(params: Parameters<typeof buildClientRequestResult>[0]): string | undefined {
-    const result = buildClientRequestResult(params);
-    return Result.isFailure(result) ? result.failure.message : undefined;
-  }
-
   it("keeps diagnostics paths as a bulk request", () => {
-    expect(buildClientRequest({
-      action: DevToolsAction.Diagnostics,
-      path: ["/repo/a.ts", "/repo/b.ts"],
-    })).toEqual({
+    expect(
+      buildClientRequest({
+        action: DevToolsAction.Diagnostics,
+        path: ["/repo/a.ts", "/repo/b.ts"],
+      }),
+    ).toEqual({
       action: "diagnostics",
       paths: ["/repo/a.ts", "/repo/b.ts"],
     });
@@ -50,12 +47,14 @@ describe("request builder", () => {
   });
 
   it("passes line and character only to single-position actions", () => {
-    expect(buildClientRequest({
-      action: DevToolsAction.Definition,
-      path: "/repo/a.ts",
-      line: 3,
-      character: 14,
-    })).toEqual({
+    expect(
+      buildClientRequest({
+        action: DevToolsAction.Definition,
+        path: "/repo/a.ts",
+        line: 3,
+        character: 14,
+      }),
+    ).toEqual({
       action: "definition",
       path: "/repo/a.ts",
       line: 3,
@@ -82,35 +81,40 @@ describe("request builder", () => {
   });
 
   it("returns action-specific validation errors for missing paths", () => {
-    expect(failureMessage({ action: DevToolsAction.Diagnostics })).toBe("diagnostics requires a path.");
+    expect(() => buildClientRequest({ action: DevToolsAction.Diagnostics })).toThrow(
+      "diagnostics requires a path.",
+    );
 
     for (const action of positionActions) {
       const params = {
         action,
         line: 1,
         character: 1,
-        ...(action === DevToolsAction.Rename ? { newName: "updatedName" } : {}),
       };
-      expect(failureMessage(params)).toBe(`${action} requires a path.`);
       expect(() => buildClientRequest(params)).toThrow(`${action} requires a path.`);
     }
   });
 
   it("returns an absolute-path validation error for a relative rename path", () => {
-    expect(failureMessage({
-      action: DevToolsAction.Rename,
-      path: "src/a.ts",
-      line: 1,
-      character: 1,
-      newName: "updatedName",
-    })).toBe("rename requires absolute paths.");
+    expect(() =>
+      buildClientRequest({
+        action: DevToolsAction.Rename,
+        path: "src/a.ts",
+        line: 1,
+        character: 1,
+        newName: "updatedName",
+      }),
+    ).toThrow("rename requires absolute paths.");
   });
 
   it("returns position validation errors for missing line or character", () => {
     for (const action of positionActions) {
-      const extra = action === DevToolsAction.Rename ? { newName: "updatedName" } : {};
-      expect(failureMessage({ action, path: "/repo/a.ts", character: 1, ...extra })).toBe(`${action} requires line and character values.`);
-      expect(failureMessage({ action, path: "/repo/a.ts", line: 1, ...extra })).toBe(`${action} requires line and character values.`);
+      expect(() => buildClientRequest({ action, path: "/repo/a.ts", character: 1 })).toThrow(
+        `${action} requires line and character values.`,
+      );
+      expect(() => buildClientRequest({ action, path: "/repo/a.ts", line: 1 })).toThrow(
+        `${action} requires line and character values.`,
+      );
     }
   });
 
@@ -121,10 +125,10 @@ describe("request builder", () => {
       newName: "updatedName",
     } as const;
 
-    expect(failureMessage({ ...base, line: 1.5, character: 1 })).toBe(
+    expect(() => buildClientRequest({ ...base, line: 1.5, character: 1 })).toThrow(
       "rename requires positive integer line and character values.",
     );
-    expect(failureMessage({ ...base, line: 1, character: 0 })).toBe(
+    expect(() => buildClientRequest({ ...base, line: 1, character: 0 })).toThrow(
       "rename requires positive integer line and character values.",
     );
   });
@@ -137,37 +141,35 @@ describe("request builder", () => {
       character: 1,
     } as const;
 
-    expect(failureMessage(params)).toBe("rename requires a non-empty newName.");
-    expect(failureMessage({ ...params, newName: "   " })).toBe(
+    expect(() => buildClientRequest(params)).toThrow("rename requires a non-empty newName.");
+    expect(() => buildClientRequest({ ...params, newName: "   " })).toThrow(
       "rename requires a non-empty newName.",
     );
   });
 
   it("requires a path or query for symbols", () => {
-    expect(failureMessage({ action: DevToolsAction.Symbols })).toBe("symbols requires a path or query.");
-    expect(failureMessage({ action: DevToolsAction.Symbols, query: "   " })).toBe("symbols requires a path or query.");
+    expect(() => buildClientRequest({ action: DevToolsAction.Symbols })).toThrow(
+      "symbols requires a path or query.",
+    );
+    expect(() => buildClientRequest({ action: DevToolsAction.Symbols, query: "   " })).toThrow(
+      "symbols requires a path or query.",
+    );
   });
 
   it("rejects multi-path requests for single-path actions", () => {
-    const result = buildClientRequestResult({
-      action: DevToolsAction.References,
-      path: ["/repo/a.ts", "/repo/b.ts"],
-    });
+    expect(() =>
+      buildClientRequest({
+        action: DevToolsAction.References,
+        path: ["/repo/a.ts", "/repo/b.ts"],
+      }),
+    ).toThrow("references requires one path. 2 paths were provided.");
 
-    expect(Result.isFailure(result)).toBe(true);
-    expect(Result.isFailure(result) ? result.failure : null).toEqual({
-      _tag: "RequestBuildError",
-      message: "references requires one path. 2 paths were provided.",
-    });
-    expect(() => buildClientRequest({
-      action: DevToolsAction.References,
-      path: ["/repo/a.ts", "/repo/b.ts"],
-    })).toThrow("references requires one path. 2 paths were provided.");
-
-    expect(() => buildClientRequest({
-      action: DevToolsAction.Symbols,
-      path: ["/repo/a.ts", "/repo/b.ts"],
-    })).toThrow("symbols requires one path. 2 paths were provided.");
+    expect(() =>
+      buildClientRequest({
+        action: DevToolsAction.Symbols,
+        path: ["/repo/a.ts", "/repo/b.ts"],
+      }),
+    ).toThrow("symbols requires one path. 2 paths were provided.");
   });
 
   it("ignores path data for status", () => {

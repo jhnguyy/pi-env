@@ -608,7 +608,7 @@ async function executeNotesAction(
   throw new Error(`Unsupported notes action: ${String(params.action)}`);
 }
 
-async function executeCollectionAction(
+function executeCollectionAction(
   provider: NotesProvider,
   collection: "inbox" | "projects" | "worklog" | "wiki",
   params: NotesParams,
@@ -617,49 +617,24 @@ async function executeCollectionAction(
 ) {
   switch (collection) {
     case "inbox":
-      return executeInboxAction(provider, params, signal, now);
+      if (params.action === "read") return inboxReadAction(provider, params, signal);
+      if (params.action === "write") return inboxWriteAction(provider, params, signal, now);
+      break;
     case "projects":
-      return executeProjectsAction(provider, params, signal);
+      if (params.action === "list") return projectsListAction(provider, params, signal);
+      if (params.action === "read") return projectsReadAction(provider, params, signal);
+      if (params.action === "write") return projectsWriteAction(provider, params, signal);
+      break;
     case "worklog":
-      return executeWorklogAction(provider, params, signal, now);
+      if (params.action === "read") return worklogReadAction(provider, params, signal, now);
+      if (params.action === "record") return worklogRecordAction(provider, params, signal, now);
+      break;
     case "wiki":
-      return executeWikiAction(provider, params, signal);
+      if (params.action === "read") return wikiReadAction(provider, params, signal);
+      if (params.action === "write") return wikiWriteAction(provider, params, signal);
+      break;
   }
-}
-
-function executeInboxAction(
-  provider: NotesProvider,
-  params: NotesParams,
-  signal: AbortSignal | undefined,
-  now: () => Date,
-) {
-  if (params.action === "read") return inboxReadAction(provider, params, signal);
-  if (params.action === "write") return inboxWriteAction(provider, params, signal, now);
-  throw invalidCollectionAction("inbox", params.action);
-}
-
-function executeProjectsAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  if (params.action === "list") return projectsListAction(provider, params, signal);
-  if (params.action === "read") return projectsReadAction(provider, params, signal);
-  if (params.action === "write") return projectsWriteAction(provider, params, signal);
-  throw invalidCollectionAction("projects", params.action);
-}
-
-function executeWorklogAction(
-  provider: NotesProvider,
-  params: NotesParams,
-  signal: AbortSignal | undefined,
-  now: () => Date,
-) {
-  if (params.action === "read") return worklogReadAction(provider, params, signal, now);
-  if (params.action === "record") return worklogRecordAction(provider, params, signal, now);
-  throw invalidCollectionAction("worklog", params.action);
-}
-
-function executeWikiAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  if (params.action === "read") return wikiReadAction(provider, params, signal);
-  if (params.action === "write") return wikiWriteAction(provider, params, signal);
-  throw invalidCollectionAction("wiki", params.action);
+  throw invalidCollectionAction(collection, params.action);
 }
 
 async function inboxReadAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {

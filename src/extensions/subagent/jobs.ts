@@ -6,11 +6,7 @@ import { Cause, Deferred, Effect } from "effect";
 
 import type { ToolingTelemetryRuntime } from "../../packages/telemetry/tooling";
 import { utf8Prefix } from "../../packages/text/utf8-prefix";
-import {
-  DEFAULT_SUBAGENT_CONFIG,
-  DEFAULT_SUBAGENT_LIMITS,
-  type SubagentRuntimeConfig,
-} from "./config";
+import { DEFAULT_SUBAGENT_CONFIG, type SubagentRuntimeConfig } from "./config";
 import {
   getOrCreateSubagentRunSupervisor,
   SubagentAdmissionError,
@@ -30,7 +26,6 @@ import {
 } from "./types";
 import { formatUsageCompact, SubagentUsageMode } from "./usage";
 
-export const MAX_CONCURRENT_SUBAGENT_JOBS = DEFAULT_SUBAGENT_LIMITS.maxConcurrentRuns;
 export { SubagentJobStatus } from "./types";
 
 export interface SubagentJob {
@@ -67,12 +62,12 @@ function safeJobFailureMessage(error: unknown): string {
   return "SubagentJobFailed";
 }
 
-function terminal(status: SubagentJobStatusValue): boolean {
-  return ![
-    SubagentJobStatus.Queued,
-    SubagentJobStatus.Running,
-    SubagentJobStatus.Cancelling,
-  ].includes(status as any);
+export function isActiveJobStatus(status: SubagentJobStatusValue): boolean {
+  return (
+    status === SubagentJobStatus.Queued ||
+    status === SubagentJobStatus.Running ||
+    status === SubagentJobStatus.Cancelling
+  );
 }
 
 function boundedText(
@@ -298,7 +293,7 @@ export class SubagentJobManager {
         },
       }),
       Effect.sync(() => {
-        if (terminal(job.status) && job.finishedAt) return;
+        if (!isActiveJobStatus(job.status) && job.finishedAt) return;
         if (
           job.status === SubagentJobStatus.Running ||
           job.status === SubagentJobStatus.Cancelling
@@ -328,7 +323,7 @@ export class SubagentJobManager {
 
   private pruneTerminalJobs(): void {
     const terminalJobs = [...this.jobs.values()]
-      .filter((job) => terminal(job.status))
+      .filter((job) => !isActiveJobStatus(job.status))
       .sort((left, right) => left.createdAt.localeCompare(right.createdAt));
     const removeCount = Math.max(0, terminalJobs.length - this.config.maxRetainedJobs);
     for (const job of terminalJobs.slice(0, removeCount)) this.jobs.delete(job.id);
