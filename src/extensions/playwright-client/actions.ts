@@ -40,11 +40,11 @@ type ResultContent =
 
 export interface BrowserActionResult {
   text: string;
-  details: unknown;
+  details: Record<string, unknown>;
   content?: ResultContent[];
 }
 
-type BrowserActionHandler = (ctx: BrowserActionContext) => Promise<BrowserActionPayload>;
+type BrowserActionHandler = (ctx: BrowserActionContext) => Promise<BrowserActionResult>;
 
 interface BrowserActionContext {
   browser: BrowserClient;
@@ -53,52 +53,27 @@ interface BrowserActionContext {
   args: BrowserArgs;
 }
 
-type Details = Record<string, unknown>;
-
-interface BrowserActionPayload {
-  target?: string;
-  title?: string;
-  url?: string;
-  summary?: string;
-  text?: string;
-  details?: Details;
-  content?: ResultContent[];
-}
-
-const ACTION_HANDLERS = {
+const ACTION_HANDLERS: Record<BrowserAction, BrowserActionHandler> = {
   back: async ({ browser, action, target }) =>
-    pagePayload(action, await browser.back(requireTarget(action, target))),
+    pageResult(await browser.back(requireTarget(action, target)), action),
   click: async ({ browser, action, target, args }) => {
     const result = await browser.click(requireTarget(action, target), args);
-    return pagePayload(action, result, {
-      summary: `clicked: ${result.locator}`,
-      details: { locator: result.locator },
-    });
+    return pageResult(result, `clicked: ${result.locator}`);
   },
   download: async ({ browser, action, target, args }) => {
     const result = await browser.download(requireTarget(action, target), args);
-    return pagePayload(action, result, {
-      summary: `download: ${result.path}`,
-      details: {
-        locator: result.locator,
-        path: result.path,
-        suggestedFilename: result.suggestedFilename,
-      },
-    });
+    return pageResult(result, `download: ${result.path}`);
   },
   forward: async ({ browser, action, target }) =>
-    pagePayload(action, await browser.forward(requireTarget(action, target))),
+    pageResult(await browser.forward(requireTarget(action, target)), action),
   navigate: async ({ browser, action, target, args }) => {
     if (!args.url) throw new Error("browser action=navigate requires args.url");
     const result = await browser.navigate(requireTarget(action, target), args.url);
-    return pagePayload(action, result, { summary: "navigated" });
+    return pageResult(result, "navigated");
   },
   newPage: async ({ browser, action, target }) => {
     const result = await browser.newPage(requireTarget(action, target));
-    return pagePayload(action, result, {
-      summary: `newPage: ${result.id}`,
-      details: { id: result.id },
-    });
+    return pageResult(result, `newPage: ${result.id}`);
   },
   pages: async ({ browser, action, target, args }) => {
     const targetName = requireTarget(action, target);
@@ -117,14 +92,12 @@ const ACTION_HANDLERS = {
     return { text: formatPages(pages), details: { target: targetName, pages, selected: null } };
   },
   reload: async ({ browser, action, target }) =>
-    pagePayload(action, await browser.reload(requireTarget(action, target))),
+    pageResult(await browser.reload(requireTarget(action, target)), action),
   screenshot: async ({ browser, action, target, args }) => {
     const shot = await browser.screenshot(requireTarget(action, target), Boolean(args.fullPage));
-    return pagePayload(action, shot, {
-      summary: `screenshot: ${shot.path}`,
-      details: { path: shot.path, mimeType: shot.mimeType },
-      content: [{ type: "image", data: shot.data, mimeType: shot.mimeType }],
-    });
+    return pageResult(shot, `screenshot: ${shot.path}`, [
+      { type: "image", data: shot.data, mimeType: shot.mimeType },
+    ]);
   },
   snapshot: async ({ browser, action, target }) => {
     const targetName = requireTarget(action, target);
@@ -144,17 +117,11 @@ const ACTION_HANDLERS = {
     );
     const mode = args.mode ?? (hasLocator ? "fill" : "type");
     const result = await browser.type(requireTarget(action, target), args, args.value, mode);
-    return pagePayload(action, result, {
-      summary: `${result.mode}: ${result.locator}`,
-      details: { locator: result.locator, mode: result.mode },
-    });
+    return pageResult(result, `${result.mode}: ${result.locator}`);
   },
   wait: async ({ browser, action, target, args }) => {
     const result = await browser.wait(requireTarget(action, target), args);
-    return pagePayload(action, result, {
-      summary: `waited: ${result.waitedFor}`,
-      details: { waitedFor: result.waitedFor },
-    });
+    return pageResult(result, `waited: ${result.waitedFor}`);
   },
   control: async ({ browser, args }) => {
     if (!args.state) throw new Error("browser action=control requires args.state");
@@ -169,7 +136,7 @@ const ACTION_HANDLERS = {
     const targets = browser.listTargets();
     return { text: formatTargets(targets), details: { targets } };
   },
-} satisfies Record<BrowserAction, BrowserActionHandler>;
+};
 
 export async function executeBrowserAction(
   browser: BrowserClient,
@@ -178,46 +145,36 @@ export async function executeBrowserAction(
   args: BrowserArgs,
 ): Promise<BrowserActionResult> {
   try {
-    const payload = await ACTION_HANDLERS[action]({ browser, action, target, args });
-    return renderActionResult(action, payload);
+    const { text, details, content } = await ACTION_HANDLERS[action]({
+      browser,
+      action,
+      target,
+      args,
+    });
+    return { text, details: { action, ...details }, content };
   } catch (error) {
     await browser.cleanupAfterError(target, error);
     throw error;
   }
 }
 
-function pagePayload(
-  action: BrowserAction,
+function pageResult(
   result: { title: string; url: string; target: string },
-  extras: { summary?: string; details?: Details; content?: ResultContent[] } = {},
-): BrowserActionPayload {
-  return {
-    target: result.target,
-    title: result.title,
-    url: result.url,
-    summary: extras.summary ?? action,
-    details: { ...result, ...extras.details },
-    content: extras.content,
-  };
-}
-
-function renderActionResult(
-  action: BrowserAction,
-  payload: BrowserActionPayload,
+  summary: string,
+  content?: ResultContent[],
 ): BrowserActionResult {
-  const details = { action, ...payload.details };
-  if (payload.text !== undefined) return { text: payload.text, details, content: payload.content };
+  const { target, title, url } = result;
   return {
     text: [
-      payload.target ? `target: ${payload.target}` : "",
-      payload.summary ?? action,
-      payload.title !== undefined ? payload.title || "(untitled)" : "",
-      payload.url ?? "",
+      target ? `target: ${target}` : "",
+      summary,
+      title !== undefined ? title || "(untitled)" : "",
+      url ?? "",
     ]
       .filter(Boolean)
       .join("\n"),
-    details,
-    content: payload.content,
+    details: result,
+    content,
   };
 }
 

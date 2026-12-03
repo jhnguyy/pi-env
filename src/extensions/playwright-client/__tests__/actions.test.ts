@@ -6,40 +6,59 @@ describe("executeBrowserAction", () => {
   it("returns screenshot image content inline", async () => {
     const browser = fakeBrowser({
       screenshot: vi.fn(async () => ({
-        target: "local",
-        title: "Example",
-        url: "https://example.test/",
         path: "/tmp/shot.png",
         data: "iVBORw0KGgo=",
         mimeType: "image/png" as const,
+        title: "Example",
+        url: "https://example.test/",
+        target: "local",
       })),
     });
 
     const result = await executeBrowserAction(browser, "screenshot", "local", { fullPage: true });
 
     expect(browser.screenshot).toHaveBeenCalledWith("local", true);
-    expect(result.text).toContain("screenshot: /tmp/shot.png");
-    expect(result.content).toEqual([{ type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" }]);
-    expect(result.details).toMatchObject({ action: "screenshot", path: "/tmp/shot.png", mimeType: "image/png" });
+    expect(result.text).toBe(
+      "target: local\nscreenshot: /tmp/shot.png\nExample\nhttps://example.test/",
+    );
+    expect(result.content).toEqual([
+      { type: "image", data: "iVBORw0KGgo=", mimeType: "image/png" },
+    ]);
+    expect(result.details).toMatchObject({
+      action: "screenshot",
+      path: "/tmp/shot.png",
+      data: "iVBORw0KGgo=",
+      mimeType: "image/png",
+    });
   });
 
   it("maps the browser client's download result", async () => {
     const browser = fakeBrowser({
       download: vi.fn(async () => ({
         target: "local",
-        title: "Example",
-        url: "https://example.test/",
+        title: "",
+        url: "",
         locator: "text=Export",
         path: "/tmp/pi-browser-artifacts/downloads/export.csv",
         suggestedFilename: "export.csv",
       })),
     });
 
-    const result = await executeBrowserAction(browser, "download", "local", { text: "Export", timeout: 12_000 });
+    const result = await executeBrowserAction(browser, "download", "local", {
+      text: "Export",
+      timeout: 12_000,
+    });
 
     expect(browser.download).toHaveBeenCalledWith("local", { text: "Export", timeout: 12_000 });
-    expect(result.text).toContain("download: /tmp/pi-browser-artifacts/downloads/export.csv");
-    expect(result.details).toMatchObject({ action: "download", locator: "text=Export", path: "/tmp/pi-browser-artifacts/downloads/export.csv", suggestedFilename: "export.csv" });
+    expect(result.text).toBe(
+      "target: local\ndownload: /tmp/pi-browser-artifacts/downloads/export.csv\n(untitled)",
+    );
+    expect(result.details).toMatchObject({
+      action: "download",
+      locator: "text=Export",
+      path: "/tmp/pi-browser-artifacts/downloads/export.csv",
+      suggestedFilename: "export.csv",
+    });
   });
 });
 

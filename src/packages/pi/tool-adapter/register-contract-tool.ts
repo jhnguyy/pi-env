@@ -1,7 +1,7 @@
+import type { AgentToolResult } from "@earendil-works/pi-agent-core";
 import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
 import type { TSchema } from "typebox";
 
-import * as CodingAgentContract from "./pi-coding-agent-contract";
 import type { ToolContract } from "../../tool-contract/tool-contract";
 import * as ToolRender from "../tool-rendering/tool-render";
 
@@ -19,12 +19,31 @@ export function registerContractTool<Params, Details = unknown, Schema extends T
   options: {
     contract: ToolContract<Params, Details, Schema>;
     piOptions: PiOnlyOptions<Schema, Details>;
-    onError?: CodingAgentContract.PiToolErrorResult<Params, Details>;
+    onError?: (cause: unknown, params: Params) => AgentToolResult<Details>;
   },
 ): void {
   const { contract, piOptions, onError } = options;
-  ToolRender.registerPublicTool(pi, {
-    ...CodingAgentContract.toPiTool(contract, onError),
+  ToolRender.registerPublicTool<Schema, Details>(pi, {
+    name: contract.name,
+    label: contract.label,
+    description: contract.description,
+    parameters: contract.parameters,
+    async execute(_toolCallId, params, signal, onUpdate, ctx) {
+      try {
+        return await contract.execute(params, {
+          cwd: ctx.cwd,
+          signal,
+          progress: (message) =>
+            onUpdate?.({
+              content: [{ type: "text", text: message }],
+              details: { phase: message },
+            } as AgentToolResult<Details>),
+        });
+      } catch (cause) {
+        if (!onError) throw cause;
+        return onError(cause, params);
+      }
+    },
     ...piOptions,
   });
 }

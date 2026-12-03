@@ -38,7 +38,6 @@ it("does not steal from a live creator delayed before owner publication", async 
   const resume = Promise.withResolvers();
   const delayed = HeavyweightLock.acquireHeavyweightLock({
     commonDir: directory,
-    token: "creator",
     writeOwnerFile: async (lockPath, owner) => {
       publishing.resolve();
       await resume.promise;

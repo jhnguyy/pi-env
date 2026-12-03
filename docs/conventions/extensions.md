@@ -81,7 +81,7 @@ Pi validates tool arguments as JSON Schema, not through TypeBox-specific refinem
 
 Declare `parameters` as one top-level object. Some provider adapters, including Pi's Anthropic adapter, send only top-level `properties` and `required`, so a top-level union reaches the model as an empty object. Check per-action combinations at execution, as the [notes contract](../../src/extensions/notes/contract.ts) does.
 
-The helper registers one native tool. It does not publish a second AgentTool or maintain a process-wide tool catalog. [toPiTool](../../src/packages/pi/tool-adapter/pi-coding-agent-contract.ts) adapts contracts into native definitions. Native execution supplies each invocation's cwd, signal, and progress callback.
+The helper adapts the contract and registers one native tool. It does not publish a second AgentTool or maintain a process-wide tool catalog. Native execution supplies each invocation's cwd, signal, and progress callback.
 
 Pass run-private definitions through `ResolvedSubagentRun.customTools` at the [native execution entrypoint](../../src/extensions/subagent/execute.ts). Select their names with `toolNames`; an explicit empty selection enables no tools. Do not publish run-bound callbacks globally. Native child sessions load ordinary extensions and receive only their run's supplied definitions.
 
