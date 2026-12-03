@@ -1,17 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { existsSync, realpathSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { Data, Effect } from "effect";
+import { Data } from "effect";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 
 import type { SubagentRuntimeConfig } from "./config";
 import * as ChildTypes from "./child-types";
-
-export const WorkspaceAccess = {
-  Read: "read",
-  Write: "write",
-} as const;
-export type WorkspaceAccess = (typeof WorkspaceAccess)[keyof typeof WorkspaceAccess];
 
 export class SubagentAdmissionError extends Data.TaggedError("SubagentAdmissionError")<{
   readonly reason: "closed" | "capacity" | "aborted";
@@ -21,7 +15,6 @@ export class SubagentAdmissionError extends Data.TaggedError("SubagentAdmissionE
 export interface SubagentAdmissionRequest {
   readonly runId?: string;
   readonly cwd: string;
-  readonly workspaceAccess: WorkspaceAccess;
   readonly signal?: AbortSignal;
 }
 
@@ -77,7 +70,7 @@ function canonicalWorkspaceKey(cwd: string): string {
 export class SubagentRunSupervisor {
   private readonly active = new Map<string, ActiveRun>();
   private readonly pending: PendingAdmission[] = [];
-  private readonly activeWorkspaceWriters = new Set<string>();
+  private readonly activeWorkspaces = new Set<string>();
   readonly children = new Map<string, ChildTypes.NativeChildSession>();
   private readonly childChanges = createEventBus();
   private readonly evicting = new Set<string>();
@@ -90,22 +83,6 @@ export class SubagentRunSupervisor {
     readonly sessionId: string,
     readonly config: SubagentRuntimeConfig,
   ) {}
-
-  acquireEffect(
-    request: SubagentAdmissionRequest,
-  ): Effect.Effect<SubagentRunLease, SubagentAdmissionError> {
-    return Effect.tryPromise({
-      try: (effectSignal) =>
-        this.acquire({
-          ...request,
-          signal: request.signal ? AbortSignal.any([request.signal, effectSignal]) : effectSignal,
-        }),
-      catch: (cause) =>
-        cause instanceof SubagentAdmissionError
-          ? cause
-          : new SubagentAdmissionError({ reason: "closed", message: String(cause) }),
-    });
-  }
 
   acquire(request: SubagentAdmissionRequest): Promise<SubagentRunLease> {
     const cwd = canonicalWorkspaceKey(request.cwd);
@@ -252,18 +229,12 @@ export class SubagentRunSupervisor {
     return undefined;
   }
 
-  private canStart(pending: PendingAdmission): boolean {
-    if (this.active.size >= this.config.maxConcurrentRuns) return false;
-    return (
-      pending.request.workspaceAccess !== WorkspaceAccess.Write ||
-      !this.activeWorkspaceWriters.has(pending.request.cwd)
-    );
-  }
-
   private drain(): void {
     if (this.closed) return;
     while (this.active.size < this.config.maxConcurrentRuns) {
-      const index = this.pending.findIndex((pending) => this.canStart(pending));
+      const index = this.pending.findIndex(
+        (pending) => !this.activeWorkspaces.has(pending.request.cwd),
+      );
       if (index < 0) return;
       const [pending] = this.pending.splice(index, 1);
       pending.cleanupAbort?.();
@@ -301,9 +272,7 @@ export class SubagentRunSupervisor {
       this.config.maxRunMs,
     );
     this.active.set(runId, active);
-    if (request.workspaceAccess === WorkspaceAccess.Write) {
-      this.activeWorkspaceWriters.add(request.cwd);
-    }
+    this.activeWorkspaces.add(request.cwd);
 
     return {
       runId,
@@ -318,9 +287,7 @@ export class SubagentRunSupervisor {
     active.released = true;
     if (active.timeout) clearTimeout(active.timeout);
     this.active.delete(runId);
-    if (active.request.workspaceAccess === WorkspaceAccess.Write) {
-      this.activeWorkspaceWriters.delete(active.request.cwd);
-    }
+    this.activeWorkspaces.delete(active.request.cwd);
     active.finish();
     if (!this.closed) this.pruneChildren();
     this.drain();

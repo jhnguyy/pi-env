@@ -285,7 +285,6 @@ export class NativeChildOwner implements ChildTypes.NativeChildSession {
       const lease = await this.supervisor.acquire({
         runId: initial ? this.runId : `${this.runId}:human:${randomUUID()}`,
         cwd: this.run.cwd,
-        workspaceAccess: Control.WorkspaceAccess.Write,
         signal,
       });
       this.activeSignal = lease.signal;

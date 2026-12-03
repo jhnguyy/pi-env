@@ -236,7 +236,6 @@ export function runSubagentEffect(
         modelOverride: plan.value.modelOverride,
         systemPrompt: plan.value.systemPrompt,
         toolNames: plan.value.toolNames,
-        workspaceAccess: plan.value.workspaceAccess,
       },
       ctx,
       options,

@@ -1,8 +1,7 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { Effect, Exit } from "effect";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it } from "vitest";
 import { DEFAULT_SUBAGENT_CONFIG, type SubagentRuntimeConfig } from "../config";
 import * as Control from "../control";
 import * as ChildTypes from "../child-types";
@@ -10,13 +9,6 @@ import { testCleanup } from "./cleanup";
 
 function config(overrides: Partial<SubagentRuntimeConfig> = {}): SubagentRuntimeConfig {
   return { ...DEFAULT_SUBAGENT_CONFIG, maxConcurrentRuns: 2, maxPendingRuns: 2, ...overrides };
-}
-function request(
-  cwd: string,
-  workspaceAccess: (typeof Control.WorkspaceAccess)[keyof typeof Control.WorkspaceAccess] = Control
-    .WorkspaceAccess.Read,
-) {
-  return { cwd, workspaceAccess };
 }
 function fixture(
   id: string,
@@ -109,7 +101,7 @@ describe("shared subagent run supervisor", () => {
     const cleanup = testCleanup();
     const supervisor = Control.getOrCreateSubagentRunSupervisor("coalesced-dispose", config());
     cleanup(() => Control.disposeSubagentRunSupervisor("coalesced-dispose"));
-    const lease = await supervisor.acquire(request("/coalesced"));
+    const lease = await supervisor.acquire({ cwd: "/coalesced" });
     cleanup(() => lease.release());
     let secondFinished = false;
     const first = Control.disposeSubagentRunSupervisor("coalesced-dispose");
@@ -122,85 +114,61 @@ describe("shared subagent run supervisor", () => {
     expect(Control.getOrCreateSubagentRunSupervisor("coalesced-dispose", config())).toBe(
       supervisor,
     );
-    await expect(supervisor.acquire(request("/late"))).rejects.toMatchObject({ reason: "closed" });
+    await expect(supervisor.acquire({ cwd: "/late" })).rejects.toMatchObject({ reason: "closed" });
     lease.release();
     await Promise.all([first, second]);
     expect(Control.getSubagentRunSupervisor("coalesced-dispose")).toBeUndefined();
   });
 
-  it.each(["AbortSignal", "Effect"] as const)(
-    "removes pending %s admission before the active lease releases",
-    async (mode) => {
-      const { supervisor, cleanup, acquire } = fixture(mode, {
-        maxConcurrentRuns: 1,
-        maxPendingRuns: 1,
-      });
-      const active = await acquire(request("/active"));
-      const controller = new AbortController();
-      cleanup(() => controller.abort());
-      const acquireAdmission = supervisor.acquire.bind(supervisor);
-      let queued!: () => void;
-      const enteredAdmission = new Promise<void>((resolve) => {
-        queued = resolve;
-      });
-      const spy = vi.spyOn(supervisor, "acquire").mockImplementation((input) => {
-        const pending = acquireAdmission(input);
-        if (input.cwd === "/pending") queued();
-        return pending;
-      });
-      cleanup(() => spy.mockRestore());
-      const pending =
-        mode === "Effect"
-          ? Effect.runPromiseExit(supervisor.acquireEffect(request("/pending")), {
-              signal: controller.signal,
-            })
-          : supervisor.acquire({ ...request("/pending"), signal: controller.signal });
-      await enteredAdmission;
-      await expect(supervisor.acquire(request("/full"))).rejects.toMatchObject({
-        reason: "capacity",
-      });
-      controller.abort();
-      if (mode === "Effect") {
-        const exit = await pending;
-        if (!Exit.isExit(exit)) throw new Error("Expected an Effect exit");
-        expect(Exit.hasInterrupts(exit)).toBe(true);
-      } else await expect(pending).rejects.toMatchObject({ reason: "aborted" });
-      const replacement = acquire(request("/replacement"));
-      // If cancellation left the old slot behind, replacement rejects instead of occupying it.
-      await expect(supervisor.acquire(request("/still-full"))).rejects.toMatchObject({
-        reason: "capacity",
-      });
-      active.release();
-      (await replacement).release();
-    },
-  );
+  it("removes pending admission before the active lease releases", async () => {
+    const { supervisor, cleanup, acquire } = fixture("abort", {
+      maxConcurrentRuns: 1,
+      maxPendingRuns: 1,
+    });
+    const active = await acquire({ cwd: "/active" });
+    const controller = new AbortController();
+    cleanup(() => controller.abort());
+    const pending = acquire({ cwd: "/pending", signal: controller.signal });
+    await expect(supervisor.acquire({ cwd: "/full" })).rejects.toMatchObject({
+      reason: "capacity",
+    });
+    controller.abort();
+    await expect(pending).rejects.toMatchObject({ reason: "aborted" });
+    const replacement = acquire({ cwd: "/replacement" });
+    await expect(supervisor.acquire({ cwd: "/still-full" })).rejects.toMatchObject({
+      reason: "capacity",
+    });
+    active.release();
+    (await replacement).release();
+  });
 
-  it("admits a read beside an active writer and serializes canonical-workspace writers", async () => {
-    const workspace = mkdtempSync(join(tmpdir(), "pi-subagent-supervisor-workspace-"));
+  it("serializes runs in one workspace without blocking independent workspaces", async () => {
+    const root = mkdtempSync(join(tmpdir(), "pi-subagent-supervisor-workspace-"));
     const cleanup = testCleanup();
-    cleanup(() => rmSync(workspace, { recursive: true, force: true }));
+    cleanup(() => rmSync(root, { recursive: true, force: true }));
+    const workspace = join(root, "repo");
     const child = join(workspace, "packages", "child");
-    mkdirSync(join(workspace, ".git"));
+    const independent = join(root, "other");
+    mkdirSync(join(workspace, ".git"), { recursive: true });
     mkdirSync(child, { recursive: true });
+    mkdirSync(join(independent, ".git"), { recursive: true });
     const { acquire } = fixture("workspace", {}, cleanup);
-    const firstWrite = await acquire(request(workspace, Control.WorkspaceAccess.Write));
-    let secondWriteStarted = false;
-    const secondWrite = acquire(request(child, Control.WorkspaceAccess.Write)).then((lease) => {
-      secondWriteStarted = true;
+    const first = await acquire({ cwd: workspace });
+    let sameWorkspaceStarted = false;
+    const queued = acquire({ cwd: child }).then((lease) => {
+      sameWorkspaceStarted = true;
       return lease;
     });
-    const sharedRead = await acquire(request(child));
-    expect(secondWriteStarted).toBe(false);
-    sharedRead.release();
-    firstWrite.release();
-    const secondWriteLease = await secondWrite;
-    expect(secondWriteStarted).toBe(true);
-    secondWriteLease.release();
+    const other = await acquire({ cwd: independent });
+    expect(sameWorkspaceStarted).toBe(false);
+    first.release();
+    (await queued).release();
+    other.release();
   });
 
   it("aborts a run at its wall-time limit", async () => {
     const { acquire } = fixture("deadline", { maxRunMs: 20 });
-    const lease = await acquire(request("/timed"));
+    const lease = await acquire({ cwd: "/timed" });
     expect(lease.signal.aborted).toBe(false);
     await new Promise<void>((resolve) =>
       lease.signal.addEventListener("abort", () => resolve(), { once: true }),

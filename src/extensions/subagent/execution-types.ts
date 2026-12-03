@@ -26,7 +26,6 @@ export interface RunSubagentOptions {
   telemetryRuntime?: Tooling.ToolingTelemetryRuntime;
   executionMode?: Usage.SubagentUsageMode;
   supervisor?: Control.SubagentRunSupervisor;
-  workspaceAccess?: Control.WorkspaceAccess;
   sessionStorage?: Config.SubagentSessionStorage;
   onAdmitted?: () => void;
   /** Retention only: the child owns all native execution. */
@@ -43,5 +42,4 @@ export interface ResolvedSubagentRun {
   customTools?: readonly ToolDefinition[];
   reasoning?: ThinkingLevel;
   maxTurns?: number;
-  workspaceAccess?: Control.WorkspaceAccess;
 }

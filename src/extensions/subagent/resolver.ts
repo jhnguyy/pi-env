@@ -6,7 +6,6 @@ import {
   type ExtensionContext,
 } from "@earendil-works/pi-coding-agent";
 
-import * as Control from "./control";
 import * as Types from "./types";
 
 export interface SubagentParams {
@@ -58,7 +57,6 @@ export interface SubagentExecutionPlan {
   modelOverride?: string;
   systemPrompt?: string;
   effectiveCwd: string;
-  workspaceAccess: Control.WorkspaceAccess;
 }
 
 export function resolveEffectiveCwd(
@@ -102,7 +100,10 @@ export function resolveEffectiveCwd(
   }
 }
 
-export function isProjectTrustedForCwd(ctx: Pick<ExtensionContext, "cwd" | "isProjectTrusted">, cwd: string): boolean {
+export function isProjectTrustedForCwd(
+  ctx: Pick<ExtensionContext, "cwd" | "isProjectTrusted">,
+  cwd: string,
+): boolean {
   const parentCwd = resolveEffectiveCwd({ task: "" }, ctx.cwd);
   if (isResolutionOk(parentCwd) && parentCwd.value === cwd) {
     return ctx.isProjectTrusted?.() === true;
@@ -122,6 +123,5 @@ export function resolveSubagentExecutionPlan(
     modelOverride: params.model,
     systemPrompt: params.system_prompt,
     effectiveCwd: cwd.value,
-    workspaceAccess: Control.WorkspaceAccess.Write,
   });
 }
