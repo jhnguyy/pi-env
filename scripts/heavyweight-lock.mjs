@@ -59,38 +59,25 @@ function lockSettings({
   cwd = process.cwd(),
   commonDir = gitCommonDir(cwd),
   timeoutMs = 10 * 60_000,
-  retryMs = 50,
   env = process.env,
-  pid = process.pid,
-  token = randomUUID(),
-  now = () => new Date().toISOString(),
   nowMs = Date.now,
   isPidAlive = pidIsAlive,
   writeOwnerFile = writeOwner,
   signal,
   onWait,
 } = {}) {
-  return {
-    commonDir,
-    timeoutMs,
-    retryMs,
-    env,
-    pid,
-    token,
-    now,
-    nowMs,
-    isPidAlive,
-    writeOwnerFile,
-    signal,
-    onWait,
-  };
+  return { commonDir, timeoutMs, env, nowMs, isPidAlive, writeOwnerFile, signal, onWait };
 }
 
-async function tryCreateLease(lockPath, { token, pid, now, writeOwnerFile }) {
+async function tryCreateLease(lockPath, token, writeOwnerFile) {
   try {
     await mkdir(lockPath, { mode: 0o700 });
     try {
-      await writeOwnerFile(lockPath, { token, pid, acquiredAt: now() });
+      await writeOwnerFile(lockPath, {
+        token,
+        pid: process.pid,
+        acquiredAt: new Date().toISOString(),
+      });
     } catch (error) {
       await rm(lockPath, { recursive: true, force: true });
       throw error;
@@ -131,8 +118,9 @@ async function recoverStaleLease(lockPath, token, isPidAlive) {
 
 /** Acquire the lock in Git's common directory so sibling worktrees coordinate. */
 export async function acquireHeavyweightLock(options) {
-  const settings = lockSettings(options);
-  const { commonDir, env, token, timeoutMs, nowMs, isPidAlive, signal, onWait, retryMs } = settings;
+  const { commonDir, timeoutMs, env, nowMs, isPidAlive, writeOwnerFile, signal, onWait } =
+    lockSettings(options);
+  const token = randomUUID();
   const lockPath = resolve(commonDir, LOCK_NAME);
   const inheritedToken = env.PI_ENV_HEAVYWEIGHT_LOCK_TOKEN;
   const deadline = nowMs() + timeoutMs;
@@ -140,7 +128,7 @@ export async function acquireHeavyweightLock(options) {
 
   for (;;) {
     signal?.throwIfAborted();
-    const created = await tryCreateLease(lockPath, settings);
+    const created = await tryCreateLease(lockPath, token, writeOwnerFile);
     if (created) return created;
 
     const owner = await readOwner(lockPath);
@@ -167,7 +155,7 @@ export async function acquireHeavyweightLock(options) {
       reportedWaiting = true;
       onWait?.(owner);
     }
-    await sleep(retryMs, undefined, { signal });
+    await sleep(50, undefined, { signal });
   }
 }
 
