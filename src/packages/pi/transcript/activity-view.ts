@@ -95,7 +95,7 @@ function blockPreview(block: NativeBlock, streaming: boolean | undefined): strin
   const cached = settledPreviews.get(block);
   if (cached !== undefined) return cached;
   const plain = block.text.replace(/\*\*([^*\r\n]+)\*\*/gu, "$1");
-  const preview = shortDescription(plain, { oneLine: true, limit: 300 });
+  const preview = shortDescription(plain, 300);
   if (!streaming) settledPreviews.set(block, preview);
   return preview;
 }

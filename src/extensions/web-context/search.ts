@@ -272,7 +272,7 @@ export function registerWebSearch(pi: PublicPiToolHost) {
       },
       renderCall(args, theme) {
         return new Text(
-          `${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("accent", shortDescription(args.query ?? "", { limit: 160, oneLine: true }))}`,
+          `${theme.fg("toolTitle", theme.bold("web_search"))} ${theme.fg("accent", shortDescription(args.query ?? "", 160))}`,
           0,
           0,
         );

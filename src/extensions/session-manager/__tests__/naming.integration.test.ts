@@ -175,33 +175,7 @@ describe("tmux naming on a private server", () => {
     expect(await name()).toBe("personal label");
   });
 
-  it("lets the first split pane own the window without a competing pane stealing it", async () => {
-    const first = runtime({ name: "first" });
-    await first.emit(start);
-    const token = await option("@pi_naming_owner");
-    const split = await tmux(
-      "split-window",
-      "-d",
-      "-t",
-      pane,
-      "-P",
-      "-F",
-      "#{pane_id}",
-      "sleep 120",
-    );
-    vi.stubEnv("TMUX_PANE", split);
-    const second = runtime({ name: "second" });
-    await second.emit(start);
-    await second.emit({ type: "session_info_changed", name: "not mine" });
-    await second.emit(shutdown);
-    expect(await name()).toBe("first");
-    expect(await option("@pi_naming_owner")).toBe(token);
-    await first.emit(shutdown);
-    await runtime({ name: "new owner" }).emit(start);
-    expect(await name()).toBe("new owner");
-  });
-
-  it("serializes concurrent split-pane claims on the tmux server", async () => {
+  it("serializes split-pane claims and lets the losing pane claim after release", async () => {
     const first = runtime({ name: "one" });
     const split = await tmux(
       "split-window",
@@ -219,14 +193,22 @@ describe("tmux naming on a private server", () => {
     await Promise.all([startingFirst, second.emit(start)]);
     const winner = await name();
     expect(["one", "two"]).toContain(winner);
-    const loser = winner === "one" ? second : first;
+    const [owner, loser, otherPane] =
+      winner === "one" ? [first, second, split] : [second, first, pane];
     const token = await option("@pi_naming_owner");
     await loser.emit({ type: "session_info_changed", name: "loser" });
     await loser.emit(shutdown);
     expect(await name()).toBe(winner);
     expect(await option("@pi_naming_owner")).toBe(token);
-    await (winner === "one" ? first : second).emit(shutdown);
+    vi.stubEnv("TMUX_PANE", otherPane);
+    await runtime({ name: "not mine" }).emit(start);
+    expect(await name()).toBe(winner);
+    expect(await option("@pi_naming_owner")).toBe(token);
+
+    await owner.emit(shutdown);
     expect(await option("@pi_naming_owner")).toBe("");
+    await runtime({ name: "new owner" }).emit(start);
+    expect(await name()).toBe("new owner");
   });
 
   it("warns on tmux failure without rejecting native lifecycle events", async () => {
@@ -243,8 +225,8 @@ describe("tmux naming on a private server", () => {
     await expect(app.emit(shutdown)).resolves.toBeUndefined();
   });
 
-  it.each(["rpc", "print", "json"] as const)("does nothing in %s mode", async (mode) => {
-    const app = runtime({ name: "no effect", mode });
+  it("does nothing in RPC mode even when the host has a UI", async () => {
+    const app = runtime({ name: "no effect", mode: "rpc" });
     await app.emit(start);
     await app.emit({ type: "session_info_changed", name: "no effect" });
     await app.emit(shutdown);

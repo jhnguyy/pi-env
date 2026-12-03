@@ -30,21 +30,11 @@ export type ToolResultRenderContext = Pick<
   "isError" | keyof KeybindingHints
 >;
 
-export interface ShortDescriptionOptions {
-  readonly limit?: number;
-  readonly oneLine?: boolean;
-}
-
-/** Create a compact description without changing the source used by expanded views. */
-export function shortDescription(source: string, options: ShortDescriptionOptions = {}): string {
-  const limit = options.limit ?? DEFAULT_SHORT_DESCRIPTION_LIMIT;
-  if (!Number.isSafeInteger(limit) || limit < 0) {
-    throw new RangeError("The short-description limit must be a non-negative safe integer.");
-  }
-  const plain = stripTerminalSequences(source);
-  const text = options.oneLine
-    ? replaceControlCharacters(plain).replace(/\s+/gu, " ").trim()
-    : plain;
+/** Create a one-line preview without changing the source used by expanded views. */
+export function shortDescription(source: string, limit = DEFAULT_SHORT_DESCRIPTION_LIMIT): string {
+  const text = replaceControlCharacters(stripTerminalSequences(source))
+    .replace(/\s+/gu, " ")
+    .trim();
   const characters = [...text];
   return characters.length > limit ? `${characters.slice(0, limit).join("")}...` : text;
 }
@@ -121,7 +111,7 @@ export function renderCompactToolCall(
   theme: ToolRenderTheme,
 ): Component {
   const header = theme.fg("toolTitle", bold(theme, name));
-  const compact = summary ? shortDescription(summary, { oneLine: true }) : "";
+  const compact = summary ? shortDescription(summary) : "";
   return new WidthBoundedText(compact ? `${header} ${theme.fg("muted", compact)}` : header);
 }
 
@@ -166,7 +156,7 @@ export function renderTextToolResult(
   if (options.expanded) {
     return new Text(`${header}${text ? `\n${text}` : ""}`, 0, 0);
   }
-  const summary = shortDescription(text || (failed ? "error" : "complete"), { oneLine: true });
+  const summary = shortDescription(text || (failed ? "error" : "complete"));
   const hint = toolExpandHint(theme, context);
   return new WidthBoundedText(
     `${header}\n  ${theme.fg(failed ? "error" : "toolOutput", summary)}${hint ? `\n${hint}` : ""}`,

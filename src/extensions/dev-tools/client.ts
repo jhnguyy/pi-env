@@ -117,17 +117,6 @@ function asClientError(cause: unknown): LspClientError {
   });
 }
 
-/**
- * Resolve the Node executable used for the detached daemon.
- *
- * Nix-managed pi can run Node through its dynamic loader. In that case
- * process.execPath is the loader itself, so spawning it with a JavaScript file
- * silently fails. Setup supplies PI_ENV_NODE_BIN as the reusable Node wrapper.
- */
-export function resolveDaemonNodeBinary(env: NodeJS.ProcessEnv = process.env): string {
-  return resolveNodeCommand(env, process.execPath);
-}
-
 // ─── LspClient ────────────────────────────────────────────────────────────────
 
 export class LspClient {
@@ -479,7 +468,8 @@ export class LspClient {
     return Effect.callback<void, LspClientError>((resume) => {
       let child: ChildProcess;
       try {
-        child = client.dependencies.spawnDaemon(resolveDaemonNodeBinary(), client.daemonScript);
+        // Use the configured wrapper when Nix launches Node through a dynamic loader.
+        child = client.dependencies.spawnDaemon(resolveNodeCommand(), client.daemonScript);
       } catch (cause) {
         resume(Effect.fail(asClientError(cause)));
         return;

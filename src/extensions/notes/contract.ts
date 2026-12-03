@@ -678,7 +678,7 @@ async function datedInboxRead(
   const path = inboxPath(date);
   const note = await readOptionalDocument(provider, path, signal);
   const items = note === undefined ? [] : extractInboxItems(note.content, date, path);
-  const envelope = page(items, collectionLimit(params.limit), cursor.offset, (next) =>
+  const envelope = page(items, params.limit ?? DEFAULT_COLLECTION_LIMIT, cursor.offset, (next) =>
     encodeCursor("inbox", date, next),
   );
   return inboxResult(params, envelope);
@@ -742,7 +742,7 @@ function inboxResult(
   params: NotesParams,
   envelope: { readonly items: readonly unknown[]; readonly nextCursor?: string },
 ) {
-  return collectionResult(collectionText("Inbox", envelope), {
+  return result(collectionText("Inbox", envelope), {
     action: params.action,
     collection: "inbox",
     items: envelope.items,
@@ -790,10 +790,10 @@ async function projectsListAction(
       ? cursor.offset
       : items.findIndex((item) => item.target === cursor.location);
   if (offset < 0) throw invalidCollectionCursor();
-  const envelope = page(items, collectionLimit(params.limit), offset, (next) =>
+  const envelope = page(items, params.limit ?? DEFAULT_COLLECTION_LIMIT, offset, (next) =>
     encodeCursor("projects", scope, 0, items[next].target),
   );
-  return collectionResult(collectionText("Projects", envelope), {
+  return result(collectionText("Projects", envelope), {
     action: params.action,
     collection: "projects",
     items: envelope.items,
@@ -843,10 +843,10 @@ async function worklogReadAction(
     selectedPaths,
     cursor,
     scope,
-    collectionLimit(params.limit),
+    params.limit ?? DEFAULT_COLLECTION_LIMIT,
     signal,
   );
-  return collectionResult(collectionText("Worklog", envelope), {
+  return result(collectionText("Worklog", envelope), {
     action: params.action,
     collection: "worklog",
     items: envelope.items,
@@ -972,10 +972,10 @@ async function wikiReadAction(provider: NotesProvider, params: NotesParams, sign
       ? cursor.offset
       : children.findIndex((child) => wikiChildCursorKey(child) === cursor.location);
   if (offset < 0) throw invalidCollectionCursor();
-  const envelope = page(children, collectionLimit(params.limit), offset, (next) =>
+  const envelope = page(children, params.limit ?? DEFAULT_COLLECTION_LIMIT, offset, (next) =>
     encodeCursor("wiki", scope, 0, wikiChildCursorKey(children[next])),
   );
-  return collectionResult(collectionText("Wiki", envelope), {
+  return result(collectionText("Wiki", envelope), {
     action: params.action,
     collection: "wiki",
     items: envelope.items,
@@ -1060,10 +1060,6 @@ async function readOptionalDocument(
   }
 }
 
-function collectionLimit(limit: number | undefined): number {
-  return Math.min(limit ?? DEFAULT_COLLECTION_LIMIT, MAX_COLLECTION_LIMIT);
-}
-
 function requireInboxKind(kind: NotesParams["kind"]): InboxItemKind {
   if (kind === "note" || kind === "followup") return kind;
   throw new Error("notes inbox write requires kind note or followup");
@@ -1096,10 +1092,6 @@ function collectionText(
   return `${label} results:\n${JSON.stringify(envelope, null, 2)}`;
 }
 
-function collectionResult(text: string, details: NotesToolDetails) {
-  return result(text, details);
-}
-
 async function indexAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
   const index = validateIndex(await provider.index(signal));
   return result(index.text, { action: params.action, notes: index.entries });
@@ -1107,7 +1099,7 @@ async function indexAction(provider: NotesProvider, params: NotesParams, signal?
 
 async function listAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
   const prefix = params.prefix === undefined ? undefined : normalizePrefix(params.prefix);
-  const limit = Math.min(params.limit ?? MAX_DETAIL_ITEMS, MAX_DETAIL_ITEMS);
+  const limit = params.limit ?? MAX_DETAIL_ITEMS;
   const listed = validateListResult(
     await provider.list(
       { prefix, limit, ...(params.cursor === undefined ? {} : { cursor: params.cursor }) },
@@ -1654,22 +1646,8 @@ function conflict(notePath: string): NotesProviderError {
 function result(text: string, details: NotesToolDetails) {
   return {
     content: [{ type: "text" as const, text }],
-    details: boundDetails(details),
+    details,
   };
-}
-
-const DETAIL_LISTS = ["notes", "results", "items"] as const;
-
-function boundDetails(details: NotesToolDetails): NotesToolDetails {
-  const bounded: { [Key in (typeof DETAIL_LISTS)[number]]?: readonly unknown[] } = {};
-  let truncated = false;
-  for (const key of DETAIL_LISTS) {
-    const list = details[key];
-    if (list === undefined) continue;
-    bounded[key] = list.slice(0, MAX_DETAIL_ITEMS);
-    truncated ||= list.length > MAX_DETAIL_ITEMS;
-  }
-  return { ...details, ...bounded, ...(truncated ? { truncated: true } : {}) };
 }
 
 function formatDocument(path: string, revision: string, content: string): string {

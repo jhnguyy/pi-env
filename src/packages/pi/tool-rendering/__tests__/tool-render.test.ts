@@ -11,19 +11,18 @@ import {
 
 describe("shared compact tool rendering", () => {
   it("adds a marker only when text exceeds an explicit limit", () => {
-    expect(shortDescription("abcde", { limit: 5 })).toBe("abcde");
-    expect(shortDescription("abcdef", { limit: 5 })).toBe("abcde...");
+    expect(shortDescription("abcde", 5)).toBe("abcde");
+    expect(shortDescription("abcdef", 5)).toBe("abcde...");
   });
 
   it("removes control characters and normalizes whitespace in one-line previews", () => {
     const source = "first line\n  second\tline\u0000third";
-    expect(shortDescription(source, { oneLine: true })).toBe("first line second line third");
-    expect(shortDescription(source)).toBe(source);
+    expect(shortDescription(source)).toBe("first line second line third");
   });
 
   it("removes terminal sequences before it truncates a short description", () => {
     const styled = `\u001b[31m${"x".repeat(71)}\u001b[0m`;
-    expect(shortDescription(styled, { limit: 70 })).toBe(`${"x".repeat(70)}...`);
+    expect(shortDescription(styled, 70)).toBe(`${"x".repeat(70)}...`);
   });
 
   it("preserves separate lines within the viewport", () => {

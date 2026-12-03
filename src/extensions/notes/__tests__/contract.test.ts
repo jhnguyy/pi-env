@@ -80,6 +80,10 @@ describe("notes tool contract", () => {
     ).rejects.toThrow(
       "notes projects does not support action search; use one of: list, read, write",
     );
+    await expect(
+      contract.execute({ collection: "projects", action: "list", limit: 201 }, { cwd: "/repo" }),
+    ).rejects.toThrow("Invalid notes projects list arguments: limit");
+    expect(fake.list).not.toHaveBeenCalled();
     expect(fake.write).not.toHaveBeenCalled();
     expect(fake.search).not.toHaveBeenCalled();
   });

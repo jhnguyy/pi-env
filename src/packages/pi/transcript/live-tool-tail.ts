@@ -47,7 +47,7 @@ function outputTail(result: unknown): string {
 function codemodeStatus(source: string, result: unknown): ToolPreview | undefined {
   if (!isObject(result)) return;
   const lines = codemodeCalls(result.details).flatMap(({ status, name }) => {
-    const toolName = shortDescription(name, { oneLine: true });
+    const toolName = shortDescription(name);
     return toolName ? [`${statusMarker(status)} ${toolName}`] : [];
   });
   if (lines.length)
@@ -104,7 +104,7 @@ export class LiveToolTail {
     if (text === previews.get(toolCallId)?.text && this.inlineOwner !== undefined) return;
     this.inlineOwner ??= { rootId: call.rootId, callId: toolCallId };
     const nested = call.rootId !== toolCallId;
-    const label = nested ? `Running · ${shortDescription(toolName, { oneLine: true })}` : "Running";
+    const label = nested ? `Running · ${shortDescription(toolName)}` : "Running";
     previews.delete(toolCallId);
     previews.set(toolCallId, { source: toolCallId, label, text });
     // Pi repaints direct updates itself, but a nested call has no transcript row.
