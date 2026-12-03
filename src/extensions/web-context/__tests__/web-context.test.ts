@@ -9,13 +9,37 @@ import {
   WebFetchMode,
   fetchWebText,
   fetchWebTextEffect,
-  parseWebUrl,
   type WebFetch,
 } from "../contract";
 const mockTheme = {
   fg: (_color: string, text: string) => text,
   bold: (text: string) => text,
 };
+
+function stalledResponse() {
+  let bodyStarted!: () => void;
+  const started = new Promise<void>((resolve) => {
+    bodyStarted = resolve;
+  });
+  let bodyCancelled!: () => void;
+  const cancelled = new Promise<void>((resolve) => {
+    bodyCancelled = resolve;
+  });
+  const body = new ReadableStream<Uint8Array>(
+    {
+      pull() {
+        bodyStarted();
+      },
+      async cancel() {
+        await Promise.resolve();
+        bodyCancelled();
+      },
+    },
+    { highWaterMark: 0 },
+  );
+  const response = new Response(body);
+  return { body, started, cancelled, fetch: async () => response };
+}
 
 function registeredWebFetchTool() {
   const registerTool = vi.fn();
@@ -165,10 +189,6 @@ describe("web fetch", () => {
     }
   });
 
-  it("rejects non-web protocols", () => {
-    expect(() => parseWebUrl("file:///tmp/example.html")).toThrow("Unsupported URL protocol");
-  });
-
   it("extracts compact text from HTML by default", async () => {
     const injectedFetch: WebFetch = async () =>
       new Response(
@@ -198,11 +218,13 @@ describe("web fetch", () => {
     expect(result.text).toBe("missing");
   });
 
-  it("returns typed URL failures through the Effect seam", async () => {
+  it("rejects unsupported URLs before calling the transport", async () => {
+    const fetch = vi.fn();
     const result = await Effect.runPromise(
-      Effect.result(fetchWebTextEffect("file:///tmp/example.html", {}, { fetch: vi.fn() })),
+      Effect.result(fetchWebTextEffect("file:///tmp/example.html", {}, { fetch })),
     );
 
+    expect(fetch).not.toHaveBeenCalled();
     expect(result._tag).toBe("Failure");
     if (result._tag === "Failure") {
       expect(result.failure._tag).toBe("WebFetchFailure");
@@ -293,36 +315,8 @@ describe("web fetch", () => {
     [false, "false"],
   ])("cancels a response body stream with reason %s after headers", async (reason, message) => {
     const controller = new AbortController();
-    let bodyStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      bodyStarted = resolve;
-    });
-    let bodyCancelled!: () => void;
-    const cancelled = new Promise<void>((resolve) => {
-      bodyCancelled = resolve;
-    });
-    const body = new ReadableStream<Uint8Array>(
-      {
-        pull() {
-          bodyStarted();
-        },
-        async cancel() {
-          await Promise.resolve();
-          bodyCancelled();
-        },
-      },
-      { highWaterMark: 0 },
-    );
-    const response = new Response(body);
-    const injectedFetch: WebFetch = async () => response;
-    const promise = fetchWebText(
-      "https://example.com",
-      {},
-      {
-        fetch: injectedFetch,
-        signal: controller.signal,
-      },
-    );
+    const { body, started, cancelled, fetch } = stalledResponse();
+    const promise = fetchWebText("https://example.com", {}, { fetch, signal: controller.signal });
     promise.catch(() => undefined);
 
     await started;
@@ -337,31 +331,8 @@ describe("web fetch", () => {
   });
 
   it("cancels a response body stream on direct Effect interruption after headers", async () => {
-    let bodyStarted!: () => void;
-    const started = new Promise<void>((resolve) => {
-      bodyStarted = resolve;
-    });
-    let bodyCancelled!: () => void;
-    const cancelled = new Promise<void>((resolve) => {
-      bodyCancelled = resolve;
-    });
-    const body = new ReadableStream<Uint8Array>(
-      {
-        pull() {
-          bodyStarted();
-        },
-        async cancel() {
-          await Promise.resolve();
-          bodyCancelled();
-        },
-      },
-      { highWaterMark: 0 },
-    );
-    const response = new Response(body);
-    const injectedFetch: WebFetch = async () => response;
-    const fiber = Effect.runFork(
-      fetchWebTextEffect("https://example.com", {}, { fetch: injectedFetch }),
-    );
+    const { body, started, cancelled, fetch } = stalledResponse();
+    const fiber = Effect.runFork(fetchWebTextEffect("https://example.com", {}, { fetch }));
 
     await started;
     await Effect.runPromise(Fiber.interrupt(fiber));

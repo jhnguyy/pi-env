@@ -91,30 +91,6 @@ function webFetchFailure(kind: WebFetchFailureKind, url: string, cause: unknown)
   return new WebFetchFailure({ kind, url, message: `${label}: ${errorMessage(cause)}`, cause });
 }
 
-function combinedAbortSignal(
-  effectSignal: AbortSignal,
-  callerSignal?: AbortSignal,
-): { signal: AbortSignal; cleanup: () => void } {
-  if (!callerSignal) return { signal: effectSignal, cleanup: () => undefined };
-  const controller = new AbortController();
-  const abort = (signal: AbortSignal) => {
-    if (!controller.signal.aborted) controller.abort(signal.reason);
-  };
-  const onEffectAbort = () => abort(effectSignal);
-  const onCallerAbort = () => abort(callerSignal);
-  if (effectSignal.aborted) abort(effectSignal);
-  else effectSignal.addEventListener("abort", onEffectAbort, { once: true });
-  if (callerSignal.aborted) abort(callerSignal);
-  else callerSignal.addEventListener("abort", onCallerAbort, { once: true });
-  return {
-    signal: controller.signal,
-    cleanup: () => {
-      effectSignal.removeEventListener("abort", onEffectAbort);
-      callerSignal.removeEventListener("abort", onCallerAbort);
-    },
-  };
-}
-
 async function readResponseBytes(
   response: WebFetchResponse,
   signal: AbortSignal,
@@ -167,30 +143,21 @@ export function fetchWebTextEffect(
       catch: (cause) => webFetchFailure(WebFetchFailureKind.Url, rawUrl, cause),
     });
     const response = yield* Effect.tryPromise({
-      try: async (effectSignal) => {
-        const { signal, cleanup } = combinedAbortSignal(effectSignal, callerSignal);
-        try {
-          return await fetch(url, {
-            redirect: "follow",
-            signal,
-            headers: { accept: webFetchAcceptHeader },
-          });
-        } finally {
-          cleanup();
-        }
-      },
+      try: (effectSignal) =>
+        fetch(url, {
+          redirect: "follow",
+          signal: callerSignal ? AbortSignal.any([effectSignal, callerSignal]) : effectSignal,
+          headers: { accept: webFetchAcceptHeader },
+        }),
       catch: (cause) => webFetchFailure(WebFetchFailureKind.Request, url.toString(), cause),
     });
     const contentType = response.headers.get("content-type");
     const bytes = yield* Effect.tryPromise({
-      try: async (effectSignal) => {
-        const { signal, cleanup } = combinedAbortSignal(effectSignal, callerSignal);
-        try {
-          return await readResponseBytes(response, signal);
-        } finally {
-          cleanup();
-        }
-      },
+      try: (effectSignal) =>
+        readResponseBytes(
+          response,
+          callerSignal ? AbortSignal.any([effectSignal, callerSignal]) : effectSignal,
+        ),
       catch: (cause) => webFetchFailure(WebFetchFailureKind.Body, url.toString(), cause),
     });
     const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
