@@ -4,12 +4,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import type { Usage } from "@earendil-works/pi-ai";
-import {
-  CHILD_USAGE_ENTRY_TYPE,
-  SubagentUsageAccounting,
-  usageFromEntries,
-  type ChildUsageSnapshot,
-} from "../usage-accounting";
+import { CHILD_USAGE_ENTRY_TYPE, SubagentUsageAccounting } from "../usage-accounting";
 
 function nativeUsage(n: number): Usage {
   return {
@@ -56,11 +51,19 @@ describe("native parent child-usage accounting", () => {
   });
 
   function accounting(manager = parent) {
-    const ledger = new SubagentUsageAccounting((type, data) => {
-      manager.appendCustomEntry(type, data);
+    const ledger = new SubagentUsageAccounting({
+      appendEntry: (type, data) => {
+        manager.appendCustomEntry(type, data);
+      },
+      appendUsage: ({ kind, provider, model, usage, note }) => {
+        manager.appendUsage(kind, provider, model, usage, note);
+      },
     });
     const report = ledger.start(manager);
-    return { ledger, report };
+    return {
+      ledger,
+      report: (child: SessionManager) => report(reference(child), child.getEntries()),
+    };
   }
 
   function child(n = 2): SessionManager {
@@ -71,28 +74,41 @@ describe("native parent child-usage accounting", () => {
     return manager;
   }
 
-  function snapshot(manager: SessionManager): ChildUsageSnapshot {
+  function reference(manager: SessionManager) {
     return {
       childSessionId: manager.getSessionId(),
       name: "worker",
       sessionFile: manager.getSessionFile(),
-      usage: usageFromEntries(manager.getEntries()),
     };
   }
 
-  it("replaces cumulative child costs without charging repeated snapshots", () => {
+  it("bills child entries once, even when a batch is reported again", () => {
     assistant(parent, 1);
     const worker = child();
     const { ledger, report } = accounting();
-    report(snapshot(worker));
-    report(snapshot(worker));
+    report(worker);
+    report(worker);
     expect(ledger.summary().children.cost).toBe(2);
-    assistant(worker, 3);
-    report(snapshot(worker));
+    const branchedFrom = assistant(worker, 3);
+    worker.appendUsage("cache_warm", "fixture", "secondary-model", nativeUsage(4));
+    worker.branch(branchedFrom);
+    worker.appendCompaction("summary", null, 100, undefined, false, nativeUsage(5));
+    report(worker);
+    expect(
+      parent
+        .getEntries()
+        .filter((entry) => entry.type === "usage")
+        .map(({ provider, model, usage }) => [provider, model, usage.cost.total]),
+    ).toEqual([
+      ["fixture", "fixture", 2],
+      ["fixture", "fixture", 3],
+      ["fixture", "secondary-model", 4],
+      ["subagent", "unattributed", 5],
+    ]);
     expect(ledger.summary()).toMatchObject({
       parent: { cost: 1 },
-      children: { cost: 5 },
-      total: { cost: 6 },
+      children: { cost: 14, turns: 2 },
+      total: { cost: 15 },
       childCount: 1,
       unavailableChildren: [],
     });
@@ -102,7 +118,7 @@ describe("native parent child-usage accounting", () => {
     const first = assistant(parent, 1);
     const abandoned = assistant(parent, 2);
     const worker = child();
-    accounting().report(snapshot(worker));
+    accounting().report(worker);
     child(50); // An unregistered native session is not a delegated cost reference.
     parent.branch(first);
     parent.appendUsage("unknown-operation", "fixture", "fixture", nativeUsage(3));
@@ -133,8 +149,8 @@ describe("native parent child-usage accounting", () => {
   it("recovers the child/parent checkpoint gap through fresh native readers only at startup", () => {
     const worker = child();
     const { ledger, report } = accounting();
-    report(snapshot(worker));
-    assistant(worker, 3); // Child JSONL reached disk before the next parent checkpoint.
+    report(worker);
+    assistant(worker, 3); // Child JSONL reached disk before the next parent append.
     const childBytes = readFileSync(worker.getSessionFile()!, "utf8");
     expect(ledger.summary().children.cost).toBe(2);
     const freshParent = SessionManager.open(parent.getSessionFile()!);
@@ -150,7 +166,7 @@ describe("native parent child-usage accounting", () => {
     "never repairs a child file with a %s unterminated final line",
     (ending) => {
       const worker = child();
-      accounting().report(snapshot(worker));
+      accounting().report(worker);
       assistant(worker, 3);
       const file = worker.getSessionFile()!;
       const content =
@@ -163,6 +179,20 @@ describe("native parent child-usage accounting", () => {
       expect(summary.unavailableChildren).toHaveLength(ending === "valid" ? 0 : 1);
     },
   );
+
+  it("recovers legacy checkpoints without adding them to native billing", () => {
+    const worker = child();
+    parent.appendCustomEntry(CHILD_USAGE_ENTRY_TYPE, {
+      ...reference(worker),
+      version: 1,
+      parentSessionId: parent.getSessionId(),
+      usage: { input: 20, output: 4, cacheRead: 6, cacheWrite: 8, cost: 2, turns: 1 },
+    });
+    assistant(worker, 3);
+    const { ledger } = accounting();
+    expect(ledger.summary().children.cost).toBe(5);
+    expect(parent.getEntries().filter((entry) => entry.type === "usage")).toEqual([]);
+  });
 
   it("reports invalid checkpoint amounts as unavailable rather than silently dropping them", () => {
     parent.appendCustomEntry(CHILD_USAGE_ENTRY_TYPE, {
@@ -181,7 +211,7 @@ describe("native parent child-usage accounting", () => {
   it("keeps last known costs and explicitly reports missing saved child files", () => {
     const worker = child();
     const { report } = accounting();
-    report(snapshot(worker));
+    report(worker);
     rmSync(worker.getSessionFile()!);
     const { ledger } = accounting(SessionManager.open(parent.getSessionFile()!));
     expect(ledger.summary()).toMatchObject({
@@ -198,7 +228,7 @@ describe("native parent child-usage accounting", () => {
     (failure) => {
       const worker = child();
       const { report } = accounting();
-      report(snapshot(worker));
+      report(worker);
       const file = worker.getSessionFile()!;
       let bytes = readFileSync(file, "utf8");
       if (failure === "invalid") bytes = "not JSON\n";
@@ -228,7 +258,7 @@ describe("native parent child-usage accounting", () => {
 
   it("freezes recovered child costs in a fork created before the first usage query", () => {
     const worker = child();
-    accounting().report(snapshot(worker));
+    accounting().report(worker);
     assistant(worker, 3);
     const resumed = SessionManager.open(parent.getSessionFile()!);
     accounting(resumed);
@@ -252,19 +282,20 @@ describe("native parent child-usage accounting", () => {
   it("invalidates old reporters on successor sessions and same-identity resume generations", () => {
     const worker = child();
     const { ledger, report } = accounting();
-    report(snapshot(worker));
+    report(worker);
     const resumedReporter = ledger.start(parent);
-    report({ ...snapshot(worker), usage: { ...snapshot(worker).usage, cost: 99 } });
+    assistant(worker, 3);
+    report(worker);
     expect(ledger.summary().children.cost).toBe(2);
-    resumedReporter({ ...snapshot(worker), usage: { ...snapshot(worker).usage, cost: 3 } });
-    expect(ledger.summary().children.cost).toBe(3);
+    resumedReporter(reference(worker), worker.getEntries());
+    expect(ledger.summary().children.cost).toBe(5);
     parent.newSession(); // Native manager itself may change identity before start is emitted.
     const count = parent.getEntries().length;
-    resumedReporter(snapshot(worker));
+    resumedReporter(reference(worker), worker.getEntries());
     expect(parent.getEntries()).toHaveLength(count);
     ledger.start(parent);
-    report(snapshot(worker));
-    resumedReporter(snapshot(worker));
+    report(worker);
+    resumedReporter(reference(worker), worker.getEntries());
     expect(ledger.summary().childCount).toBe(0);
     expect(parent.getEntries()).toHaveLength(count);
   });
@@ -273,7 +304,7 @@ describe("native parent child-usage accounting", () => {
     parent = SessionManager.inMemory(root);
     const worker = child();
     const { ledger, report } = accounting();
-    report(snapshot(worker));
+    report(worker);
     rmSync(worker.getSessionFile()!);
     expect(accounting(parent).ledger.summary()).toEqual(ledger.summary());
     expect(ledger.summary()).toMatchObject({ children: { cost: 2 }, unavailableChildren: [] });

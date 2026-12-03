@@ -136,7 +136,25 @@ it("accounts for native children across transport, follow-ups, cancellation, evi
   await call({ action: "result", job_id: accepted.jobId });
   expectCosts(await usage(), 5.2, 4.5, 9.7);
   // The query snapshot precedes the parent\'s final 0.3-cost answer.
-  expect(parent.getSessionStats().cost).toBeCloseTo(5.5);
+  expect(parent.getSessionStats().cost).toBeCloseTo(10);
+  expect(fork.getSessionStats().cost).toBeCloseTo(3.25);
+  expect(
+    parent.sessionManager
+      .getEntries()
+      .filter((entry) => entry.type === "usage" && entry.usage.cost.total > 0),
+  ).toEqual([
+    expect.objectContaining({
+      provider: "usage-fixture",
+      model: "faux-1",
+      usage: expect.objectContaining({ cost: expect.objectContaining({ total: 1.25 }) }),
+    }),
+    expect.objectContaining({
+      usage: expect.objectContaining({ cost: expect.objectContaining({ total: 2.5 }) }),
+    }),
+    expect.objectContaining({
+      usage: expect.objectContaining({ cost: expect.objectContaining({ total: 0.75 }) }),
+    }),
+  ]);
 
   const file = parent.sessionManager.getSessionFile()!;
   await parent.extensionRunner?.emit({ type: "session_shutdown", reason: "reload" });
@@ -147,4 +165,5 @@ it("accounts for native children across transport, follow-ups, cancellation, evi
   expectCosts(restored, 5.7, 4.5, 10.2);
   expect(restored.childCount).toBe(2);
   expect(restored.unavailableChildren).toEqual([]);
+  expect(parent.getSessionStats().cost).toBeCloseTo(10.5);
 });

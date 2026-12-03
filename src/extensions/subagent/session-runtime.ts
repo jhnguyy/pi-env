@@ -123,10 +123,10 @@ export class SubagentSessionRuntime {
   private transitionTail: Promise<void> = Promise.resolve();
 
   constructor(
-    pi: Pick<ExtensionAPI, "appendEntry">,
+    pi: Pick<ExtensionAPI, "appendEntry" | "appendUsage">,
     private readonly dependencies: SubagentSessionRuntimeDependencies = {},
   ) {
-    this.accounting = new SubagentUsageAccounting((type, data) => pi.appendEntry(type, data));
+    this.accounting = new SubagentUsageAccounting(pi);
   }
 
   get state(): SubagentSessionStateValue {
@@ -347,7 +347,7 @@ export class SubagentSessionRuntime {
       return "No subagent usage recorded.";
     }
     const lines = [
-      `parent (native): ${formatUsageCompact(summary.parent)}`,
+      `parent (excluding child usage): ${formatUsageCompact(summary.parent)}`,
       `children (${summary.childCount}): ${formatUsageCompact(summary.children)}`,
       `total: ${formatUsageCompact(summary.total)}`,
     ];

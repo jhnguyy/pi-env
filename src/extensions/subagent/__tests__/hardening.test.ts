@@ -16,6 +16,7 @@ it.each(["deadline", "shutdown"] as const)(
     cleanup(() => rmSync(root, { recursive: true, force: true }));
     const runtime = new SessionRuntime.SubagentSessionRuntime({
       appendEntry: () => {},
+      appendUsage: () => {},
       events: { emit: () => {} },
     } as any);
     const operations: Promise<unknown>[] = [];

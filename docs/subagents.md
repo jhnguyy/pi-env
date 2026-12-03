@@ -26,6 +26,10 @@ Tree navigation cancels and awaits current jobs. Parent shutdown cancels and awa
 
 Cancellation and deadlines request abort and await known native work. They do not roll back earlier effects, guarantee that remote work stopped, or force an uncooperative tool to terminate. Failed jobs are not automatically restarted.
 
+## Usage
+
+Pi’s native session totals include model usage recorded by subagents. The `subagent` tool’s `usage` action shows parent and child usage separately. Older child-usage checkpoints remain visible in that breakdown but are not added to Pi’s native totals.
+
 ## Reopening saved sessions safely
 
 **Do not open a second transcript writer while the child still has a live owner.** Completion, idleness, or a cancellation request does not release ownership. After parent shutdown or retention eviction closes the owner, use `pi --session <exact-path>` to reopen its saved session.

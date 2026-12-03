@@ -52,7 +52,7 @@ describe("SubagentSessionRuntime telemetry lifecycle", () => {
 
   function makeRuntime() {
     const runtime = new SubagentSessionRuntime(
-      { appendEntry: () => {} },
+      { appendEntry: () => {}, appendUsage: () => {} },
       { telemetryRuntimeFactory },
     );
     testCleanup()(
