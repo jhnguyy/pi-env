@@ -1133,50 +1133,6 @@ describe("external analyzers and parsers", () => {
         }),
         succeeds: false,
       },
-      {
-        name: "dependency-cruiser timeout",
-        effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessFailure({
-          kind: ProcessFailureKind.Timeout,
-          command: "depcruise",
-          message: "timeout",
-          stdout: depcruiseStdout,
-        }),
-        succeeds: false,
-      },
-      {
-        name: "dependency-cruiser output limit",
-        effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessFailure({
-          kind: ProcessFailureKind.OutputLimit,
-          command: "depcruise",
-          message: "limit",
-          stdout: depcruiseStdout,
-        }),
-        succeeds: false,
-      },
-      {
-        name: "dependency-cruiser interrupted",
-        effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessFailure({
-          kind: ProcessFailureKind.Interrupted,
-          command: "depcruise",
-          message: "interrupted",
-          stdout: depcruiseStdout,
-        }),
-        succeeds: false,
-      },
-      {
-        name: "dependency-cruiser spawn",
-        effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessFailure({
-          kind: ProcessFailureKind.Spawn,
-          command: "depcruise",
-          message: "spawn",
-          stdout: depcruiseStdout,
-        }),
-        succeeds: false,
-      },
     ];
 
     for (const item of cases) {

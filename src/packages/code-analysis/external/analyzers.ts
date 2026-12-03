@@ -79,18 +79,6 @@ function processFailureMessage(cause: ProcessFailure): string {
   return `${cause.message}\nstderr: ${excerpt}`;
 }
 
-function recoverExpectedFindingsExit(analyzer: AnalyzerName, cause: ProcessFailure): boolean {
-  // Verified against local packages: oxlint/dist/cli.js sets exitCode=1 for
-  // lint findings; dependency-cruiser/src/report/json.mjs returns exitCode=0
-  // even when the JSON summary contains violations.
-  return (
-    analyzer === AnalyzerName.Eslint &&
-    cause.kind === ProcessFailureKind.Exit &&
-    cause.exitCode === 1 &&
-    Boolean(cause.stdout)
-  );
-}
-
 function argumentBatches(values: readonly string[], fixed: readonly string[]): string[][] {
   const baseBytes = fixed.reduce((total, value) => total + Buffer.byteLength(value) + 1, 0);
   const batches: string[][] = [];
@@ -156,16 +144,18 @@ export function eslintAnalyzerEffect(
         Effect.flatMap(({ stdout }) =>
           parseEffect(AnalyzerName.Eslint, "Oxlint", () => parseOxlintJson(stdout, cwd)),
         ),
-        Effect.catchTag("ProcessFailure", (cause) =>
-          recoverExpectedFindingsExit(AnalyzerName.Eslint, cause)
-            ? parseEffect(AnalyzerName.Eslint, "Oxlint", () => parseOxlintJson(cause.stdout!, cwd))
+        // Oxlint exits with 1 for lint findings, not just execution failures.
+        Effect.catchTag("ProcessFailure", (cause) => {
+          const { stdout } = cause;
+          return cause.kind === ProcessFailureKind.Exit && cause.exitCode === 1 && stdout
+            ? parseEffect(AnalyzerName.Eslint, "Oxlint", () => parseOxlintJson(stdout, cwd))
             : Effect.fail(
                 new AnalyzerRunError({
                   analyzer: AnalyzerName.Eslint,
                   message: processFailureMessage(cause),
                 }),
-              ),
-        ),
+              );
+        }),
       );
       findings.push(...parsed);
       yield* Effect.yieldNow;
@@ -209,16 +199,12 @@ export function dependencyAnalyzerEffect(
           ),
         ),
         Effect.catchTag("ProcessFailure", (cause) =>
-          recoverExpectedFindingsExit(AnalyzerName.Dependencies, cause)
-            ? parseEffect(AnalyzerName.Dependencies, "dependency-cruiser", () =>
-                parseDependencyCruiserJson(cause.stdout!),
-              )
-            : Effect.fail(
-                new AnalyzerRunError({
-                  analyzer: AnalyzerName.Dependencies,
-                  message: processFailureMessage(cause),
-                }),
-              ),
+          Effect.fail(
+            new AnalyzerRunError({
+              analyzer: AnalyzerName.Dependencies,
+              message: processFailureMessage(cause),
+            }),
+          ),
         ),
       );
       findings.push(...parsed);
