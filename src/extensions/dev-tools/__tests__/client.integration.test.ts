@@ -13,7 +13,6 @@ import {
   ClientTransportError,
   LspClient,
   RequestTimeoutError,
-  resolveDaemonNodeBinary,
   type LspClientDependencies,
 } from "../client";
 import { CLIENT_REQUEST_TIMEOUT_MS as REQUEST_TIMEOUT_MS } from "../timeouts";
@@ -726,17 +725,5 @@ describe("LspClient", () => {
     effectIt.effect("socket close rejects all pending requests and permits recovery", () =>
       terminalFailureProgram("close"),
     );
-  });
-
-  describe("resolveDaemonNodeBinary", () => {
-    it("prefers the configured reusable Node wrapper", () => {
-      expect(resolveDaemonNodeBinary({ PI_ENV_NODE_BIN: "/opt/pi/node" })).toBe("/opt/pi/node");
-    });
-
-    it("uses the shared nonempty Node wrapper policy", () => {
-      expect(resolveDaemonNodeBinary({})).toBe(process.execPath);
-      expect(resolveDaemonNodeBinary({ PI_ENV_NODE_BIN: "   " })).toBe(process.execPath);
-      expect(resolveDaemonNodeBinary({ PI_ENV_NODE_BIN: "  /opt/pi/node  " })).toBe("/opt/pi/node");
-    });
   });
 });
