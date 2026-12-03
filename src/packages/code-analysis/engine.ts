@@ -751,48 +751,22 @@ export function analyzeEffect(
       analysisRunAttributes(options),
       setupAnalysis(options, diagnostics, runId),
     );
-    if (!("scope" in plan)) {
-      let state = timing(
-        plan.state,
-        options.profile === true,
-        "totalMs",
-        plan.started,
-        runtime.now(),
-      );
-      state = snapshot(state, options.profile === true, "complete", runtime.memory());
-      const result = finalizeResult(state, options);
-      yield* recordDiagnostic(
-        diagnostics,
-        runtime,
-        runId,
-        AnalyzeDiagnosticEventType.RunCompleted,
-        {
-          outcome: result.summary.failures === 0 ? AnalyzeOutcome.Success : AnalyzeOutcome.Failure,
-          termination_reason: AnalyzeTerminationReason.Completed,
-          duration_ms: runtime.now() - runStarted,
-          finding_count: result.findings.length,
-          failure_count: result.summary.failures,
-        },
-      );
-      return result;
+    let state = plan.state;
+    const hasScope = "scope" in plan;
+    if (hasScope) {
+      state = yield* runCapabilityStages(options, plan, diagnostics, runId);
+      if (!state.stopped) state = yield* runBenchmarks(options, state);
     }
-    const afterExternal = yield* runCapabilityStages(options, plan, diagnostics, runId);
-    const afterBenchmarks = afterExternal.stopped
-      ? afterExternal
-      : yield* runBenchmarks(options, afterExternal);
-    let state = timing(
-      afterBenchmarks,
-      options.profile === true,
-      "totalMs",
-      plan.started,
-      runtime.now(),
-    );
+    state = timing(state, options.profile === true, "totalMs", plan.started, runtime.now());
     state = snapshot(state, options.profile === true, "complete", runtime.memory());
-    const result = yield* diagnostics.span(
-      AnalyzeSpanName.Result,
-      { finding_count: state.findings.length, failure_count: state.failures.length },
-      Effect.succeed(finalizeResult(state, options)),
-    );
+    const finalized = finalizeResult(state, options);
+    const result = hasScope
+      ? yield* diagnostics.span(
+          AnalyzeSpanName.Result,
+          { finding_count: state.findings.length, failure_count: state.failures.length },
+          Effect.succeed(finalized),
+        )
+      : finalized;
     yield* recordDiagnostic(diagnostics, runtime, runId, AnalyzeDiagnosticEventType.RunCompleted, {
       outcome: result.summary.failures === 0 ? AnalyzeOutcome.Success : AnalyzeOutcome.Failure,
       termination_reason: AnalyzeTerminationReason.Completed,
