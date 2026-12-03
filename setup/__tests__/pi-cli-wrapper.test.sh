@@ -44,36 +44,19 @@ console.log('stub pi', JSON.stringify(process.argv.slice(2)))
 JS
 }
 
-test_pi_cli_wrapper_uses_repo_locked_package() {
-  local tmp old_path
-  tmp="$(with_temp_dir)"
-  old_path="$PATH"
-
-  PI_ENV_CONFIG_MANAGED_BY_NIX=1
-  PI_ENV_NODE_BIN=$(node_bin)
-  create_stub_repo "$tmp"
-
-  run_pi_cli_setup
-
-  [ -x "$PI_BIN_DIR/pi" ] || fail "pi wrapper should be executable"
-  PI_PACKAGE_DIR="$tmp/missing/@earendil-works/pi-coding-agent" "$PI_BIN_DIR/pi" | grep -qF 'stub pi' || fail "wrapper should ignore stale invalid PI_PACKAGE_DIR and use repo package"
-
-  PATH="$old_path"
-  unset PI_ENV_CONFIG_MANAGED_BY_NIX PI_ENV_NODE_BIN
-}
-
-test_pi_cli_wrapper_uses_declared_package_entry() {
-  local tmp
+test_pi_cli_wrapper_launches_the_repo_package() {
+  local tmp output
   tmp="$(with_temp_dir)"
 
   PI_ENV_CONFIG_MANAGED_BY_NIX=1
   PI_ENV_NODE_BIN=$(node_bin)
   create_stub_repo "$tmp" "dist/bundle/cli.js"
-
   run_pi_cli_setup
 
-  [ -x "$PI_BIN_DIR/pi" ] || fail "pi wrapper should be executable"
-  PI_PACKAGE_DIR= "$PI_BIN_DIR/pi" | grep -qF 'stub pi' || fail "pi wrapper should execute the package-declared entrypoint"
+  output=$(PI_PACKAGE_DIR="$tmp/missing/@earendil-works/pi-coding-agent" \
+    "$PI_BIN_DIR/pi" --model "model with spaces" -- "prompt with spaces")
+  assert_eq "$output" 'stub pi ["--model","model with spaces","--","prompt with spaces"]' \
+    'wrapper uses the repo package entrypoint and preserves argument boundaries'
 
   unset PI_ENV_CONFIG_MANAGED_BY_NIX PI_ENV_NODE_BIN
 }
@@ -109,21 +92,6 @@ SH
 
   HOME="$old_home"
   unset PI_ENV_NODE_BIN
-}
-
-test_pi_cli_wrapper_passes_arguments_unchanged() {
-  local tmp output
-  tmp="$(with_temp_dir)"
-
-  PI_ENV_CONFIG_MANAGED_BY_NIX=1
-  PI_ENV_NODE_BIN=$(node_bin)
-  create_stub_repo "$tmp"
-  run_pi_cli_setup
-
-  output=$(PI_PACKAGE_DIR= "$PI_BIN_DIR/pi" --model "model with spaces" -- "prompt with spaces")
-  assert_eq "$output" 'stub pi ["--model","model with spaces","--","prompt with spaces"]' 'wrapper preserves argument boundaries'
-
-  unset PI_ENV_CONFIG_MANAGED_BY_NIX PI_ENV_NODE_BIN
 }
 
 test_pi_cli_wrapper_skips_write_when_managed_by_nix() {
@@ -170,10 +138,8 @@ exit 0'
   unset PI_ENV_NODE_BIN PI_ENV_TEST_NODE_BIN
 )
 
-test_pi_cli_wrapper_uses_repo_locked_package
-test_pi_cli_wrapper_uses_declared_package_entry
+test_pi_cli_wrapper_launches_the_repo_package
 test_pi_cli_wrapper_pins_configured_node
-test_pi_cli_wrapper_passes_arguments_unchanged
 test_pi_cli_wrapper_skips_write_when_managed_by_nix
 test_pi_cli_wrapper_adds_path_profile_when_portable
 test_pi_cli_wrapper_adds_path_profile_when_portable local-nix
