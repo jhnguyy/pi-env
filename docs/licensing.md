@@ -32,7 +32,7 @@ Review and update the policy only after you verify the new upstream terms and no
 
 ## Container artifact
 
-The image stores JavaScript notices, required source references, and the Node.js license in `/opt/pi-env/THIRD_PARTY_LICENSES`.
+The image stores JavaScript notices, required source references, and the Node.js license in `/opt/pi-env/THIRD_PARTY_LICENSES`. Image verification checks that the shipped Node.js license matches the Nix-provided notice byte for byte. The JavaScript dependency policy check still runs separately; it does not compare the shipped JavaScript bundle against a regenerated bundle.
 
 ## Nix outputs
 

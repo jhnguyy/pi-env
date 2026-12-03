@@ -17,8 +17,7 @@ USER 1000:1000
 
 RUN --mount=type=cache,target=/home/agent/.local/share/nub/store,uid=1000,gid=1000 \
   nub ci \
-  && nub run licenses:generate \
-    --system-license node-LICENSE.txt=/usr/share/licenses/nodejs/LICENSE
+  && nub run licenses:generate --image
 
 FROM ${COMPONENTS_IMAGE} AS package
 # Qualification-only compiler binaries and build metadata are not distributed.

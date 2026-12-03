@@ -20,6 +20,7 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 const SPDX_OPERATOR = new Set(["AND", "OR", "WITH"]);
 const scriptPath = fileURLToPath(import.meta.url);
 const defaultRepoRoot = dirname(dirname(scriptPath));
+const BUNDLE_DIRECTORY = "THIRD_PARTY_LICENSES";
 const LEGAL_FILE_PATTERN = /^(?:(?:licen[cs]e|copying|notice)(?:$|[._ -])|third[-_ ]?party)/i;
 const LICENSE_FILE_PATTERN = /^(?:licen[cs]e|copying)(?:$|[._ -])/i;
 const NOTICE_FILE_PATTERN = /^(?:notice(?:$|[._ -])|third[-_ ]?party)/i;
@@ -500,11 +501,47 @@ function copySystemLicenses(outputPath, systemLicenses) {
   for (const entry of systemLicenses) copyFileSync(entry.path, join(systemPath, entry.name));
 }
 
+export function imageLicenseBundleOptions(repoRoot, systemRoot = "/") {
+  return {
+    repoRoot,
+    outputPath: join(repoRoot, BUNDLE_DIRECTORY),
+    systemLicenses: [
+      { name: "node-LICENSE.txt", path: join(systemRoot, "usr/share/licenses/nodejs/LICENSE") },
+    ],
+  };
+}
+
+export function imageLicenseBundleIssues(repoRoot, systemRoot) {
+  const { outputPath, systemLicenses } = imageLicenseBundleOptions(repoRoot, systemRoot);
+  const systemFiles = systemLicenses.map(({ name, path }) => ({
+    shipped: join(outputPath, "system", name),
+    source: path,
+  }));
+  const requiredFiles = [
+    join(outputPath, "manifest.json"),
+    join(outputPath, "THIRD_PARTY_NOTICES.md"),
+    join(outputPath, "SOURCE_CODE.md"),
+    ...systemFiles.map(({ shipped }) => shipped),
+  ];
+  const issues = requiredFiles.flatMap((path) =>
+    !existsSync(path) || !statSync(path).isFile()
+      ? [`required image file is missing: ${relative(repoRoot, path)}`]
+      : [],
+  );
+  if (issues.length > 0) return issues;
+
+  return systemFiles.flatMap(({ shipped, source }) =>
+    readFileSync(shipped).equals(readFileSync(source))
+      ? []
+      : [`shipped license does not match ${source}: ${relative(repoRoot, shipped)}`],
+  );
+}
+
 export function generateLicenseBundle({
   repoRoot = defaultRepoRoot,
   nodeModulesPath = join(repoRoot, "node_modules"),
   packageRoots = [],
-  outputPath = join(repoRoot, "THIRD_PARTY_LICENSES"),
+  outputPath = join(repoRoot, BUNDLE_DIRECTORY),
   policyPath = join(repoRoot, "compliance", "license-policy.json"),
   systemLicenses = [],
 } = {}) {
@@ -566,10 +603,15 @@ function parseArgs(args) {
     systemLicenses: [],
     check: false,
   };
+  let image = false;
   for (let index = 0; index < args.length; index += 1) {
     const arg = args[index];
     if (arg === "--check") {
       options.check = true;
+      continue;
+    }
+    if (arg === "--image") {
+      image = true;
       continue;
     }
     index += 1;
@@ -583,9 +625,16 @@ function parseArgs(args) {
       options[field] = resolve(value);
     }
   }
-  options.nodeModulesPath ??= join(options.repoRoot, "node_modules");
-  options.policyPath ??= join(options.repoRoot, "compliance", "license-policy.json");
-  options.outputPath ??= join(options.repoRoot, "THIRD_PARTY_LICENSES");
+  if (image) {
+    if (options.systemLicenses.length > 0) {
+      throw new Error(
+        "--image supplies system licenses and cannot be combined with --system-license",
+      );
+    }
+    const profile = imageLicenseBundleOptions(options.repoRoot);
+    options.outputPath ??= profile.outputPath;
+    options.systemLicenses = profile.systemLicenses;
+  }
   return options;
 }
 
@@ -594,7 +643,7 @@ function main() {
   let checkDirectory;
   if (options.check) {
     checkDirectory = mkdtempSync(join(tmpdir(), "pi-env-license-check-"));
-    options.outputPath = join(checkDirectory, "THIRD_PARTY_LICENSES");
+    options.outputPath = join(checkDirectory, BUNDLE_DIRECTORY);
   }
   try {
     const manifest = generateLicenseBundle(options);

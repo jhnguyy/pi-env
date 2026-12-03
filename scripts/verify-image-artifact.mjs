@@ -1,25 +1,10 @@
 #!/usr/bin/env node
 import { spawnSync } from "node:child_process";
-import { accessSync, constants, existsSync, statSync } from "node:fs";
+import { accessSync, constants, existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
-
-const REQUIRED_FILES = [
-  "THIRD_PARTY_LICENSES/manifest.json",
-  "THIRD_PARTY_LICENSES/THIRD_PARTY_NOTICES.md",
-  "THIRD_PARTY_LICENSES/SOURCE_CODE.md",
-  "THIRD_PARTY_LICENSES/system/node-LICENSE.txt",
-];
-
-function requiredOutputIssues(root) {
-  return REQUIRED_FILES.flatMap((path) => {
-    const absolutePath = join(root, path);
-    return !existsSync(absolutePath) || !statSync(absolutePath).isFile()
-      ? [`required image file is missing: ${path}`]
-      : [];
-  });
-}
+import { imageLicenseBundleIssues } from "./generate-license-bundle.mjs";
 
 function run(command, args, label, cwd) {
   const result = spawnSync(command, args, { cwd, encoding: "utf8", stdio: "inherit" });
@@ -30,7 +15,7 @@ function run(command, args, label, cwd) {
 }
 
 export function verifyImageArtifact(root) {
-  const issues = requiredOutputIssues(root);
+  const issues = imageLicenseBundleIssues(root);
   if (process.getuid?.() === 0) issues.push("image must run as a non-root user");
   if (existsSync(join(root, ".git"))) issues.push("image must not distribute Git metadata");
   if (issues.length > 0) throw new Error(issues.join("\n"));
@@ -40,12 +25,7 @@ export function verifyImageArtifact(root) {
   run("nub", ["--version"], "Nub check");
   run(
     process.execPath,
-    [
-      join(root, "scripts", "generate-license-bundle.mjs"),
-      "--check",
-      "--system-license",
-      "node-LICENSE.txt=/usr/share/licenses/nodejs/LICENSE",
-    ],
+    [join(root, "scripts", "generate-license-bundle.mjs"), "--check", "--image"],
     "Image license compliance check",
   );
   run("nub", ["run", "verify:install"], "Image install readiness check", root);

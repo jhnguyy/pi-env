@@ -10,7 +10,11 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join, relative } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { generateLicenseBundle } from "../generate-license-bundle.mjs";
+import {
+  generateLicenseBundle,
+  imageLicenseBundleIssues,
+  imageLicenseBundleOptions,
+} from "../generate-license-bundle.mjs";
 
 const temporaryDirectories = [];
 
@@ -105,6 +109,34 @@ afterEach(() => {
   for (const path of temporaryDirectories.splice(0)) {
     rmSync(path, { recursive: true, force: true });
   }
+});
+
+it("rejects a corrupted shipped Node.js license even when all bundle files are present", () => {
+  const repoRoot = temporaryDirectory();
+  const systemRoot = join(repoRoot, "nix-root");
+  const notice = Buffer.from([0x4e, 0xff, 0x0a]);
+  write(join(systemRoot, "usr/share/licenses/nodejs/LICENSE"), notice);
+  addPackage(repoRoot, { name: "installed-package" });
+
+  generateLicenseBundle({
+    ...imageLicenseBundleOptions(repoRoot, systemRoot),
+    policyPath: writePolicy(repoRoot),
+  });
+
+  const shipped = "THIRD_PARTY_LICENSES/system/node-LICENSE.txt";
+  const shippedPath = join(repoRoot, shipped);
+  expect(readFileSync(shippedPath)).toEqual(notice);
+  expect(imageLicenseBundleIssues(repoRoot, systemRoot)).toEqual([]);
+
+  // These distinct bytes decode to the same UTF-8 replacement character.
+  const corrupted = Buffer.from([0x4e, 0xfe, 0x0a]);
+  writeFileSync(shippedPath, corrupted);
+  expect(imageLicenseBundleIssues(repoRoot, systemRoot)).toEqual([
+    expect.stringMatching(
+      /shipped license does not match .*THIRD_PARTY_LICENSES\/system\/node-LICENSE\.txt/,
+    ),
+  ]);
+  expect(readFileSync(shippedPath)).toEqual(corrupted);
 });
 
 describe("license bundle generation", () => {
