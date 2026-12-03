@@ -1,14 +1,8 @@
-import { it } from "@effect/vitest";
-import { Effect } from "effect";
-import { describe, expect, it as vitestIt } from "vitest";
-import {
-  decodeAgentSettingsSnapshotEffect,
-  readOptionalAgentSettings,
-  type AgentSettingsEnv,
-} from "../agent-settings";
-import { loadSettingsSnapshotEffect } from "../settings";
+import { describe, expect, it } from "vitest";
+import { readModelAnnotations } from "../agent-settings";
+import type { SettingsEnv } from "../settings";
 
-function envWith(files: Record<string, string>, onRead?: (path: string) => void): AgentSettingsEnv {
+function envWith(files: Record<string, string>, onRead?: (path: string) => void): SettingsEnv {
   return {
     globalSettingsPath: () => "/global/settings.json",
     projectSettingsPath: () => "/repo/.pi/settings.json",
@@ -20,65 +14,45 @@ function envWith(files: Record<string, string>, onRead?: (path: string) => void)
   };
 }
 
-describe("agent settings", () => {
-  vitestIt("loads agent settings with project precedence", () => {
-    const settings = readOptionalAgentSettings(
-      envWith({
-        "/global/settings.json": JSON.stringify({
-          modelAnnotations: { "provider/model": ["preferred"] },
-          extensions: ["global-extension"],
-        }),
-        "/repo/.pi/settings.json": JSON.stringify({ extensions: ["web-context"] }),
-      }),
-      "/repo",
-    );
-
-    expect(settings).toEqual({
-      modelAnnotations: { "provider/model": ["preferred"] },
-      extensions: ["web-context"],
-    });
-  });
-
-  vitestIt("distinguishes both-missing from existing-empty for optional settings", () => {
-    expect(readOptionalAgentSettings(envWith({}), "/repo")).toBeNull();
-    expect(readOptionalAgentSettings(envWith({ "/global/settings.json": "{}" }), "/repo")).toEqual(
-      {},
-    );
-  });
-
-  vitestIt("keeps malformed settings optional at extension call sites", () => {
-    expect(
-      readOptionalAgentSettings(envWith({ "/global/settings.json": "not json" }), "/repo"),
-    ).toBeNull();
-  });
-
-  it.effect("attributes invalid agent fields to the overlaid settings paths", () =>
-    Effect.gen(function* () {
-      const invalidSnapshot = yield* loadSettingsSnapshotEffect(
-        "/repo",
-        envWith({
-          "/global/settings.json": JSON.stringify({ modelAnnotations: { "test/model": [123] } }),
-        }),
-      );
-      const invalid = yield* Effect.result(decodeAgentSettingsSnapshotEffect(invalidSnapshot));
-      expect(invalid._tag).toBe("Failure");
-      if (invalid._tag === "Failure")
-        expect(invalid.failure).toMatchObject({
-          _tag: "SettingsDecodeError",
-          source: "overlay",
-          paths: { global: "/global/settings.json", project: "/repo/.pi/settings.json" },
-        });
-    }),
-  );
-
-  vitestIt("loads optional settings with one snapshot and no duplicate reads", () => {
+describe("model annotations", () => {
+  it("uses shallow project precedence and reads each file once", () => {
     const reads: string[] = [];
-    const settings = readOptionalAgentSettings(
-      envWith({ "/global/settings.json": "{}" }, (path) => reads.push(path)),
+    const annotations = readModelAnnotations(
       "/repo",
+      envWith(
+        {
+          "/global/settings.json": JSON.stringify({
+            modelAnnotations: { "provider/model": ["global"], "provider/other": ["global only"] },
+            extensions: ["global-extension"],
+          }),
+          "/repo/.pi/settings.json": JSON.stringify({
+            modelAnnotations: { "provider/model": ["project"] },
+          }),
+        },
+        (path) => reads.push(path),
+      ),
     );
-
-    expect(settings).toEqual({});
+    expect(annotations).toEqual({ "provider/model": ["project"] });
     expect(reads).toEqual(["/global/settings.json", "/repo/.pi/settings.json"]);
+  });
+
+  it.each([
+    { scenario: "missing files", content: undefined },
+    { scenario: "malformed settings JSON", content: "not json" },
+    {
+      scenario: "invalid annotations",
+      content: JSON.stringify({ modelAnnotations: { "test/model": [123] } }),
+    },
+    {
+      scenario: "invalid extension settings",
+      content: JSON.stringify({
+        modelAnnotations: { "test/model": ["preferred"] },
+        extensions: 1,
+      }),
+    },
+  ])("returns no annotations for $scenario", ({ content }) => {
+    const files: Record<string, string> =
+      content === undefined ? {} : { "/global/settings.json": content };
+    expect(readModelAnnotations("/repo", envWith(files))).toEqual({});
   });
 });

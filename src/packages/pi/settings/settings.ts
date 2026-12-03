@@ -29,7 +29,6 @@ export interface SettingsSnapshot {
   readonly paths: { readonly global: string; readonly project: string };
   readonly global: SettingsBlock;
   readonly project: SettingsBlock;
-  readonly exists: { readonly global: boolean; readonly project: boolean };
   readonly merged: SettingsBlock;
 }
 
@@ -76,23 +75,9 @@ export function loadSettingsSnapshotEffect(
 ): Effect.Effect<SettingsSnapshot, SettingsError> {
   return Effect.gen(function* () {
     const paths = settingsPaths(cwd, env);
-    const globalSettings = yield* readSettingsDocumentEffect(
-      paths.global,
-      SettingsSource.Global,
-      env,
-    );
-    const projectSettings = yield* readSettingsDocumentEffect(
-      paths.project,
-      SettingsSource.Project,
-      env,
-    );
-    return {
-      paths,
-      global: globalSettings.document,
-      project: projectSettings.document,
-      exists: { global: globalSettings.exists, project: projectSettings.exists },
-      merged: { ...globalSettings.document, ...projectSettings.document },
-    };
+    const global = yield* readSettingsDocumentEffect(paths.global, SettingsSource.Global, env);
+    const project = yield* readSettingsDocumentEffect(paths.project, SettingsSource.Project, env);
+    return { paths, global, project, merged: { ...global, ...project } };
   });
 }
 
@@ -201,7 +186,7 @@ export const updateGlobalSettingsBlockEffect = Effect.fnUntraced(function* (
     },
     catch: failure,
   });
-  const { document } = yield* readSettingsDocumentEffect(path, SettingsSource.Global, env);
+  const document = yield* readSettingsDocumentEffect(path, SettingsSource.Global, env);
   if (key in document && !isObject(document[key])) {
     return yield* new SettingsDecodeError({
       source: SettingsSource.Global,
@@ -259,16 +244,9 @@ function readSettingsDocumentEffect(
   path: string,
   source: SettingsSource,
   env: SettingsEnv,
-): Effect.Effect<{ document: SettingsBlock; exists: boolean }, SettingsError> {
-  return Effect.flatMap(
-    readOptionalFileEffect(path, source, env),
-    (content): Effect.Effect<{ document: SettingsBlock; exists: boolean }, SettingsDecodeError> => {
-      if (content === null) return Effect.succeed({ document: {}, exists: false });
-      return Effect.map(decodeJsonObjectEffect(content, path, source), (document) => ({
-        document,
-        exists: true,
-      }));
-    },
+): Effect.Effect<SettingsBlock, SettingsError> {
+  return Effect.flatMap(readOptionalFileEffect(path, source, env), (content) =>
+    content === null ? Effect.succeed({}) : decodeJsonObjectEffect(content, path, source),
   );
 }
 

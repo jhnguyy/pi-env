@@ -1,55 +1,21 @@
 import { Effect, Schema } from "effect";
-import {
-  SettingsDecodeError,
-  SettingsSource,
-  defaultSettingsEnv,
-  loadSettingsSnapshotEffect,
-  type SettingsEnv,
-  type SettingsSnapshot,
-} from "./settings";
+import { defaultSettingsEnv, loadSettingsSnapshotEffect, type SettingsEnv } from "./settings";
 
 const StringArraySchema = Schema.mutable(Schema.Array(Schema.String));
-
-export const AgentSettingsSchema = Schema.Struct({
+const AgentSettingsSchema = Schema.Struct({
   modelAnnotations: Schema.optionalKey(Schema.Record(Schema.String, StringArraySchema)),
   extensions: Schema.optionalKey(StringArraySchema),
 });
 
-export type AgentSettings = typeof AgentSettingsSchema.Type;
-export type AgentSettingsEnv = SettingsEnv;
-
-function readOptionalAgentSettingsEffect(
-  env: AgentSettingsEnv = defaultSettingsEnv,
+export function readModelAnnotations(
   cwd = process.cwd(),
-): Effect.Effect<AgentSettings | null> {
-  return Effect.orElseSucceed(
-    Effect.flatMap(loadSettingsSnapshotEffect(cwd, env), (snapshot) => {
-      if (!snapshot.exists.global && !snapshot.exists.project) return Effect.succeed(null);
-      return decodeAgentSettingsSnapshotEffect(snapshot);
-    }),
-    () => null,
-  );
-}
-
-export function readOptionalAgentSettings(
-  env: AgentSettingsEnv = defaultSettingsEnv,
-  cwd = process.cwd(),
-): AgentSettings | null {
-  return Effect.runSync(readOptionalAgentSettingsEffect(env, cwd));
-}
-
-export function decodeAgentSettingsSnapshotEffect(
-  snapshot: SettingsSnapshot,
-): Effect.Effect<AgentSettings, SettingsDecodeError> {
-  return Schema.decodeUnknownEffect(AgentSettingsSchema)(snapshot.merged).pipe(
-    Effect.mapError(
-      (cause) =>
-        new SettingsDecodeError({
-          source: SettingsSource.Overlay,
-          path: `${snapshot.paths.global} + ${snapshot.paths.project}`,
-          paths: snapshot.paths,
-          cause,
-        }),
+  env: SettingsEnv = defaultSettingsEnv,
+): Record<string, string[]> {
+  return Effect.runSync(
+    loadSettingsSnapshotEffect(cwd, env).pipe(
+      Effect.flatMap(({ merged }) => Schema.decodeUnknownEffect(AgentSettingsSchema)(merged)),
+      Effect.map(({ modelAnnotations }) => modelAnnotations ?? {}),
+      Effect.orElseSucceed(() => ({})),
     ),
   );
 }

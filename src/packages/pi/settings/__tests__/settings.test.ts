@@ -29,7 +29,6 @@ describe("settings boundary", () => {
       const snapshot = yield* loadSettingsSnapshotEffect("/repo", envWith({}));
       const block = yield* readSettingsBlockEffect("tool", "/repo", envWith({}));
 
-      expect(snapshot.exists).toEqual({ global: false, project: false });
       expect(snapshot.merged).toEqual({});
       expect(block).toEqual({});
     }),
