@@ -1,0 +1,23 @@
+import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { Schema } from "effect";
+import { decodeSettingsBlockSync } from "../../packages/pi/settings/settings";
+import { bindIdleCompaction, type IdleCompactionSettings } from "./idle-compaction";
+
+const DEFAULT_MIN_CONTEXT_TOKENS = 50_000;
+
+const Settings = Schema.Struct({
+  enabled: Schema.optionalKey(Schema.Boolean),
+  minContextTokens: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0)))),
+});
+
+function readSettings(cwd: string): IdleCompactionSettings {
+  const settings = decodeSettingsBlockSync("idleCompaction", Settings, cwd);
+  return {
+    enabled: settings.enabled ?? false,
+    minContextTokens: settings.minContextTokens ?? DEFAULT_MIN_CONTEXT_TOKENS,
+  };
+}
+
+export default function (pi: ExtensionAPI): void {
+  bindIdleCompaction(pi, { settings: readSettings, now: Date.now });
+}
