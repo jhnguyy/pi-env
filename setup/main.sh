@@ -20,14 +20,10 @@ source "$SETUP_DIR/install.sh"
 # shellcheck source=setup/configure.sh
 source "$SETUP_DIR/configure.sh"
 
-setup_runtime() {
-  setup_install_runtime
-}
-
 main() {
   setup_check_prerequisites
-  setup_runtime
-  setup_configure_all
+  setup_install_runtime
+  setup_run_configure all
   setup_print_done
 }
 

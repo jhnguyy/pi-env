@@ -35,8 +35,3 @@ pi_env_select_node_bin() {
   echo "pi-env: provision the Nix toolchain or use Nub's Node manager, then rerun setup." >&2
   return 127
 }
-
-pi_env_exec_node() {
-  node_bin="$(pi_env_select_node_bin "${PI_ENV_REPO:-$(pwd)}")" || return $?
-  exec "$node_bin" "$@"
-}
