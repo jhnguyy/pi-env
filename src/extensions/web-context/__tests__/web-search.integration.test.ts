@@ -211,7 +211,8 @@ it.each(["openai-responses", "anthropic-messages"] as const)(
     const registry = new ModelRegistry(runtime);
     const model = registry.find("search-fixture", modelId);
     if (!model) throw new Error("Missing fixture model");
-    const tool = registerWebSearch({ registerTool() {} });
+    const appendUsage = vi.fn();
+    const tool = registerWebSearch({ registerTool() {}, appendUsage });
     const current = { ...model, provider: "other", api: "other" };
     const ctx = { cwd: root, model: current, modelRegistry: registry } as ExtensionToolContext;
     const result = await tool.execute(
@@ -229,7 +230,13 @@ it.each(["openai-responses", "anthropic-messages"] as const)(
       api === "openai-responses" ? undefined : 16384,
     );
     expect(JSON.stringify(result)).not.toContain(source.encrypted_content);
-    expect(result.usage).toMatchObject({ input: 20, output: 30, totalTokens: 50 });
+    expect(result.usage).toBeUndefined();
+    expect(appendUsage).toHaveBeenCalledExactlyOnceWith({
+      kind: "web_search",
+      provider: "search-fixture",
+      model: modelId,
+      usage: expect.objectContaining({ input: 20, output: 30, totalTokens: 50 }),
+    });
     expect(authenticated).toBe(true);
     expect(new URL(receivedPath, "http://fixture").pathname).toBe(
       api === "openai-responses" ? "/v1/responses" : "/v1/messages",

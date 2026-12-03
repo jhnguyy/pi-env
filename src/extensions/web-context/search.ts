@@ -2,6 +2,7 @@ import type { Api, AssistantMessage, Model } from "@earendil-works/pi-ai";
 import {
   getMarkdownTheme,
   truncateHead,
+  type ExtensionAPI,
   type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import { Markdown, Text } from "@earendil-works/pi-tui";
@@ -188,7 +189,7 @@ function searchError(
   return undefined;
 }
 
-export function registerWebSearch(pi: PublicPiToolHost) {
+export function registerWebSearch(pi: PublicPiToolHost & Pick<ExtensionAPI, "appendUsage">) {
   return registerPublicTool(
     pi,
     definePublicTool({
@@ -244,6 +245,15 @@ export function registerWebSearch(pi: PublicPiToolHost) {
             onProviderStreamEvent: (event: unknown) => evidence.observe(event),
           },
         );
+        // A cancelled tool may not produce a result, but the completed request can still carry usage.
+        if (response.usage.totalTokens !== 0 || response.usage.cost.total !== 0) {
+          pi.appendUsage({
+            kind: "web_search",
+            provider: response.provider,
+            model: response.responseModel ?? response.model,
+            usage: response.usage,
+          });
+        }
         signal?.throwIfAborted();
         const error = searchError(response, evidence, deadline.aborted);
         const answer = evidence.answer(response);
@@ -266,7 +276,6 @@ export function registerWebSearch(pi: PublicPiToolHost) {
         return {
           content: [{ type: "text" as const, text }],
           details: { model: `${model.provider}/${model.id}`, sources, truncated, error },
-          usage: response.usage,
           ...(error ? { isError: true } : {}),
         };
       },

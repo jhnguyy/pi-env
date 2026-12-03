@@ -26,7 +26,8 @@ async function fixture() {
     provider: "openai",
     api: "openai-responses",
   };
-  const tool = registerWebSearch({ registerTool() {} });
+  const appendUsage = vi.fn();
+  const tool = registerWebSearch({ registerTool() {}, appendUsage });
   const response = fauxAssistantMessage("The release is available.");
   const runtime = await ModelRuntime.create({
     authPath: join(cwd, "auth.json"),
@@ -42,7 +43,7 @@ async function fixture() {
   const ctx = { cwd, model, modelRegistry } as ExtensionToolContext;
   const execute = (signal?: AbortSignal) =>
     tool.execute("search-1", { query: "latest release" }, signal, undefined, ctx);
-  return { model, ctx, response, complete, execute };
+  return { model, ctx, response, complete, execute, appendUsage };
 }
 
 afterEach(() => vi.unstubAllEnvs());
@@ -66,7 +67,7 @@ it.each([
 it("does not pass off an unsearched model answer as search results", async () => {
   const f = await fixture();
   const result = await f.execute();
-  expect(result).toMatchObject({ isError: true, usage: f.response.usage });
+  expect(result.isError).toBe(true);
   expect(toolResultText(result)).toContain("did not complete a web search");
   expect(toolResultText(result)).not.toContain("The release is available.");
 });
@@ -80,7 +81,7 @@ it.each([
   async (response) => {
     const f = await fixture();
     Object.assign(f.response, response);
-    expect(await f.execute()).toMatchObject({ isError: true, usage: f.response.usage });
+    expect((await f.execute()).isError).toBe(true);
   },
 );
 
@@ -112,6 +113,10 @@ it("does not start cancelled searches and forwards in-flight cancellation", asyn
   controller.abort();
   await expect(f.execute(controller.signal)).rejects.toThrow();
   expect(f.complete).not.toHaveBeenCalled();
+  expect(f.appendUsage).not.toHaveBeenCalled();
+  f.response.usage.input = 5;
+  f.response.usage.totalTokens = 5;
+  f.response.responseModel = "resolved-model";
   const running = new AbortController();
   f.complete.mockImplementationOnce(async (_model, _context, options) => {
     running.abort();
@@ -119,6 +124,12 @@ it("does not start cancelled searches and forwards in-flight cancellation", asyn
     return f.response;
   });
   await expect(f.execute(running.signal)).rejects.toThrow();
+  expect(f.appendUsage).toHaveBeenCalledExactlyOnceWith({
+    kind: "web_search",
+    provider: f.response.provider,
+    model: "resolved-model",
+    usage: f.response.usage,
+  });
 });
 
 it("bounds output without losing sources", async () => {
