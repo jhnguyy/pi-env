@@ -166,4 +166,10 @@ it("accounts for native children across transport, follow-ups, cancellation, evi
   expect(restored.childCount).toBe(2);
   expect(restored.unavailableChildren).toEqual([]);
   expect(parent.getSessionStats().cost).toBeCloseTo(10.5);
+
+  await call({ action: "run", name: "after resume", task: "priced initial", tools: [] });
+  const afterResume = await usage();
+  expectCosts(afterResume, 6.7, 5.75, 12.45);
+  expect(afterResume.childCount).toBe(3);
+  expect(parent.getSessionStats().cost).toBeCloseTo(12.75);
 });

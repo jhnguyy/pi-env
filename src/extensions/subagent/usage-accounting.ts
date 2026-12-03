@@ -280,10 +280,15 @@ export class SubagentUsageAccounting {
     const billed = this.billedIds(childSessionId);
     for (const entry of entries) {
       if (billed.has(entry.id)) continue;
-      // The note is a durable idempotency key for replaying an interrupted report on reopen.
       const record = recordForEntry(entry);
       if (!record) continue;
-      this.pi.appendUsage({ ...record, note: `${childSessionId}:${entry.id}` });
+      const note = `${childSessionId}:${entry.id}`;
+      try {
+        this.pi.appendUsage({ ...record, note });
+      } catch (error) {
+        // Pi notifies listeners after appending. A listener failure must not replay the charge.
+        if (!this.parent?.getEntries().some((entry) => childUsageKey(entry) === note)) throw error;
+      }
       billed.add(entry.id);
     }
   }

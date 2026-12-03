@@ -114,6 +114,31 @@ describe("native parent child-usage accounting", () => {
     });
   });
 
+  it.each(["before append", "after append"] as const)(
+    "retries without losing or duplicating usage when the append throws %s",
+    (failure) => {
+      const worker = child();
+      const { report } = accounting();
+      const append = parent.appendUsage.bind(parent);
+      vi.spyOn(parent, "appendUsage").mockImplementationOnce((...args) => {
+        if (failure === "after append") append(...args);
+        throw new Error("fixture append failure");
+      });
+
+      if (failure === "before append") {
+        expect(() => report(worker)).toThrow("fixture append failure");
+      } else {
+        expect(() => report(worker)).not.toThrow();
+      }
+      report(worker);
+
+      const persisted = SessionManager.open(parent.getSessionFile()!);
+      expect(persisted.getEntries().filter((entry) => entry.type === "usage")).toEqual([
+        expect.objectContaining({ usage: nativeUsage(2) }),
+      ]);
+    },
+  );
+
   it("bills all raw branches, native usage, tool results and summaries despite compaction/context edits", () => {
     const first = assistant(parent, 1);
     const abandoned = assistant(parent, 2);
