@@ -240,47 +240,30 @@ function invalidBlockSource(snapshot: SettingsSnapshot, key: string): SettingsSo
   return undefined;
 }
 
-function readSettingsDocumentEffect(
+const readSettingsDocumentEffect = Effect.fnUntraced(function* (
   path: string,
   source: SettingsSource,
   env: SettingsEnv,
-): Effect.Effect<SettingsBlock, SettingsError> {
-  return Effect.flatMap(readOptionalFileEffect(path, source, env), (content) =>
-    content === null ? Effect.succeed({}) : decodeJsonObjectEffect(content, path, source),
+): Effect.fn.Return<SettingsBlock, SettingsError> {
+  const content = yield* Effect.try({
+    try: () => env.readFile(path, "utf8"),
+    catch: (cause) => new SettingsReadError({ source, path, cause }),
+  }).pipe(
+    Effect.catchIf(
+      (error) => isMissingFileError(error.cause),
+      () => Effect.succeed(null),
+    ),
   );
-}
+  if (content === null) return {};
 
-function readOptionalFileEffect(
-  path: string,
-  source: SettingsSource,
-  env: SettingsEnv,
-): Effect.Effect<string | null, SettingsReadError> {
-  return Effect.catchIf(
-    Effect.try({
-      try: () => env.readFile(path, "utf8"),
-      catch: (cause) => new SettingsReadError({ source, path, cause }),
-    }),
-    (error) => isMissingFileError(error.cause),
-    () => Effect.succeed(null),
+  const parsed = yield* Effect.try({
+    try: () => JSON.parse(content) as unknown,
+    catch: (cause) => new SettingsDecodeError({ source, path, cause }),
+  });
+  return yield* Schema.decodeUnknownEffect(SettingsObjectSchema)(parsed).pipe(
+    Effect.mapError((cause) => new SettingsDecodeError({ source, path, cause })),
   );
-}
-
-function decodeJsonObjectEffect(
-  content: string,
-  path: string,
-  source: SettingsSource,
-): Effect.Effect<SettingsBlock, SettingsDecodeError> {
-  return Effect.flatMap(
-    Effect.try({
-      try: () => JSON.parse(content) as unknown,
-      catch: (cause) => new SettingsDecodeError({ source, path, cause }),
-    }),
-    (parsed) =>
-      Schema.decodeUnknownEffect(SettingsObjectSchema)(parsed).pipe(
-        Effect.mapError((cause) => new SettingsDecodeError({ source, path, cause })),
-      ),
-  );
-}
+});
 
 function isMissingFileError(cause: unknown): boolean {
   return typeof cause === "object" && cause !== null && "code" in cause && cause.code === "ENOENT";
