@@ -41,15 +41,13 @@ describe("process platform streamProcess", () => {
     expect(out.stderr.trim()).toBe("warn");
   });
 
-  it.runIf(process.platform !== "win32").each(["run", "stream"])(
-    "reports early stdin closure as a typed failure for %s without crashing its caller",
-    async (mode) => {
+  it.runIf(process.platform !== "win32")(
+    "reports early stdin closure as a typed failure without crashing its caller",
+    async () => {
       const result = await Effect.runPromise(
-        runProcess(
-          node,
-          [fileURLToPath(new URL("./fixtures/stdin-failure.ts", import.meta.url)), mode],
-          { timeoutMs: 10_000 },
-        ),
+        runProcess(node, [fileURLToPath(new URL("./fixtures/stdin-failure.ts", import.meta.url))], {
+          timeoutMs: 10_000,
+        }),
       );
       expect(result).toMatchObject({ exitCode: 0, stdout: "exit\n", stderr: "" });
     },

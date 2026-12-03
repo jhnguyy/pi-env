@@ -431,21 +431,13 @@ function collectProcess(
       );
     const onClose = (code: number | null, closeSignal: NodeJS.Signals | null): void => {
       closed = true;
+      const failure = terminalError;
+      if (failure) {
+        void (termination ?? Promise.resolve()).then(() => settle(Effect.fail(failure)));
+        return;
+      }
       const value = output();
-      if (terminalError) {
-        const failure = terminalError;
-        void (termination ?? Promise.resolve()).then(() =>
-          settle(
-            Effect.fail(
-              new ProcessFailure({
-                ...failure,
-                message: failure.message,
-                ...value,
-              }),
-            ),
-          ),
-        );
-      } else if (code === null && closeSignal) {
+      if (code === null && closeSignal) {
         settle(
           Effect.fail(
             new ProcessFailure({
