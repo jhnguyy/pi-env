@@ -919,6 +919,24 @@ describe("notes tool contract", () => {
     ).rejects.toMatchObject({ code: "invalid-provider" });
   });
 
+  it("does not write an edit based on a different document, even with a matching revision", async () => {
+    const fake = provider();
+    vi.mocked(fake.read).mockResolvedValue({
+      path: "wiki/other.md",
+      content: "wrong note",
+      revision: "rev-1",
+    });
+    const contract = createNotesContract(fake);
+
+    await expect(
+      contract.execute(
+        { action: "edit", path: "wiki/note.md", revision: "rev-1", append: "update" },
+        { cwd: "/repo" },
+      ),
+    ).rejects.toMatchObject({ code: "invalid-provider" });
+    expect(fake.write).not.toHaveBeenCalled();
+  });
+
   it("requires explicit matching revision preconditions before mutation IO", async () => {
     const fake = provider();
     const contract = createNotesContract(fake);

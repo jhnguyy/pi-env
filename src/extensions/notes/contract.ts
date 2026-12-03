@@ -1022,13 +1022,21 @@ async function listComplete(provider: NotesProvider, prefix: string, signal?: Ab
   return entries;
 }
 
+async function readDocument(
+  provider: NotesProvider,
+  path: string,
+  signal?: AbortSignal,
+): Promise<NoteDocument> {
+  return validateDocument(await provider.read(path, signal), path);
+}
+
 async function readOptionalDocument(
   provider: NotesProvider,
   path: string,
   signal?: AbortSignal,
 ): Promise<NoteDocument | undefined> {
   try {
-    return validateDocument(await provider.read(path, signal), path);
+    return await readDocument(provider, path, signal);
   } catch (cause) {
     if (cause instanceof NotesProviderError && cause.code === "not-found") return undefined;
     throw cause;
@@ -1101,8 +1109,8 @@ async function readDocumentAction(
   signal?: AbortSignal,
   collection?: DocumentCollection,
 ) {
-  const note = await provider.read(path, signal);
-  return documentResult(params, note, path, collection);
+  const note = await readDocument(provider, path, signal);
+  return documentResult(params, note, collection);
 }
 
 async function searchAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
@@ -1124,17 +1132,11 @@ async function resolveAction(provider: NotesProvider, params: NotesParams, signa
       message: "The configured notes provider does not support references.",
     });
   }
-  const note = await provider.resolve(requireReference(params), signal);
+  const note = validateDocument(await provider.resolve(requireReference(params), signal));
   return documentResult(params, note);
 }
 
-function documentResult(
-  params: NotesParams,
-  candidate: NoteDocument,
-  expectedPath?: string,
-  collection?: DocumentCollection,
-) {
-  const note = validateDocument(candidate, expectedPath);
+function documentResult(params: NotesParams, note: NoteDocument, collection?: DocumentCollection) {
   return result(formatDocument(note.path, note.revision, note.content), {
     action: params.action,
     ...(collection === undefined ? {} : { collection }),
@@ -1184,7 +1186,7 @@ async function editAction(provider: NotesProvider, params: NotesParams, signal?:
     throw new Error("notes edit requires edits or append");
   }
   const revision = requireExistingRevision(params);
-  const note = validateDocument(await provider.read(notePath, signal), notePath);
+  const note = await readDocument(provider, notePath, signal);
   if (note.revision !== revision) throw conflict(notePath);
   const mutation = validateMutation(
     await provider.write(
