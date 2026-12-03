@@ -376,24 +376,8 @@ async function handleCallHierarchy(
 
   const callsRes = await ctx.backend.lspRequest(lspMethod, { item });
 
-  const emptyResult = {
-    action,
-    path: req.path,
-    line: req.line,
-    character: req.character,
-    symbol: symbolName,
-    total: 0,
-    items: [],
-    truncated: false,
-  } as IncomingCallsResult | OutgoingCallsResult;
-
-  if (!callsRes?.result || !Array.isArray(callsRes.result)) {
-    ctx.backend.recordSemanticResult(lspMethod, 0);
-    return okResponse(req.id, emptyResult);
-  }
-
+  const all = Array.isArray(callsRes?.result) ? callsRes.result : [];
   const MAX = 30;
-  const all = callsRes.result as Array<Record<string, any>>;
   const items: CallHierarchyItem[] = await Promise.all(
     all.slice(0, MAX).map(async (call) => {
       const peer = call[peerField];
@@ -405,7 +389,7 @@ async function handleCallHierarchy(
         relativePath: relativePath(ctx.projectRoot, peerPath),
         absolutePath: peerPath,
         line: peerLine + 1,
-        content: await deps.fileCache.getLine(peerPath, peerLine + 1),
+        content: await Effect.runPromise(deps.fileCache.getLineEffect(peerPath, peerLine + 1)),
       };
     }),
   );
@@ -451,20 +435,7 @@ export const handleReferences = Effect.fnUntraced(function* (
     context: { includeDeclaration: true },
   });
 
-  if (!lspRes?.result) {
-    ctx.backend.recordSemanticResult("textDocument/references", 0);
-    return okResponse(req.id, {
-      action: "references",
-      path: req.path,
-      line: req.line,
-      character: req.character,
-      total: 0,
-      items: [],
-      truncated: false,
-    } as ReferencesResult);
-  }
-
-  const all = lspRes.result as Array<{ uri: string; range: any }>;
+  const all = (lspRes?.result || []) as Array<{ uri: string; range: any }>;
   const MAX = 20;
   const selected = yield* Effect.try({
     try: () =>

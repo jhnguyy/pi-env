@@ -18,46 +18,45 @@ beforeEach(() => {
 });
 
 describe("FileCache", () => {
-  it("keeps 64 least-recently-used entries", async () => {
-    fsMocks.readFile.mockImplementation(async (path) => `content:${path}`);
-    const cache = createCache();
-    const paths = Array.from({ length: 65 }, (_, index) => `/file-${index}.ts`);
+  it.effect("keeps 64 least-recently-used entries", () =>
+    Effect.gen(function* () {
+      fsMocks.readFile.mockImplementation(async (path) => `content:${path}`);
+      const cache = createCache();
+      const paths = Array.from({ length: 65 }, (_, index) => `/file-${index}.ts`);
 
-    for (const path of paths.slice(0, 64)) await cache.readFile(path);
-    await cache.readFile(paths[0]);
-    await cache.readFile(paths[64]);
-    await cache.readFile(paths[0]);
-    await cache.readFile(paths[1]);
+      for (const path of paths.slice(0, 64)) yield* cache.extractLinesEffect(path, 0, 0);
+      yield* cache.extractLinesEffect(paths[0], 0, 0);
+      yield* cache.extractLinesEffect(paths[64], 0, 0);
+      yield* cache.extractLinesEffect(paths[0], 0, 0);
+      yield* cache.extractLinesEffect(paths[1], 0, 0);
 
-    expect(fsMocks.readFile.mock.calls.filter(([path]) => path === paths[0])).toHaveLength(1);
-    expect(fsMocks.readFile.mock.calls.filter(([path]) => path === paths[1])).toHaveLength(2);
-    expect(fsMocks.readFile).toHaveBeenCalledTimes(66);
-  });
+      expect(fsMocks.readFile.mock.calls.filter(([path]) => path === paths[0])).toHaveLength(1);
+      expect(fsMocks.readFile.mock.calls.filter(([path]) => path === paths[1])).toHaveLength(2);
+      expect(fsMocks.readFile).toHaveBeenCalledTimes(66);
+    }),
+  );
 
-  it("reloads invalidated entries and clears every cached path", async () => {
-    const contents = new Map([
-      ["/a.ts", "a:one"],
-      ["/b.ts", "b:one"],
-    ]);
-    fsMocks.readFile.mockImplementation(async (path) => contents.get(path) ?? "");
-    const cache = createCache();
+  it.effect("reloads only the invalidated path", () =>
+    Effect.gen(function* () {
+      const contents = new Map([
+        ["/a.ts", "a:one"],
+        ["/b.ts", "b:one"],
+      ]);
+      fsMocks.readFile.mockImplementation(async (path) => contents.get(path) ?? "");
+      const cache = createCache();
 
-    expect(await cache.readFile("/a.ts")).toBe("a:one");
-    expect(await cache.readFile("/b.ts")).toBe("b:one");
-    contents.set("/a.ts", "a:two");
-    contents.set("/b.ts", "b:two");
-    expect(await cache.readFile("/a.ts")).toBe("a:one");
-    expect(await cache.readFile("/b.ts")).toBe("b:one");
+      expect(yield* cache.extractLinesEffect("/a.ts", 0, 0)).toBe("a:one");
+      expect(yield* cache.extractLinesEffect("/b.ts", 0, 0)).toBe("b:one");
+      contents.set("/a.ts", "a:two");
+      contents.set("/b.ts", "b:two");
+      expect(yield* cache.extractLinesEffect("/a.ts", 0, 0)).toBe("a:one");
+      expect(yield* cache.extractLinesEffect("/b.ts", 0, 0)).toBe("b:one");
 
-    cache.invalidate("/a.ts");
-    expect(await cache.readFile("/a.ts")).toBe("a:two");
-    expect(await cache.readFile("/b.ts")).toBe("b:one");
-
-    contents.set("/a.ts", "a:three");
-    cache.clear();
-    expect(await cache.readFile("/a.ts")).toBe("a:three");
-    expect(await cache.readFile("/b.ts")).toBe("b:two");
-  });
+      cache.invalidate("/a.ts");
+      expect(yield* cache.extractLinesEffect("/a.ts", 0, 0)).toBe("a:two");
+      expect(yield* cache.extractLinesEffect("/b.ts", 0, 0)).toBe("b:one");
+    }),
+  );
 
   it.effect("keeps a shared lookup alive when its native waiter is interrupted", () =>
     Effect.gen(function* () {
@@ -80,7 +79,7 @@ describe("FileCache", () => {
 
       const first = yield* cache.extractLinesEffect("/shared.ts", 0, 0).pipe(Effect.forkChild);
       yield* Deferred.await(lookupStarted);
-      const second = cache.readFile("/shared.ts");
+      const second = runPromise(cache.extractLinesEffect("/shared.ts", 0, 0));
       yield* Effect.yieldNow;
       yield* Fiber.interrupt(first);
       yield* Deferred.succeed(releaseLookup, undefined);
@@ -91,60 +90,69 @@ describe("FileCache", () => {
     }),
   );
 
-  it("retries a file after an oversized result", async () => {
-    fsMocks.stat
-      .mockResolvedValueOnce({ size: MAX_FILE_SIZE_BYTES + 1 })
-      .mockResolvedValueOnce({ size: 1 });
-    fsMocks.readFile.mockResolvedValue("now-small");
-    const cache = createCache();
+  it.effect("retries a file after an oversized result", () =>
+    Effect.gen(function* () {
+      fsMocks.stat
+        .mockResolvedValueOnce({ size: MAX_FILE_SIZE_BYTES + 1 })
+        .mockResolvedValueOnce({ size: 1 });
+      fsMocks.readFile.mockResolvedValue("now-small");
+      const cache = createCache();
 
-    await expect(cache.readFile("/changing.ts")).resolves.toBeNull();
-    expect(fsMocks.readFile).not.toHaveBeenCalled();
-    await expect(cache.readFile("/changing.ts")).resolves.toBe("now-small");
-    expect(fsMocks.stat).toHaveBeenCalledTimes(2);
-    expect(fsMocks.readFile).toHaveBeenCalledTimes(1);
-  });
+      expect(yield* cache.extractLinesEffect("/changing.ts", 0, 0)).toBeNull();
+      expect(fsMocks.readFile).not.toHaveBeenCalled();
+      expect(yield* cache.extractLinesEffect("/changing.ts", 0, 0)).toBe("now-small");
+      expect(fsMocks.stat).toHaveBeenCalledTimes(2);
+      expect(fsMocks.readFile).toHaveBeenCalledTimes(1);
+    }),
+  );
 
-  it("skips reading when stat fails and retries on the next lookup", async () => {
-    fsMocks.stat.mockRejectedValueOnce(new Error("stat failed"));
-    fsMocks.readFile.mockResolvedValue("ready");
-    const cache = createCache();
+  it.effect("skips reading when stat fails and retries on the next lookup", () =>
+    Effect.gen(function* () {
+      fsMocks.stat.mockRejectedValueOnce(new Error("stat failed"));
+      fsMocks.readFile.mockResolvedValue("ready");
+      const cache = createCache();
 
-    await expect(cache.readFile("/retry-stat.ts")).resolves.toBeNull();
-    expect(fsMocks.readFile).not.toHaveBeenCalled();
-    await expect(cache.readFile("/retry-stat.ts")).resolves.toBe("ready");
-    expect(fsMocks.stat).toHaveBeenCalledTimes(2);
-  });
+      expect(yield* cache.extractLinesEffect("/retry-stat.ts", 0, 0)).toBeNull();
+      expect(fsMocks.readFile).not.toHaveBeenCalled();
+      expect(yield* cache.extractLinesEffect("/retry-stat.ts", 0, 0)).toBe("ready");
+      expect(fsMocks.stat).toHaveBeenCalledTimes(2);
+    }),
+  );
 
-  it("retries a file after a read failure", async () => {
-    fsMocks.readFile.mockRejectedValueOnce(new Error("unreadable")).mockResolvedValueOnce("ready");
-    const cache = createCache();
+  it.effect("retries a file after a read failure", () =>
+    Effect.gen(function* () {
+      fsMocks.readFile
+        .mockRejectedValueOnce(new Error("unreadable"))
+        .mockResolvedValueOnce("ready");
+      const cache = createCache();
 
-    await expect(cache.readFile("/retry.ts")).resolves.toBeNull();
-    await expect(cache.readFile("/retry.ts")).resolves.toBe("ready");
-    expect(fsMocks.stat).toHaveBeenCalledTimes(2);
-    expect(fsMocks.readFile).toHaveBeenCalledTimes(2);
-  });
+      expect(yield* cache.extractLinesEffect("/retry.ts", 0, 0)).toBeNull();
+      expect(yield* cache.extractLinesEffect("/retry.ts", 0, 0)).toBe("ready");
+      expect(fsMocks.stat).toHaveBeenCalledTimes(2);
+      expect(fsMocks.readFile).toHaveBeenCalledTimes(2);
+    }),
+  );
 
-  it("preserves line extraction and block expansion behavior", async () => {
-    const contents = new Map([
-      ["/lines.ts", " first \nsecond\nthird"],
-      ["/block.ts", "function value() {\n  if (ready) {\n    return 1;\n  }\n}"],
-      ["/plain.ts", "const value = 1;\nnext();\nlast();"],
-      ["/empty.ts", ""],
-    ]);
-    fsMocks.readFile.mockImplementation(async (path) => contents.get(path) ?? "");
-    const cache = createCache();
+  it.effect("preserves line extraction and block expansion behavior", () =>
+    Effect.gen(function* () {
+      const contents = new Map([
+        ["/lines.ts", " first \nsecond\nthird"],
+        ["/block.ts", "function value() {\n  if (ready) {\n    return 1;\n  }\n}"],
+        ["/plain.ts", "const value = 1;\nnext();\nlast();"],
+        ["/empty.ts", ""],
+      ]);
+      fsMocks.readFile.mockImplementation(async (path) => contents.get(path) ?? "");
+      const cache = createCache();
 
-    await expect(cache.getLine("/lines.ts", 1)).resolves.toBe("first");
-    await expect(cache.getLine("/lines.ts", 99)).resolves.toBe("");
-    await expect(cache.extractLines("/lines.ts", 1, 2)).resolves.toBe("second\nthird");
-    await expect(cache.expandToBlock("/block.ts", 0, 0)).resolves.toBe(4);
-    await expect(cache.expandToBlock("/plain.ts", 0, 0, 2)).resolves.toBe(1);
-    await expect(cache.expandToBlock("/plain.ts", 0, 10, 3)).resolves.toBe(2);
-    await expect(cache.readFile("/empty.ts")).resolves.toBe("");
-    await expect(cache.getLine("/empty.ts", 1)).resolves.toBe("");
-    await expect(cache.extractLines("/empty.ts", 0, 0)).resolves.toBeNull();
-    await expect(cache.expandToBlock("/empty.ts", 0, 7)).resolves.toBe(7);
-  });
+      expect(yield* cache.getLineEffect("/lines.ts", 1)).toBe("first");
+      expect(yield* cache.getLineEffect("/lines.ts", 99)).toBe("");
+      expect(yield* cache.extractLinesEffect("/lines.ts", 1, 2)).toBe("second\nthird");
+      expect(yield* cache.expandToBlockEffect("/block.ts", 0, 0)).toBe(4);
+      expect(yield* cache.expandToBlockEffect("/plain.ts", 0, 0, 2)).toBe(1);
+      expect(yield* cache.expandToBlockEffect("/plain.ts", 0, 10, 3)).toBe(2);
+      expect(yield* cache.getLineEffect("/empty.ts", 1)).toBe("");
+      expect(yield* cache.extractLinesEffect("/empty.ts", 0, 0)).toBeNull();
+      expect(yield* cache.expandToBlockEffect("/empty.ts", 0, 7)).toBe(7);
+    }),
+  );
 });

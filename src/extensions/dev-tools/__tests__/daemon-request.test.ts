@@ -272,12 +272,7 @@ describe("parsed daemon requests", () => {
           return read.promise;
         },
       });
-      const compatibilityCalls = [
-        vi.spyOn(backend, "ensureFile"),
-        vi.spyOn(backend, "lspRequest"),
-        vi.spyOn(fileCache, "expandToBlock"),
-        vi.spyOn(fileCache, "extractLines"),
-      ];
+      const compatibilityCalls = [vi.spyOn(backend, "ensureFile"), vi.spyOn(backend, "lspRequest")];
       const executeConcurrent = createDaemonRequestExecutor({
         backends: [backend],
         fileCache,
@@ -385,6 +380,30 @@ describe("parsed daemon requests", () => {
     expect(backend.requests[1]).toEqual({ method, params: { item } });
   });
 
+  it("distinguishes missing call hierarchy preparation, an empty result, and request failure", async () => {
+    const action = "incoming-calls";
+    const method = "callHierarchy/incomingCalls";
+    const req = request(action, position());
+
+    expect(await execute(req)).toMatchObject({
+      ok: false,
+      error: "No call hierarchy item at this position",
+    });
+    expect(backend.requests).toHaveLength(1);
+
+    backend.responses.set("textDocument/prepareCallHierarchy", [{ name: "source" }]);
+    backend.responses.set(method, {});
+    expect(result(await execute(req), action)).toMatchObject({
+      total: 0,
+      items: [],
+      truncated: false,
+    });
+    expect(backend.lastSemanticRequest).toEqual({ method, itemCount: 0 });
+
+    backend.failures.set(method, new Error("Call hierarchy request failed"));
+    expect(await execute(req)).toMatchObject({ ok: false, error: "Call hierarchy request failed" });
+  });
+
   it("routes rename validation without invoking the backend", async () => {
     expect(await execute(request("rename", position()))).toEqual({
       id: 41,
@@ -415,6 +434,11 @@ describe("parsed daemon requests", () => {
       items: [],
       truncated: false,
     });
+  });
+
+  it("rejects a truthy malformed references result", async () => {
+    backend.responses.set("textDocument/references", {});
+    expect(await execute(request("references", position()))).toMatchObject({ ok: false });
   });
 
   it.each([
