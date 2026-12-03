@@ -65,7 +65,7 @@ interface BrowserActionPayload {
   content?: ResultContent[];
 }
 
-const TARGETED_ACTIONS = {
+const ACTION_HANDLERS = {
   back: async ({ browser, action, target }) =>
     pagePayload(action, await browser.back(requireTarget(action, target))),
   click: async ({ browser, action, target, args }) => {
@@ -156,22 +156,6 @@ const TARGETED_ACTIONS = {
       details: { waitedFor: result.waitedFor },
     });
   },
-} satisfies Partial<Record<BrowserAction, BrowserActionHandler>>;
-
-const ACTION_HANDLERS = {
-  back: TARGETED_ACTIONS.back,
-  click: TARGETED_ACTIONS.click,
-  download: TARGETED_ACTIONS.download,
-  forward: TARGETED_ACTIONS.forward,
-  navigate: TARGETED_ACTIONS.navigate,
-  newPage: TARGETED_ACTIONS.newPage,
-  pages: TARGETED_ACTIONS.pages,
-  reload: TARGETED_ACTIONS.reload,
-  screenshot: TARGETED_ACTIONS.screenshot,
-  snapshot: TARGETED_ACTIONS.snapshot,
-  status: TARGETED_ACTIONS.status,
-  type: TARGETED_ACTIONS.type,
-  wait: TARGETED_ACTIONS.wait,
   control: async ({ browser, args }) => {
     if (!args.state) throw new Error("browser action=control requires args.state");
     browser.setControlState(args.state);

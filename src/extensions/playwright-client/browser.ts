@@ -51,10 +51,7 @@ export interface BrowserActionHistoryEntry {
 }
 interface BrowserConnection {
   browser: BrowserLike;
-  connectedAt: number;
   lastUsedAt: number;
-  failures: number;
-  lastFailureAt?: number;
 }
 const HISTORY_LIMIT = 50;
 const CONNECTION_MAX_IDLE_MS = 10 * 60 * 1_000;
@@ -390,9 +387,7 @@ export class BrowserClient {
       });
       this.connections.set(target.name, {
         browser,
-        connectedAt: Date.now(),
         lastUsedAt: Date.now(),
-        failures: 0,
       });
     } catch (error) {
       throw new Error(
@@ -435,11 +430,6 @@ export class BrowserClient {
   }
   async cleanupAfterError(targetName: string | undefined, error: unknown): Promise<void> {
     if (!targetName || !isConnectionBrokenError(error)) return;
-    const connection = this.connections.get(targetName);
-    if (connection) {
-      connection.failures += 1;
-      connection.lastFailureAt = Date.now();
-    }
     await this.evictConnection(targetName, formatError(error));
   }
   private async cleanupStaleConnections(): Promise<void> {
