@@ -1,6 +1,7 @@
-import { expect, it } from "vitest";
+import type { ToolDefinition } from "@earendil-works/pi-coding-agent";
+import { expect, it, vi } from "vitest";
 import { Type } from "typebox";
-import { toPiTool } from "../pi-coding-agent-contract";
+import { registerContractTool } from "../register-contract-tool";
 import { defineToolContract, type ToolContract } from "../../../tool-contract/tool-contract";
 
 it("does not start a contract invocation that is already aborted", async () => {
@@ -40,7 +41,12 @@ it("forwards per-invocation native context and compact progress", async () => {
       return { content: [{ type: "text", text: params.value }], details: { cwd: context.cwd } };
     },
   };
-  const tool = toPiTool(contract);
+  const registerTool = vi.fn<(tool: ToolDefinition) => void>();
+  registerContractTool(
+    { registerTool },
+    { contract, piOptions: { renderCall: vi.fn(), renderResult: vi.fn() } },
+  );
+  const [[tool]] = registerTool.mock.calls;
   const signal = new AbortController().signal;
   await tool.execute("one", { value: "a" }, signal, (update) => updates.push(update), {
     cwd: "/one",
