@@ -280,16 +280,12 @@ export function serializeResponse(res: DaemonResponse): string {
 
 /** Parse a newline-delimited JSON request. Throws on parse error. */
 export function parseRequest(line: string): DaemonRequest {
-  const trimmed = line.trim();
-  if (!trimmed) throw new Error("Empty request line");
-  return JSON.parse(trimmed) as DaemonRequest;
+  return JSON.parse(line.trim()) as DaemonRequest;
 }
 
 /** Parse a newline-delimited JSON response. Throws on parse error. */
 export function parseResponse(line: string): DaemonResponse {
-  const trimmed = line.trim();
-  if (!trimmed) throw new Error("Empty response line");
-  return JSON.parse(trimmed) as DaemonResponse;
+  return JSON.parse(line.trim()) as DaemonResponse;
 }
 
 /** Create an error response. */

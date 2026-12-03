@@ -52,7 +52,11 @@ describe("subagent extension session lifecycle", () => {
     );
 
     const operations: Promise<unknown>[] = [];
-    cleanup(() => release(), () => settleOperations(operations), () => oldManager && originalShutdown.call(oldManager));
+    cleanup(
+      () => release(),
+      () => settleOperations(operations),
+      () => oldManager && originalShutdown.call(oldManager),
+    );
     const staleStart = startSession({ type: "session_start" }, ctx);
     operations.push(staleStart);
     await Promise.resolve();
@@ -74,6 +78,23 @@ describe("subagent extension session lifecycle", () => {
       ctx,
     );
     expect(result.details).toMatchObject({ status: "inactive", name: "after", task: "x" });
+    const list = await subagent.execute("list", { action: "list" }, undefined, undefined, ctx);
+    expect(list.content[0]?.text).toBe("No subagent jobs.");
+  });
+
+  it("rejects an invalid explicit cwd without creating an async job", async () => {
+    const { harness, ctx } = fixture();
+    await harness.handlers.get("session_start")!({ type: "session_start" }, ctx);
+    const subagent = harness.tools.get("subagent");
+    const result = await subagent.execute(
+      "invalid",
+      { action: "start", name: "invalid", task: "x", cwd: "relative" },
+      undefined,
+      undefined,
+      ctx,
+    );
+    expect(result.details).toMatchObject({ status: "invalid_cwd", name: "invalid" });
+    expect(result.content[0]?.text).toContain("not an absolute path");
     const list = await subagent.execute("list", { action: "list" }, undefined, undefined, ctx);
     expect(list.content[0]?.text).toBe("No subagent jobs.");
   });

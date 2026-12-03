@@ -35,7 +35,6 @@ it("holds native ownership until close settles and rejects overlapping input", a
   const blocker = await supervisor.acquire({
     runId: "blocker",
     cwd: root,
-    workspaceAccess: Control.WorkspaceAccess.Write,
   });
   let retained!: () => void;
   const retention = new Promise<void>((resolve) => {
@@ -135,12 +134,10 @@ export default function(pi) {
     operations.push(closing);
     await sawAbort;
     let competingAdmitted = false;
-    const competing = supervisor
-      .acquire({ runId: "competing", cwd: root, workspaceAccess: Control.WorkspaceAccess.Write })
-      .then((lease) => {
-        competingAdmitted = true;
-        lease.release();
-      });
+    const competing = supervisor.acquire({ runId: "competing", cwd: root }).then((lease) => {
+      competingAdmitted = true;
+      lease.release();
+    });
     operations.push(competing);
     await Promise.resolve();
     expect(competingAdmitted).toBe(false);

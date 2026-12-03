@@ -177,12 +177,10 @@ it.each(["model", "session"] as const)(
       operations.push(failed);
       await vi.waitFor(() => expect(existsSync(join(f.root, "closing"))).toBe(true));
       let competingAdmitted = false;
-      const competing = f.supervisor
-        .acquire({ cwd: f.root, workspaceAccess: Control.WorkspaceAccess.Write })
-        .then((lease) => {
-          competingAdmitted = true;
-          lease.release();
-        });
+      const competing = f.supervisor.acquire({ cwd: f.root }).then((lease) => {
+        competingAdmitted = true;
+        lease.release();
+      });
       operations.push(competing);
       await Promise.resolve();
       expect(competingAdmitted).toBe(false);

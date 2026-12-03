@@ -317,10 +317,9 @@ function resolveLicenseSource(pkg, donors, policy, repoRoot) {
 }
 
 function matchingSourceRepository(pkg, policy) {
-  const normalizedRepository = pkg.normalizedRepository ?? normalizeRepository(pkg.repository);
   return policy.sourceRepositories.find(
     (candidate) =>
-      normalizeRepository(candidate.repository) === normalizedRepository &&
+      normalizeRepository(candidate.repository) === pkg.normalizedRepository &&
       Array.isArray(candidate.versions) &&
       candidate.versions.includes(pkg.version) &&
       typeof candidate.reference === "string" &&
@@ -328,23 +327,6 @@ function matchingSourceRepository(pkg, policy) {
       typeof candidate.revision === "string" &&
       /^[0-9a-f]{40}$/i.test(candidate.revision),
   );
-}
-
-function validateSourceRequirement(pkg, policy, errors) {
-  const requiresSource = licenseIdentifiers(pkg.license).some((identifier) =>
-    (policy.sourceRequiredLicenseIds ?? []).includes(identifier),
-  );
-  if (requiresSource && !matchingSourceRepository(pkg, policy)) {
-    errors.push(`${packageKey(pkg)}: exact source reference is required for ${pkg.license}`);
-  }
-}
-
-function sourceCodeReference(pkg, policy) {
-  const source = matchingSourceRepository(pkg, policy);
-  if (!source) throw new Error(`${packageKey(pkg)}: exact source reference is missing`);
-  return source.reference
-    .replaceAll("{version}", pkg.version)
-    .replaceAll("{revision}", source.revision);
 }
 
 function copyLegalFile(file, targetDirectory, targetName) {
@@ -395,12 +377,7 @@ function renderNoticeManifest(records, missingOriginalLicenseText) {
   return `${lines.join("\n")}\n`;
 }
 
-function renderSourceCode(records, policy) {
-  const sourceRequired = records.filter((record) =>
-    licenseIdentifiers(record.license).some((identifier) =>
-      (policy.sourceRequiredLicenseIds ?? []).includes(identifier),
-    ),
-  );
+function renderSourceCode(sourceReferences) {
   const lines = [
     "# Corresponding source",
     "",
@@ -408,18 +385,16 @@ function renderSourceCode(records, policy) {
     "The listed version and source reference identify the corresponding upstream source.",
     "",
   ];
-  if (sourceRequired.length === 0) lines.push("None.", "");
-  else {
-    for (const record of sourceRequired) {
-      lines.push(
-        `## ${record.name}@${record.version}`,
-        "",
-        `- License: ${record.license}`,
-        `- Source: ${sourceCodeReference(record, policy)}`,
-        "- Local modifications: none",
-        "",
-      );
-    }
+  if (sourceReferences.length === 0) lines.push("None.", "");
+  for (const { key, license, url } of sourceReferences) {
+    lines.push(
+      `## ${key}`,
+      "",
+      `- License: ${license}`,
+      `- Source: ${url}`,
+      "- Local modifications: none",
+      "",
+    );
   }
   return `${lines.join("\n")}\n`;
 }
@@ -451,10 +426,25 @@ function validateRepositoryLicense(repoRoot) {
 }
 
 function validatePackages(packages, policy, errors) {
+  const sourceReferences = [];
   for (const pkg of packages) {
     validateLicense(pkg, policy, errors);
-    validateSourceRequirement(pkg, policy, errors);
+    const requiresSource = licenseIdentifiers(pkg.license).some((identifier) =>
+      (policy.sourceRequiredLicenseIds ?? []).includes(identifier),
+    );
+    if (!requiresSource) continue;
+    const source = matchingSourceRepository(pkg, policy);
+    const key = packageKey(pkg);
+    if (!source) {
+      errors.push(`${key}: exact source reference is required for ${pkg.license}`);
+      continue;
+    }
+    const url = source.reference
+      .replaceAll("{version}", pkg.version)
+      .replaceAll("{revision}", source.revision);
+    sourceReferences.push({ key, license: pkg.license, url });
   }
+  return sourceReferences;
 }
 
 function resolvePackageLicenses(packages, policy, repoRoot, errors) {
@@ -527,7 +517,7 @@ export function generateLicenseBundle({
   ]);
   const packages = loadPackages(discoveredRoots);
   const errors = validateRepositoryLicense(repoRoot);
-  validatePackages(packages, policy, errors);
+  const sourceReferences = validatePackages(packages, policy, errors);
   const resolved = resolvePackageLicenses(packages, policy, repoRoot, errors);
   if (errors.length > 0) throw new Error(errors.join("\n"));
 
@@ -549,7 +539,7 @@ export function generateLicenseBundle({
     join(outputPath, "THIRD_PARTY_NOTICES.md"),
     renderNoticeManifest(records, missingOriginalLicenseText),
   );
-  writeFileSync(join(outputPath, "SOURCE_CODE.md"), renderSourceCode(records, policy));
+  writeFileSync(join(outputPath, "SOURCE_CODE.md"), renderSourceCode(sourceReferences));
   return manifest;
 }
 

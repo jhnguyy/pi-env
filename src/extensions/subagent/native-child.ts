@@ -19,7 +19,7 @@ import { randomUUID } from "node:crypto";
 import * as ChildContext from "../../packages/pi/child-context/child-context";
 import type * as ExecutionTypes from "./execution-types";
 import * as Resolver from "./resolver";
-import * as Control from "./control";
+import type * as Control from "./control";
 import * as Usage from "./usage";
 import type * as Types from "./types";
 
@@ -285,7 +285,6 @@ export class NativeChildOwner implements ChildTypes.NativeChildSession {
       const lease = await this.supervisor.acquire({
         runId: initial ? this.runId : `${this.runId}:human:${randomUUID()}`,
         cwd: this.run.cwd,
-        workspaceAccess: Control.WorkspaceAccess.Write,
         signal,
       });
       this.activeSignal = lease.signal;
