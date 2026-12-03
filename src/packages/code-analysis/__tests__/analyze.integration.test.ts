@@ -30,8 +30,6 @@ import {
   FailPolicy,
   FindingKind,
   OutputMode,
-  ProcessError,
-  ProcessErrorKind,
   ScopeMode,
   Severity,
   type AnalysisResult,
@@ -42,12 +40,7 @@ import {
   createTypeProjectEffect,
   SyntaxSourceSelection,
 } from "../program.js";
-import {
-  childHeapLimitMb,
-  processServiceLayer,
-  streamProcessEffect,
-  type StreamProcessOptions,
-} from "../process.js";
+import { childHeapLimitMb, processServiceLayer, type StreamProcessOptions } from "../process.js";
 import {
   expandExplicitPathsEffect,
   intersectsHunks,
@@ -55,7 +48,7 @@ import {
   resolveScopeEffect,
   type Scope,
 } from "../scope.js";
-import { resolveNodeCommand } from "../../process/platform.js";
+import { ProcessFailure, ProcessFailureKind, resolveNodeCommand } from "../../process/platform.js";
 import * as TempDir from "../../test-support/temp-dir";
 
 const allScope: Scope = { mode: ScopeMode.All, files: [], hunks: new Map() };
@@ -147,43 +140,9 @@ describe("analysis failures and process compatibility", () => {
     expect(reported.analyzerFailures[0]?.analyzer).toBe("program");
   });
 
-  it("runs subprocesses and types exit, timeout, and streaming-limit failures", async () => {
-    await expect(
-      Effect.runPromise(streamProcessEffect(node, ["-e", "process.stdout.write('ok\\n')"])),
-    ).resolves.toMatchObject({ stdout: "ok\n" });
-    const exited = await Effect.runPromise(
-      Effect.result(streamProcessEffect(node, ["-e", "process.exit(1)"])),
-    );
-    expect(Result.isFailure(exited) && exited.failure.kind).toBe("exit");
-    const streamTimed = await Effect.runPromise(
-      Effect.result(
-        streamProcessEffect(node, ["-e", "setInterval(() => {}, 1_000)"], { timeoutMs: 10 }),
-      ),
-    );
-    expect(Result.isFailure(streamTimed) && streamTimed.failure.kind).toBe(
-      ProcessErrorKind.Timeout,
-    );
-    const limited = await Effect.runPromise(
-      Effect.result(
-        streamProcessEffect(node, ["-e", "process.stdout.write('x'.repeat(101))"], {
-          stdoutLimitBytes: 100,
-        }),
-      ),
-    );
-    expect(Result.isFailure(limited) && limited.failure.kind).toBe(ProcessErrorKind.OutputLimit);
-    if (Result.isFailure(limited))
-      expect(Buffer.byteLength(limited.failure.stdout ?? "")).toBeLessThanOrEqual(100);
-    const interrupted = await Effect.runPromiseExit(
-      streamProcessEffect(node, ["-e", "setInterval(() => {}, 1_000)"]).pipe(
-        Effect.timeout("20 millis"),
-      ),
-    );
-    expect(interrupted._tag).toBe("Failure");
-  });
-
   it("retains subprocess stderr in external analyzer failures", async () => {
-    const failure = new ProcessError({
-      kind: ProcessErrorKind.Exit,
+    const failure = new ProcessFailure({
+      kind: ProcessFailureKind.Exit,
       command: "eslint",
       message: "Process exited with code 2: eslint",
       exitCode: 2,
@@ -1097,8 +1056,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "Oxlint findings exit",
         effect: eslintAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Exit,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Exit,
           command: "oxlint",
           message: "exit 1",
           exitCode: 1,
@@ -1109,8 +1068,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "Oxlint unexpected exit",
         effect: eslintAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Exit,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Exit,
           command: "oxlint",
           message: "exit 2",
           exitCode: 2,
@@ -1121,8 +1080,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "Oxlint timeout",
         effect: eslintAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Timeout,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Timeout,
           command: "oxlint",
           message: "timeout",
           stdout: oxlintStdout,
@@ -1132,8 +1091,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "Oxlint output limit",
         effect: eslintAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.OutputLimit,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.OutputLimit,
           command: "oxlint",
           message: "limit",
           stdout: oxlintStdout,
@@ -1143,8 +1102,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "Oxlint interrupted",
         effect: eslintAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Interrupted,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Interrupted,
           command: "oxlint",
           message: "interrupted",
           stdout: oxlintStdout,
@@ -1154,8 +1113,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "Oxlint spawn",
         effect: eslintAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Spawn,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Spawn,
           command: "oxlint",
           message: "spawn",
           stdout: oxlintStdout,
@@ -1165,8 +1124,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "dependency-cruiser findings stdout on nonzero",
         effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Exit,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Exit,
           command: "depcruise",
           message: "exit 1",
           exitCode: 1,
@@ -1177,8 +1136,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "dependency-cruiser timeout",
         effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Timeout,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Timeout,
           command: "depcruise",
           message: "timeout",
           stdout: depcruiseStdout,
@@ -1188,8 +1147,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "dependency-cruiser output limit",
         effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.OutputLimit,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.OutputLimit,
           command: "depcruise",
           message: "limit",
           stdout: depcruiseStdout,
@@ -1199,8 +1158,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "dependency-cruiser interrupted",
         effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Interrupted,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Interrupted,
           command: "depcruise",
           message: "interrupted",
           stdout: depcruiseStdout,
@@ -1210,8 +1169,8 @@ describe("external analyzers and parsers", () => {
       {
         name: "dependency-cruiser spawn",
         effect: dependencyAnalyzerEffect(cwd, allScope, 256, 100),
-        error: new ProcessError({
-          kind: ProcessErrorKind.Spawn,
+        error: new ProcessFailure({
+          kind: ProcessFailureKind.Spawn,
           command: "depcruise",
           message: "spawn",
           stdout: depcruiseStdout,
@@ -1403,7 +1362,11 @@ describe("bundle entrypoints", () => {
           Effect.provide(
             processServiceLayer((command) =>
               Effect.fail(
-                new ProcessError({ kind: ProcessErrorKind.Timeout, command, message: "timed out" }),
+                new ProcessFailure({
+                  kind: ProcessFailureKind.Timeout,
+                  command,
+                  message: "timed out",
+                }),
               ),
             ),
           ),
