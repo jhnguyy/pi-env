@@ -70,7 +70,7 @@ class TmuxFixture {
   }
 
   transport(pane = this.pane): TmuxStatus {
-    const transport = new TmuxStatus(pane, { socketPath: this.socket });
+    const transport = new TmuxStatus(pane, this.socket);
     this.transports.push(transport);
     return transport;
   }

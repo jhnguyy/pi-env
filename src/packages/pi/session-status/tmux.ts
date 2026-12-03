@@ -3,11 +3,6 @@ import { randomUUID } from "node:crypto";
 
 import { isStatusState, statusDefinitions, type StatusState } from "./state";
 
-export interface TmuxStatusOptions {
-  socketPath?: string;
-  timeoutMs?: number;
-}
-
 const colorPattern =
   /^(?:#[0-9a-fA-F]{6}|colour(?:[0-9]|[1-9][0-9]|1[0-9]{2}|2[0-4][0-9]|25[0-5]))$/;
 const ownerOption = "@pi_agent_owner";
@@ -183,7 +178,6 @@ function windowCommand(
 export class TmuxStatus {
   private readonly owner = `${process.pid}-${randomUUID()}`;
   private readonly args: string[];
-  private readonly timeoutMs: number;
   private readonly valid: boolean;
   private claimed = false;
   private closed = false;
@@ -193,13 +187,10 @@ export class TmuxStatus {
 
   constructor(
     private readonly pane: string,
-    options: TmuxStatusOptions = {},
+    socketPath?: string,
   ) {
     this.valid = /^%\d+$/.test(pane);
-    this.args = options.socketPath ? ["-S", options.socketPath] : [];
-    this.timeoutMs = Number.isFinite(options.timeoutMs)
-      ? Math.max(1, Math.min(options.timeoutMs!, 5_000))
-      : 1_000;
+    this.args = socketPath ? ["-S", socketPath] : [];
   }
 
   private run(args: string[]): Promise<string | undefined> {
@@ -211,7 +202,7 @@ export class TmuxStatus {
         // Without UTF-8 output tmux replaces snapshot tabs and indicator glyphs with '_'.
         ["-u", ...this.args, ...args],
         {
-          timeout: this.timeoutMs,
+          timeout: 1_000,
           killSignal: "SIGKILL",
           maxBuffer: 1024 * 1024,
           encoding: "utf8",
