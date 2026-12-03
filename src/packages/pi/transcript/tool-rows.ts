@@ -26,7 +26,6 @@ import { PANEL_INSET, insetComponent, toolDetailPanel } from "./panel";
 import { summaryRow } from "./row";
 import type { ToolSummaryGroups } from "./tool-summary-groups";
 
-const oneLine = { oneLine: true } as const;
 const empty: Component = { render: () => [], invalidate() {} };
 const isShell = (name: string) => name === "bash" || name === "powershell";
 
@@ -41,8 +40,8 @@ function argumentPreview(name: string, fields: unknown): string {
   const visible = [primary, fields.path, fields.job_id].filter(
     (value): value is string => typeof value === "string" && value.length > 0,
   );
-  if (visible.length) return visible.map((value) => shortDescription(value, oneLine)).join(" ");
-  return shortDescription(Object.keys(fields).join(", "), oneLine);
+  if (visible.length) return visible.map((value) => shortDescription(value)).join(" ");
+  return shortDescription(Object.keys(fields).join(", "));
 }
 
 interface RowState {
@@ -73,7 +72,7 @@ function callSummary(calls: readonly CodemodeChild[], theme: Theme): string {
     if (status === "cancelled") cancelled++;
   }
   const parts = Array.from(counts, ([name, count]) =>
-    theme.fg("muted", `${shortDescription(name, oneLine)}: ${count}`),
+    theme.fg("muted", `${shortDescription(name)}: ${count}`),
   );
   if (failed) parts.push(theme.fg("error", `${failed} failed`));
   if (cancelled) parts.push(theme.fg("muted", `${cancelled} cancelled`));
@@ -90,7 +89,7 @@ function fallbackOutput(result: AgentToolResult<unknown>, showImages: boolean): 
     .flatMap((part) => {
       if (part.type === "text") return displayToolTextLines(part.text);
       if (part.type === "image" && (!imagesVisible || !part.data || !part.mimeType)) {
-        const mimeType = shortDescription(part.mimeType ?? "", oneLine) || "image/unknown";
+        const mimeType = shortDescription(part.mimeType ?? "") || "image/unknown";
         return [imageFallback(mimeType)];
       }
       return [];
@@ -119,7 +118,7 @@ function appendChildren(
     const branch = last ? "└─" : "├─";
     const row = {
       ...call,
-      name: shortDescription(call.name, oneLine),
+      name: shortDescription(call.name),
       // Pi captures a bounded preview, not necessarily valid JSON. The row clips it to fit.
       args: theme.fg("muted", displayToolTextLines(call.args).join(" ")),
     };
@@ -196,7 +195,7 @@ export function compactToolRows(
   live: LiveToolTail,
 ): ToolRenderers {
   const { renderCall: nativeCall, renderResult: nativeResult, renderShell } = next() ?? {};
-  const toolName = shortDescription(name, oneLine);
+  const toolName = shortDescription(name);
   const codemode = name === "codemode";
   const renderers: ToolRenderers = {
     renderShell: "self",
@@ -210,7 +209,7 @@ export function compactToolRows(
       state.detail = undefined;
       const summary = codemode ? undefined : readToolCallSummary(nativeCall, args);
       const preview =
-        summary === undefined ? argumentPreview(name, args) : shortDescription(summary, oneLine);
+        summary === undefined ? argumentPreview(name, args) : shortDescription(summary);
       // Pi calls renderCall before renderResult. Read the child snapshot at layout time.
       const component = summaryRow(
         () => ({

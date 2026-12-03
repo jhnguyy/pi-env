@@ -20,7 +20,7 @@ import type { TUnsafe } from "typebox";
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
 function formatPromptPreview(task: string): string {
-  return ToolRender.shortDescription(task, { oneLine: true });
+  return ToolRender.shortDescription(task);
 }
 
 function formatTokens(count: number): string {
