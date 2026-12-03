@@ -84,8 +84,13 @@ export class DocumentManager {
     if (!existing) {
       // New document
       const doc: OpenDocument = {
-        uri, absolutePath: abs, projectRoot, languageId,
-        version: 1, content, lastAccess: ++this.accessCounter,
+        uri,
+        absolutePath: abs,
+        projectRoot,
+        languageId,
+        version: 1,
+        content,
+        lastAccess: ++this.accessCounter,
       };
       this.openDocs.set(uri, doc);
       return {
@@ -156,12 +161,6 @@ export class DocumentManager {
     return root;
   }
 
-  /** Returns true if any file in this project root is open. */
-  hasProject(projectRoot: string): boolean {
-    const files = this.projectFiles.get(resolve(projectRoot));
-    return !!files && files.size > 0;
-  }
-
   /** Returns all known project roots. */
   get projectRoots(): string[] {
     return Array.from(this.projectFiles.keys());
@@ -184,8 +183,7 @@ export class DocumentManager {
   evict(maxOpen: number = MAX_OPEN_DOCUMENTS): string[] {
     if (this.openDocs.size <= maxOpen) return [];
 
-    const sorted = [...this.openDocs.values()]
-      .sort((a, b) => a.lastAccess - b.lastAccess);
+    const sorted = [...this.openDocs.values()].sort((a, b) => a.lastAccess - b.lastAccess);
 
     const toEvict = sorted.slice(0, this.openDocs.size - maxOpen);
     const evictedUris: string[] = [];
@@ -201,25 +199,6 @@ export class DocumentManager {
     }
 
     return evictedUris;
-  }
-
-  /**
-   * Close a single document and remove it from tracking.
-   * Returns the URI if it was open, null if not found.
-   * Caller is responsible for sending textDocument/didClose to the LSP.
-   */
-  close(absolutePath: string): string | null {
-    const abs = resolve(absolutePath);
-    const uri = pathToUri(abs);
-    const doc = this.openDocs.get(uri);
-    if (!doc) return null;
-    this.openDocs.delete(uri);
-    const projectFiles = this.projectFiles.get(doc.projectRoot);
-    if (projectFiles) {
-      projectFiles.delete(uri);
-      if (projectFiles.size === 0) this.projectFiles.delete(doc.projectRoot);
-    }
-    return uri;
   }
 
   /** Close all documents. */

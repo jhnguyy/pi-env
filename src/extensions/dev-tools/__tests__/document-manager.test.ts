@@ -27,7 +27,7 @@ describe("DocumentManager", () => {
     return p;
   }
 
-  it("opens, leaves unchanged, changes, closes, and reopens one tracked document", () => {
+  it("opens, updates, evicts, and reopens one tracked document", () => {
     const p = mkFile(process.platform === "linux" ? "spaced %20#?.ts" : "a.ts", "const x = 1;");
     const opened = dm.ensure(p);
     const uri = opened.uri;
@@ -66,7 +66,7 @@ describe("DocumentManager", () => {
       },
     });
     expect(dm.getDoc(uri)).toMatchObject({ version: 2, content: "const x = 2;" });
-    expect(dm.close(p)).toBe(uri);
+    expect(dm.evict(0)).toEqual([uri]);
     expect(dm.getDoc(uri)).toBeUndefined();
     expect(dm.openUris).toEqual([]);
     expect(dm.projectRoots).toEqual([]);
@@ -98,16 +98,12 @@ describe("DocumentManager", () => {
     expect(dm.ensure(second).isNewRoot).toBe(false);
   });
 
-  it("returns null for a file that is not open", () => {
-    expect(dm.close(join(tmpDir, "nonexistent.ts"))).toBeNull();
-  });
-
-  it("preserves other files in the same project", () => {
+  it("evicts the oldest document and keeps the remaining project open", () => {
     const p1 = mkFile("a.ts", "const a = 1;");
     const p2 = mkFile("b.ts", "const b = 2;");
     const first = dm.ensure(p1);
     const second = dm.ensure(p2);
-    expect(dm.close(p1)).toBe(first.uri);
+    expect(dm.evict(1)).toEqual([first.uri]);
     expect(dm.openUris).toEqual([second.uri]);
     expect(dm.ensure(p2).notification).toBeNull();
     expect(dm.projectRoots).toEqual([tmpDir]);

@@ -293,10 +293,6 @@ export class LspBackend {
     this.lastSemanticRequest = { method, itemCount: 0 };
   }
 
-  didLastSemanticRequestFail(method: string): boolean {
-    return this.semanticFailure?.method === method;
-  }
-
   private snapshotInitializationState(): InitializationState {
     if (this.lifecycle._tag === "running") return "initialized";
     return this.startupFailureDetail || this.lifecycle._tag === "unavailable"
@@ -665,18 +661,6 @@ export class LspBackend {
 
   ensureFile(absolutePath: string): Promise<string> {
     return Effect.runPromise(this.provideTelemetry(this.ensureFileEffect(absolutePath)));
-  }
-
-  closeFile(absolutePath: string): string | null {
-    const uri = this.docManager.close(absolutePath);
-    if (!uri) return null;
-    this.sendLsp({
-      jsonrpc: "2.0",
-      method: "textDocument/didClose",
-      params: { textDocument: { uri } },
-    });
-    this.diagnostics.delete(uri);
-    return uri;
   }
 
   ensureReady(): Promise<void> {

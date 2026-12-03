@@ -51,13 +51,13 @@ Settings paths are:
 - global: `getAgentDir()/settings.json`
 - project: `<cwd>/.pi/settings.json`
 
-Missing files are absent empty layers. `loadSettingsSnapshotEffect` records `exists.global` and `exists.project`, so callers can distinguish both-missing from an existing empty `{}` without probing or rereading files. Non-`ENOENT` read failures fail as `SettingsReadError` with exact `source` and `path`. Malformed JSON and non-object JSON roots fail as `SettingsDecodeError` with exact local `source` and `path`.
+Missing files are empty layers. Non-`ENOENT` read failures fail as `SettingsReadError` with exact `source` and `path`. Malformed JSON and non-object JSON roots fail as `SettingsDecodeError` with exact local `source` and `path`.
 
 Overlay order is global then project with shallow replacement only. `readSettingsBlock(key)` overlays matching keys inside that block. Nested objects are replaced, not deep-merged. Whole agent settings overlay top-level keys the same way.
 
 Schema decoding should happen once at the consumer boundary with `decodeSettingsBlockEffect`/`decodeSettingsBlockSync` or a snapshot decode helper. Block schema failures are overlay errors that include the block `key` and both participating paths. JSON or root failures remain exact-source local errors. Compatibility sync wrappers may throw these typed errors. Let them reach existing rendering boundaries.
 
-Agent settings use Effect Schema for `modelAnnotations` and `extensions`. Pi owns model availability and native model-selection settings. [Subagents](../subagents.md) own their advertised model roster. Model annotations are descriptive selection guidance, not approval tags or delegation permissions. The subagent extension decodes its `subagent` settings block at the consumer boundary. Required reads return typed settings errors. Optional reads return `null` only when both files are missing. They continue to recover to `null` on malformed or invalid settings for subagent behavior while using a single snapshot load.
+Pi owns model availability and native model-selection settings. [Subagents](../subagents.md) own their advertised model roster and decode their `subagent` settings block at the consumer boundary. Model annotations are descriptive selection guidance, not approval tags or delegation permissions. The optional annotation reader validates `modelAnnotations` and `extensions` from one settings snapshot and returns no annotations when settings cannot be read or decoded.
 
 ## Native tool registration
 

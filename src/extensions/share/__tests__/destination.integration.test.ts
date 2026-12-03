@@ -11,22 +11,22 @@ const privatePages = {
 };
 
 describe("share destination", () => {
-  it.each(["shares", "feature/test"])(
-    "pins the configured branch %s in confirmation and upload",
-    async (branch) => {
-      const f = fixture();
-      writeFileSync(
-        f.settings,
-        JSON.stringify({ share: { repo: "owner/private-exports", branch } }),
-      );
-      await f.invoke();
-      expect(f.uploads[0]?.["branch"]).toBe(branch);
-      expect(f.confirmations[0]).toContain(branch);
-      const checked = f.events.indexOf("branch");
-      expect(checked).toBeGreaterThanOrEqual(0);
-      expect(f.events.indexOf("confirm")).toBeGreaterThan(checked);
-    },
-  );
+  it("encodes and pins a configured branch with a slash before confirming", async () => {
+    const f = fixture();
+    const branch = "feature/test";
+    writeFileSync(f.settings, JSON.stringify({ share: { repo: "owner/private-exports", branch } }));
+    await f.invoke();
+    expect(
+      f.requests.some((args) =>
+        args.includes("repos/owner/private-exports/branches/feature%2Ftest"),
+      ),
+    ).toBe(true);
+    expect(f.uploads[0]?.["branch"]).toBe(branch);
+    expect(f.confirmations[0]).toContain(branch);
+    const checked = f.events.indexOf("branch");
+    expect(checked).toBeGreaterThanOrEqual(0);
+    expect(f.events.indexOf("confirm")).toBeGreaterThan(checked);
+  });
 
   it("rejects a missing branch before confirmation", async () => {
     const f = fixture();
@@ -60,6 +60,8 @@ describe("share destination", () => {
     await f.invoke();
     expect(f.uploads[0]?.["branch"]).toBe("shares");
     expect(f.confirmations[0]).toContain("@shares:");
+    expect(f.notices.join("\n")).toContain("https://private.example.test/project/sessions/");
+    expect(f.notices.join("\n")).toMatch(/deploy/i);
     expect(JSON.parse(readFileSync(f.settings, "utf8")).share).toEqual({
       repo: "owner/private-exports",
       branch: "shares",
@@ -77,19 +79,6 @@ describe("share destination", () => {
     f.github.pages = pages;
     await f.invoke();
     expect(f.uploads[0]?.["branch"]).toBe("main");
-  });
-
-  it("returns an authenticated private Pages link for the matching branch and root source", async () => {
-    const f = fixture();
-    f.github.pages = privatePages;
-    writeFileSync(
-      f.settings,
-      JSON.stringify({ share: { repo: "owner/private-exports", branch: "shares" } }),
-    );
-    await f.invoke();
-    expect(f.uploads).toHaveLength(1);
-    expect(f.notices.join("\n")).toContain("https://private.example.test/project/sessions/");
-    expect(f.notices.join("\n")).toMatch(/deploy/i);
   });
 
   it.each([
