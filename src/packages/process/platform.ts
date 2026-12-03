@@ -26,14 +26,14 @@ export class ProcessFailure extends Data.TaggedError("ProcessFailure")<{
   readonly stderr?: string;
 }> {}
 
-export interface ProcessOptions {
+interface ProcessOptions {
   readonly cwd?: string;
   readonly env?: NodeJS.ProcessEnv;
-  readonly timeoutMs?: number;
-  readonly maxBuffer?: number;
   readonly killGraceMs?: number;
 }
 export interface StreamProcessOptions extends ProcessOptions {
+  readonly timeoutMs?: number;
+  readonly maxBuffer?: number;
   readonly stdin?: string | Uint8Array;
   readonly stdoutLimitBytes?: number;
   readonly stderrLimitBytes?: number;
@@ -226,11 +226,8 @@ export function scopedChildProcess(
   args: readonly string[],
   options: ScopedChildProcessOptions = {},
 ): Effect.Effect<ChildProcess, ProcessFailure, Scope> {
-  const timeoutMs = options.timeoutMs ?? DEFAULT_EXTERNAL_TIMEOUT_MS;
   const killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
-  const invalid =
-    validatePositiveInteger(timeoutMs, "timeoutMs", command) ??
-    validateNonNegativeInteger(killGraceMs, "killGraceMs", command);
+  const invalid = validateNonNegativeInteger(killGraceMs, "killGraceMs", command);
   if (invalid) return Effect.fail(invalid);
   return Effect.acquireRelease(spawnStarted(command, args, options), (proc) =>
     Effect.promise(() => terminateAndWait(proc, killGraceMs)),
@@ -281,21 +278,15 @@ function waitForExit(command: string, proc: ChildProcess): Effect.Effect<number,
 export function runInheritedProcess(
   command: string,
   args: readonly string[],
-  options: ScopedChildProcessOptions = {},
+  { timeoutMs, ...options }: ProcessOptions & { readonly timeoutMs?: number } = {},
 ): Effect.Effect<number, ProcessFailure> {
-  const timeoutMs = options.timeoutMs;
-  const killGraceMs = options.killGraceMs ?? DEFAULT_KILL_GRACE_MS;
-  const invalid =
-    (timeoutMs === undefined
-      ? undefined
-      : validatePositiveInteger(timeoutMs, "timeoutMs", command)) ??
-    validateNonNegativeInteger(killGraceMs, "killGraceMs", command);
-  if (invalid) return Effect.fail(invalid);
-  const running = scopedChildProcess(command, args, {
-    ...options,
-    killGraceMs,
-    stdio: "inherit",
-  }).pipe(Effect.flatMap((proc) => waitForExit(command, proc)));
+  if (timeoutMs !== undefined) {
+    const invalid = validatePositiveInteger(timeoutMs, "timeoutMs", command);
+    if (invalid) return Effect.fail(invalid);
+  }
+  const running = scopedChildProcess(command, args, { ...options, stdio: "inherit" }).pipe(
+    Effect.flatMap((proc) => waitForExit(command, proc)),
+  );
   return Effect.scoped(
     timeoutMs === undefined
       ? running
