@@ -29,7 +29,6 @@ import { createDaemonRequestExecutor } from "./daemon-request";
 import { parseRequest, serializeResponse, errorResponse } from "./protocol";
 import { daemonPaths } from "./paths.js";
 import type { DaemonRequest, DaemonResponse } from "./protocol";
-import { removeStaleArtifact } from "./socket-artifacts";
 import {
   createToolingTelemetryRuntime,
   noopToolingTelemetryRuntime,
@@ -168,7 +167,11 @@ export class LspDaemon {
     if (this.stopping) throw new Error("Daemon startup stopped");
     writeFileSync(this.pidPath, String(process.pid), "utf8");
     this.owned.pidPath = this.pidPath;
-    removeStaleArtifact(this.socketPath);
+    try {
+      unlinkSync(this.socketPath);
+    } catch {
+      // A missing path is fine; listen reports any remaining obstruction.
+    }
     const listener = createServer((socket) => this.handleConnection(socket));
     this.owned.listener = listener;
     await new Promise<void>((resolve, reject) => {

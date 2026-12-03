@@ -35,7 +35,7 @@ import {
   type SyntaxSourceBudget,
   type TypeProject,
 } from "./program.js";
-import { processServiceLayer, type ProcessService, type streamProcessEffect } from "./process.js";
+import { processServiceLayer, type ProcessService } from "./process.js";
 import {
   defaultAnalyzerNames,
   resolveAnalyzerDescriptors,
@@ -79,7 +79,7 @@ const liveAnalysisRuntime: AnalysisRuntime = {
 };
 
 export interface EngineSeams {
-  processRunner?: typeof streamProcessEffect;
+  processRunner?: ProcessService["Service"]["run"];
   runtime?: AnalysisRuntime;
   diagnostics?: AnalysisDiagnostics;
   runId?: string;

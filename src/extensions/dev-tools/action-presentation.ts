@@ -1,18 +1,4 @@
-/**
- * register-actions.ts — populates the action registry with all handlers, formatters, and renderers.
- *
- * Import this file for side effects to wire up dispatch. Adding a new action:
- * 1. Add type to protocol.ts
- * 2. Add handler to handlers.ts
- * 3. Add routing entry to action-handlers.ts
- * 4. Add formatter to formatters.ts
- * 5. Add renderer to renderers.ts
- * 6. Add registerAction() call here
- */
-
 import type { KeybindingHints, ToolRenderResultOptions } from "@earendil-works/pi-coding-agent";
-import { registerAction } from "./action-registry";
-import { actionHandlers } from "./action-handlers";
 import {
   formatDiagnostics,
   formatHover,
@@ -25,13 +11,18 @@ import {
   formatSymbols,
   formatStatus,
 } from "./formatters";
-import { toolExpandHint } from "../../packages/pi/tool-rendering/tool-render";
+import {
+  toolExpandHint,
+  type ToolResultRenderContext,
+} from "../../packages/pi/tool-rendering/tool-render";
 import { Text } from "@earendil-works/pi-tui";
 import { DevToolsAction } from "./action-contract";
 import type { RenderTheme } from "./render-contracts";
 import type {
   DiagnosticsResult,
   IncomingCallsResult,
+  LspResult,
+  PublicLspAction,
   OutgoingCallsResult,
   RenameResult,
   SymbolsResult,
@@ -120,80 +111,81 @@ function renderStatus(
   return new Text(text, 0, 0);
 }
 
-// ─── Simple one-liner renderers ───────────────────────────────────────────────
+interface ActionPresentation {
+  formatter: (result: any) => string;
+  renderer: (
+    result: any,
+    opts: Pick<ToolRenderResultOptions, "expanded">,
+    theme: RenderTheme,
+    context: ToolResultRenderContext,
+  ) => Text;
+}
 
-const successRenderer =
-  (label: string) =>
-  (r: any, _opts: Pick<ToolRenderResultOptions, "expanded">, theme: RenderTheme) =>
-    new Text(theme.fg("success", `✓ ${label}`), 0, 0);
+const presentation: Record<PublicLspAction, ActionPresentation> = {
+  [DevToolsAction.Diagnostics]: {
+    formatter: formatDiagnostics,
+    renderer: renderDiagnostics,
+  },
 
-// ─── Register all actions ─────────────────────────────────────────────────────
+  [DevToolsAction.Hover]: {
+    formatter: formatHover,
+    renderer: (_r, _opts, theme) => new Text(theme.fg("success", "✓ hover"), 0, 0),
+  },
 
-registerAction(DevToolsAction.Diagnostics, {
-  handler: actionHandlers.diagnostics,
-  formatter: formatDiagnostics,
-  renderer: renderDiagnostics,
-});
+  [DevToolsAction.Definition]: {
+    formatter: formatDefinition,
+    renderer: (r, _opts, theme) =>
+      new Text(theme.fg("success", `✓ ${r.locations.length} location(s)`), 0, 0),
+  },
 
-registerAction(DevToolsAction.Hover, {
-  handler: actionHandlers.hover,
-  formatter: formatHover,
-  renderer: (_r, _opts, theme) => new Text(theme.fg("success", "✓ hover"), 0, 0),
-});
+  [DevToolsAction.Implementation]: {
+    formatter: formatImplementation,
+    renderer: (r, _opts, theme) =>
+      new Text(theme.fg("success", `✓ ${r.locations.length} implementation(s)`), 0, 0),
+  },
 
-registerAction(DevToolsAction.Definition, {
-  handler: actionHandlers.definition,
-  formatter: formatDefinition,
-  renderer: (r, _opts, theme) =>
-    new Text(theme.fg("success", `✓ ${r.locations.length} location(s)`), 0, 0),
-});
+  [DevToolsAction.References]: {
+    formatter: formatReferences,
+    renderer: (r, _opts, theme) => new Text(theme.fg("success", `✓ ${r.total} reference(s)`), 0, 0),
+  },
 
-registerAction(DevToolsAction.Implementation, {
-  handler: actionHandlers.implementation,
-  formatter: formatImplementation,
-  renderer: (r, _opts, theme) =>
-    new Text(theme.fg("success", `✓ ${r.locations.length} implementation(s)`), 0, 0),
-});
-
-registerAction(DevToolsAction.References, {
-  handler: actionHandlers.references,
-  formatter: formatReferences,
-  renderer: (r, _opts, theme) => new Text(theme.fg("success", `✓ ${r.total} reference(s)`), 0, 0),
-});
-
-registerAction(DevToolsAction.Rename, {
-  handler: actionHandlers.rename,
-  formatter: formatRename,
-  renderer: (r: RenameResult, _opts, theme) =>
-    new Text(
-      theme.fg(
-        "success",
-        `✓ ${r.totalEdits} edit${r.totalEdits !== 1 ? "s" : ""} in ${r.files.length} file${r.files.length !== 1 ? "s" : ""}`,
+  [DevToolsAction.Rename]: {
+    formatter: formatRename,
+    renderer: (r: RenameResult, _opts, theme) =>
+      new Text(
+        theme.fg(
+          "success",
+          `✓ ${r.totalEdits} edit${r.totalEdits !== 1 ? "s" : ""} in ${r.files.length} file${r.files.length !== 1 ? "s" : ""}`,
+        ),
+        0,
+        0,
       ),
-      0,
-      0,
-    ),
-});
-registerAction(DevToolsAction.IncomingCalls, {
-  handler: actionHandlers["incoming-calls"],
-  formatter: formatIncomingCalls,
-  renderer: renderCallHierarchy,
-});
+  },
+  [DevToolsAction.IncomingCalls]: {
+    formatter: formatIncomingCalls,
+    renderer: renderCallHierarchy,
+  },
 
-registerAction(DevToolsAction.OutgoingCalls, {
-  handler: actionHandlers["outgoing-calls"],
-  formatter: formatOutgoingCalls,
-  renderer: renderCallHierarchy,
-});
+  [DevToolsAction.OutgoingCalls]: {
+    formatter: formatOutgoingCalls,
+    renderer: renderCallHierarchy,
+  },
 
-registerAction(DevToolsAction.Symbols, {
-  handler: actionHandlers.symbols,
-  formatter: formatSymbols,
-  renderer: renderSymbols,
-});
+  [DevToolsAction.Symbols]: {
+    formatter: formatSymbols,
+    renderer: renderSymbols,
+  },
 
-registerAction(DevToolsAction.Status, {
-  handler: actionHandlers.status,
-  formatter: formatStatus,
-  renderer: renderStatus,
-});
+  [DevToolsAction.Status]: {
+    formatter: formatStatus,
+    renderer: renderStatus,
+  },
+};
+
+export function getActionPresentation(action: PublicLspAction): ActionPresentation | undefined {
+  return Object.hasOwn(presentation, action) ? presentation[action] : undefined;
+}
+
+export function formatResult(result: LspResult): string {
+  return getActionPresentation(result.action)?.formatter(result) ?? JSON.stringify(result);
+}

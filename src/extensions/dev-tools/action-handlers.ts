@@ -1,7 +1,7 @@
 import { Effect } from "effect";
-import type { ActionHandler } from "./action-registry";
+import type { LspBackendError } from "./backend";
 import type { DaemonRequest, DaemonResponse, PublicLspAction } from "./protocol";
-import type { HandlerDeps } from "./handlers";
+import type { HandlerDeps, HandlerFailure } from "./handlers";
 import { runWithDevToolsParentSpan } from "./telemetry";
 import {
   handleDiagnostics,
@@ -16,6 +16,11 @@ import {
   handleStatus,
   handlerFailure,
 } from "./handlers";
+
+type ActionHandler = (
+  req: DaemonRequest,
+  deps: HandlerDeps,
+) => Effect.Effect<DaemonResponse, HandlerFailure | LspBackendError>;
 
 function fromLegacyHandler(
   handler: (req: DaemonRequest, deps: HandlerDeps) => Promise<DaemonResponse> | DaemonResponse,
@@ -36,8 +41,7 @@ function fromLegacyHandler(
   };
 }
 
-/** Routing authority shared by daemon execution and the presentation registry. */
-export const actionHandlers = {
+const actionHandlers = {
   diagnostics: handleDiagnostics,
   hover: handleHover,
   definition: handleDefinition,

@@ -1,426 +1,160 @@
 import { describe, expect, it } from "vitest";
-import "../register-actions"; // populate action registry for formatResult
-import {
-  formatResult,
-  formatDiagnostics,
-  formatHover,
-  formatDefinition,
-  formatImplementation,
-  formatReferences,
-  formatRename,
-  formatIncomingCalls,
-  formatOutgoingCalls,
-  formatSymbols,
-} from "../formatters";
-import type {
-  DiagnosticsResult, HoverResult, DefinitionResult, ImplementationResult,
-  ReferencesResult, RenameResult, IncomingCallsResult, OutgoingCallsResult,
-  SymbolsResult,
-} from "../protocol";
+import { formatResult } from "../action-presentation";
+import type { DiagnosticsResult } from "../protocol";
 
-describe("Formatters", () => {
-  // ─── formatDiagnostics ─────────────────────────────────────────────────────
+const position = { path: "/a.ts", line: 5, character: 3 };
+const cleanDiagnostics: DiagnosticsResult = {
+  action: "diagnostics",
+  path: "/a.ts",
+  errorCount: 0,
+  warnCount: 0,
+  items: [],
+};
+const error = {
+  line: 5,
+  character: 3,
+  severity: "error",
+  code: "TS2339",
+  message: "Missing prop.",
+} as const;
+const warning = {
+  line: 8,
+  character: 1,
+  severity: "warning",
+  code: "TS7017",
+  message: "Any type.",
+} as const;
 
-  describe("formatDiagnostics", () => {
-    const noErrors: DiagnosticsResult = {
-      action: "diagnostics", path: "/a.ts", errorCount: 0, warnCount: 0, items: [],
-    };
+const a = { relativePath: "src/a.ts", absolutePath: "/project/src/a.ts", line: 12 };
+const b = { relativePath: "src/b.ts", absolutePath: "/project/src/b.ts", line: 5 };
+const locations = [
+  { ...a, body: "type A = string;", truncatedLines: 3 },
+  { ...b, body: "type A = number;" },
+];
+const noItems = { total: 0, items: [], truncated: false };
+const call = { ...a, name: "main", kind: "function", content: "doStuff(args)" };
 
-    const withErrors: DiagnosticsResult = {
-      action: "diagnostics",
-      path: "/a.ts",
-      errorCount: 2,
+describe("Dev Tools model-facing results", () => {
+  it("distinguishes clean, error-only, warning-only, and mixed diagnostics", () => {
+    const diagnostics = cleanDiagnostics;
+    expect(formatResult(diagnostics)).toBe("no errors");
+    expect(formatResult({ ...diagnostics, errorCount: 1, items: [error] })).toBe(
+      "1 error\nL5:3 E TS2339 Missing prop.",
+    );
+    expect(formatResult({ ...diagnostics, warnCount: 1, items: [warning] })).toBe(
+      "1 warning\nL8:1 W TS7017 Any type.",
+    );
+    expect(
+      formatResult({ ...diagnostics, errorCount: 1, warnCount: 1, items: [error, warning] }),
+    ).toBe("1 error, 1 warning\nL5:3 E TS2339 Missing prop.\nL8:1 W TS7017 Any type.");
+  });
+
+  it("formats bulk diagnostics by file and counts failures without listing clean files", () => {
+    const diagnostics = cleanDiagnostics;
+    expect(formatResult({ ...diagnostics, files: [diagnostics] })).toBe("no errors across 1 file");
+    const result: DiagnosticsResult = {
+      ...diagnostics,
+      errorCount: 1,
       warnCount: 1,
-      items: [
-        { line: 5, character: 33, severity: "error", code: "TS2339", message: "Property 'age' does not exist on type 'User'." },
-        { line: 6, character: 7, severity: "error", code: "TS2322", message: "Type 'string' is not assignable to type 'number'." },
-        { line: 12, character: 1, severity: "warning", code: "TS7006", message: "Parameter 'x' implicitly has an 'any' type." },
+      files: [
+        diagnostics,
+        { ...diagnostics, path: "/b.ts", errorCount: 1, items: [error] },
+        { ...diagnostics, path: "/c.ts", warnCount: 1, items: [warning] },
       ],
+      fileErrors: ["/missing.ts: File not found"],
     };
-
-    it("returns 'no errors' when clean", () => {
-      expect(formatDiagnostics(noErrors)).toBe("no errors");
-    });
-
-    it("includes count header with error and warning counts", () => {
-      const text = formatDiagnostics(withErrors);
-      expect(text).toContain("2 errors, 1 warning");
-    });
-
-    it("formats each item with line:col prefix", () => {
-      const text = formatDiagnostics(withErrors);
-      expect(text).toContain("L5:33 E TS2339");
-      expect(text).toContain("L6:7 E TS2322");
-      expect(text).toContain("L12:1 W TS7006");
-    });
-
-    it("error-only count: singular", () => {
-      const r: DiagnosticsResult = { ...noErrors, errorCount: 1, items: [withErrors.items[0]] };
-      expect(formatDiagnostics(r)).toContain("1 error");
-      expect(formatDiagnostics(r)).not.toContain("errors");
-    });
-
-    it("warning-only count", () => {
-      const r: DiagnosticsResult = { ...noErrors, warnCount: 3, items: [
-        { line: 1, character: 1, severity: "warning", code: "TS7017", message: "Element has any type." },
-        { line: 2, character: 1, severity: "warning", code: "TS7017", message: "Element has any type." },
-        { line: 3, character: 1, severity: "warning", code: "TS7017", message: "Element has any type." },
-      ]};
-      expect(formatDiagnostics(r)).toContain("3 warnings");
-    });
+    expect(formatResult(result)).toBe(
+      "1 error, 1 warning, 1 failed across 4 files\n/b.ts:\n  L5:3 E TS2339 Missing prop.\n/c.ts:\n  L8:1 W TS7017 Any type.\nFAILED: /missing.ts: File not found",
+    );
   });
 
-  // ─── formatDiagnostics (bulk) ────────────────────────────────────────────────
-
-  describe("formatDiagnostics (bulk)", () => {
-    const cleanFile: DiagnosticsResult = {
-      action: "diagnostics", path: "/a.ts", errorCount: 0, warnCount: 0, items: [],
-    };
-    const errorFile: DiagnosticsResult = {
-      action: "diagnostics", path: "/b.ts", errorCount: 1, warnCount: 0,
-      items: [{ line: 5, character: 3, severity: "error", code: "TS2339", message: "Missing prop." }],
-    };
-    const warnFile: DiagnosticsResult = {
-      action: "diagnostics", path: "/c.ts", errorCount: 0, warnCount: 1,
-      items: [{ line: 10, character: 1, severity: "warning", code: "TS7017", message: "Any type." }],
-    };
-
-    it("returns 'no errors across N files' when all clean", () => {
-      const r: DiagnosticsResult = {
-        action: "diagnostics", path: "/a.ts", errorCount: 0, warnCount: 0,
-        items: [], files: [cleanFile, { ...cleanFile, path: "/d.ts" }],
-      };
-      expect(formatDiagnostics(r)).toBe("no errors across 2 files");
-    });
-
-    it("shows aggregate summary with per-file items", () => {
-      const r: DiagnosticsResult = {
-        action: "diagnostics", path: "/b.ts", errorCount: 1, warnCount: 1,
-        items: [], files: [cleanFile, errorFile, warnFile],
-      };
-      const text = formatDiagnostics(r);
-      expect(text).toContain("1 error, 1 warning across 3 files");
-      expect(text).toContain("/b.ts:");
-      expect(text).toContain("  L5:3 E TS2339 Missing prop.");
-      expect(text).toContain("/c.ts:");
-      expect(text).not.toContain("/a.ts:"); // clean file omitted
-    });
-
-    it("includes fileErrors in summary and output", () => {
-      const r: DiagnosticsResult = {
-        action: "diagnostics", path: "/b.ts", errorCount: 1, warnCount: 0,
-        items: [], files: [errorFile], fileErrors: ["/missing.ts: File not found: /missing.ts"],
-      };
-      const text = formatDiagnostics(r);
-      expect(text).toContain("1 failed");
-      expect(text).toContain("across 2 files");
-      expect(text).toContain("FAILED: /missing.ts: File not found");
-    });
-
-    it("dispatches bulk through formatResult", () => {
-      const r: DiagnosticsResult = {
-        action: "diagnostics", path: "/a.ts", errorCount: 0, warnCount: 0,
-        items: [], files: [cleanFile],
-      };
-      expect(formatResult(r)).toBe("no errors across 1 file");
-    });
+  it("formats hover signatures with optional documentation", () => {
+    const hover = {
+      ...position,
+      action: "hover",
+      signature: "(property) User.name: string",
+    } as const;
+    expect(formatResult(hover)).toBe("(property) User.name: string");
+    expect(formatResult({ ...hover, docs: "Display name." })).toBe(
+      "(property) User.name: string\n\nDisplay name.",
+    );
   });
 
-  // ─── formatHover ──────────────────────────────────────────────────────────
-
-  describe("formatHover", () => {
-    it("returns signature only when no docs", () => {
-      const r: HoverResult = {
-        action: "hover", path: "/a.ts", line: 5, character: 10,
-        signature: "(property) User.name: string",
-      };
-      expect(formatHover(r)).toBe("(property) User.name: string");
-    });
-
-    it("appends docs separated by blank line", () => {
-      const r: HoverResult = {
-        action: "hover", path: "/a.ts", line: 5, character: 10,
-        signature: "(property) User.name: string",
-        docs: "The user's display name.",
-      };
-      const text = formatHover(r);
-      expect(text).toBe("(property) User.name: string\n\nThe user's display name.");
-    });
+  it("retains separate definition and implementation locations and notes truncated bodies", () => {
+    const definition = { ...position, action: "definition", locations: [] } as const;
+    const implementation = { ...position, action: "implementation", locations: [] } as const;
+    expect(formatResult({ ...definition, locations: [] })).toBe("No definition found");
+    expect(formatResult({ ...implementation, locations: [] })).toBe("No implementations found");
+    const body =
+      "src/a.ts:12\ntype A = string;\n... (3 more lines)\n\nsrc/b.ts:5\ntype A = number;";
+    expect(formatResult({ ...definition, locations })).toBe(body);
+    expect(formatResult({ ...implementation, locations })).toBe(`2 implementations\n\n${body}`);
   });
 
-  // ─── formatDefinition ─────────────────────────────────────────────────────
-
-  describe("formatDefinition", () => {
-    it("returns 'No definition found' for empty locations", () => {
-      const r: DefinitionResult = {
-        action: "definition", path: "/a.ts", line: 5, character: 10, locations: [],
-      };
-      expect(formatDefinition(r)).toBe("No definition found");
-    });
-
-    it("formats single definition with path:line header and body", () => {
-      const r: DefinitionResult = {
-        action: "definition", path: "/a.ts", line: 5, character: 10,
-        locations: [{
-          relativePath: "src/types.ts",
-          absolutePath: "/project/src/types.ts",
-          line: 1,
-          body: "interface User {\n  name: string;\n  age: number;\n}",
-        }],
-      };
-      const text = formatDefinition(r);
-      expect(text).toContain("src/types.ts:1");
-      expect(text).toContain("interface User {");
-      expect(text).toContain("  name: string;");
-    });
-
-    it("appends truncation note when truncatedLines > 0", () => {
-      const r: DefinitionResult = {
-        action: "definition", path: "/a.ts", line: 1, character: 1,
-        locations: [{
-          relativePath: "src/big.ts",
-          absolutePath: "/project/src/big.ts",
-          line: 1,
-          body: "class Big {\n  // ...\n}",
-          truncatedLines: 50,
-        }],
-      };
-      const text = formatDefinition(r);
-      expect(text).toContain("src/big.ts:1");
-      expect(text).toContain("class Big {\n  // ...\n}");
-      expect(text).toContain("... (50 more lines)");
-    });
-
-    it("formats multiple definitions separated by blank lines", () => {
-      const r: DefinitionResult = {
-        action: "definition", path: "/a.ts", line: 1, character: 1,
-        locations: [
-          { relativePath: "src/a.ts", absolutePath: "/project/src/a.ts", line: 1, body: "type A = string;" },
-          { relativePath: "src/b.ts", absolutePath: "/project/src/b.ts", line: 5, body: "type A = number;" },
-        ],
-      };
-      const text = formatDefinition(r);
-      expect(text).toContain("src/a.ts:1");
-      expect(text).toContain("src/b.ts:5");
-    });
+  it("distinguishes empty, single, and truncated reference results", () => {
+    const references = { ...position, ...noItems, action: "references" } as const;
+    const items = [{ ...a, content: "greet(user);" }];
+    expect(formatResult(references)).toBe("no references");
+    expect(formatResult({ ...references, items, total: 1 })).toBe(
+      "1 reference\nsrc/a.ts:12 greet(user);",
+    );
+    expect(formatResult({ ...references, items, total: 3, truncated: true })).toBe(
+      "3 references\nsrc/a.ts:12 greet(user);\n... 2 more",
+    );
   });
 
-  // ─── formatReferences ──────────────────────────────────────────────────────
-
-  describe("formatReferences", () => {
-    it("returns 'no references' for empty results", () => {
-      const r: ReferencesResult = {
-        action: "references", path: "/a.ts", line: 1, character: 1,
-        total: 0, items: [], truncated: false,
-      };
-      expect(formatReferences(r)).toBe("no references");
-    });
-
-    it("includes count and items", () => {
-      const r: ReferencesResult = {
-        action: "references", path: "/a.ts", line: 1, character: 1,
-        total: 3,
-        items: [
-          { relativePath: "src/a.ts", absolutePath: "/project/src/a.ts", line: 12, content: "const x = greet(user);" },
-          { relativePath: "src/b.ts", absolutePath: "/project/src/b.ts", line: 5, content: "greet(admin);" },
-          { relativePath: "test/a.test.ts", absolutePath: "/project/test/a.test.ts", line: 8, content: "expect(greet(u)).toBe('hi');" },
-        ],
-        truncated: false,
-      };
-      const text = formatReferences(r);
-      expect(text).toContain("3 references");
-      expect(text).toContain("src/a.ts:12 const x = greet(user);");
-      expect(text).toContain("src/b.ts:5 greet(admin);");
-    });
-
-    it("appends truncation note when truncated", () => {
-      const items = Array.from({ length: 20 }, (_, i) => ({
-        relativePath: `src/${i}.ts`,
-        absolutePath: `/project/src/${i}.ts`,
-        line: i + 1,
-        content: `usage ${i}`,
-      }));
-      const r: ReferencesResult = {
-        action: "references", path: "/a.ts", line: 1, character: 1,
-        total: 35, items, truncated: true,
-      };
-      const text = formatReferences(r);
-      expect(text).toContain("35 references");
-      expect(text).toContain("src/0.ts:1 usage 0");
-      expect(text).toContain("src/19.ts:20 usage 19");
-      expect(text).toContain("... 15 more");
-    });
-
-    it("singular 'reference' for count=1", () => {
-      const r: ReferencesResult = {
-        action: "references", path: "/a.ts", line: 1, character: 1,
-        total: 1,
-        items: [{ relativePath: "a.ts", absolutePath: "/a.ts", line: 1, content: "fn()" }],
-        truncated: false,
-      };
-      expect(formatReferences(r)).toContain("1 reference");
-      expect(formatReferences(r)).not.toContain("1 references");
-    });
-  });
-
-  // ─── formatRename ──────────────────────────────────────────────────────────
-
-  describe("formatRename", () => {
-    it("reports total and per-file edit counts", () => {
-      const result: RenameResult = {
+  it("reports total and per-file rename edit counts", () => {
+    expect(
+      formatResult({
+        ...position,
         action: "rename",
-        path: "/repo/src/a.ts",
-        line: 1,
-        character: 1,
         newName: "accountName",
         totalEdits: 3,
         files: [
-          { relativePath: "src/a.ts", absolutePath: "/repo/src/a.ts", editCount: 1 },
-          { relativePath: "src/b.ts", absolutePath: "/repo/src/b.ts", editCount: 2 },
+          { ...a, editCount: 1 },
+          { ...b, editCount: 2 },
         ],
-      };
-
-      expect(formatRename(result)).toBe(
-        "renamed to accountName: 3 edits across 2 files\n" +
-          "src/a.ts: 1 edit\n" +
-          "src/b.ts: 2 edits",
-      );
-      expect(formatResult(result)).toBe(formatRename(result));
-    });
+      }),
+    ).toBe("renamed to accountName: 3 edits across 2 files\nsrc/a.ts: 1 edit\nsrc/b.ts: 2 edits");
   });
 
-  // ─── formatSymbols ─────────────────────────────────────────────────────────
-
-  describe("formatSymbols", () => {
-    it("returns 'no symbols' for empty results", () => {
-      const r: SymbolsResult = { action: "symbols", path: "/a.ts", total: 0, items: [], truncated: false };
-      expect(formatSymbols(r)).toBe("no symbols");
-    });
-
-    it("formats document symbols with L<line> prefix", () => {
-      const r: SymbolsResult = {
-        action: "symbols", path: "/a.ts",
-        total: 3,
-        items: [
-          { line: 1, name: "User", kind: "interface" },
-          { line: 2, name: "name", kind: "property", detail: "string" },
-          { line: 6, name: "greet", kind: "function" },
-        ],
-        truncated: false,
-      };
-      const text = formatSymbols(r);
-      expect(text).toContain("3 symbols");
-      expect(text).toContain("L1 interface User");
-      expect(text).toContain("L2 property name: string");
-      expect(text).toContain("L6 function greet");
-    });
-
-    it("formats workspace symbols with relativePath:line prefix", () => {
-      const r: SymbolsResult = {
-        action: "symbols", query: "User",
-        total: 2,
-        items: [
-          { line: 1, name: "User", kind: "interface", relativePath: "src/types.ts", absolutePath: "/project/src/types.ts" },
-          { line: 15, name: "UserInput", kind: "type parameter", relativePath: "src/forms.ts", absolutePath: "/project/src/forms.ts" },
-        ],
-        truncated: false,
-      };
-      const text = formatSymbols(r);
-      expect(text).toContain("2 symbols");
-      expect(text).toContain("src/types.ts:1 interface User");
-      expect(text).toContain("src/forms.ts:15 type parameter UserInput");
-    });
+  it("labels document symbols by line and workspace symbols by path", () => {
+    const symbols = { action: "symbols", ...noItems } as const;
+    expect(formatResult({ ...symbols, path: "/a.ts" })).toBe("no symbols");
+    const property = { line: 2, name: "name", kind: "property", detail: "string" };
+    expect(formatResult({ ...symbols, path: "/a.ts", items: [property], total: 1 })).toBe(
+      "1 symbol\nL2 property name: string",
+    );
+    expect(
+      formatResult({
+        ...symbols,
+        query: "User",
+        items: [{ ...a, name: "User", kind: "interface" }],
+        total: 1,
+      }),
+    ).toBe("1 symbol\nsrc/a.ts:12 interface User");
   });
 
-  // ─── formatImplementation ────────────────────────────────────────────────────
-
-  describe("formatImplementation", () => {
-    it("returns 'No implementations found' for empty locations", () => {
-      const r: ImplementationResult = {
-        action: "implementation", path: "/a.ts", line: 1, character: 5, locations: [],
-      };
-      expect(formatImplementation(r)).toBe("No implementations found");
-    });
-
-    it("formats implementation locations with count header", () => {
-      const r: ImplementationResult = {
-        action: "implementation", path: "/a.ts", line: 1, character: 5,
-        locations: [
-          { relativePath: "src/impl.ts", absolutePath: "/p/src/impl.ts", line: 10, body: "class FooImpl implements Foo {" },
-          { relativePath: "src/impl2.ts", absolutePath: "/p/src/impl2.ts", line: 20, body: "class BarImpl implements Foo {" },
-        ],
-      };
-      const text = formatImplementation(r);
-      expect(text).toContain("2 implementations");
-      expect(text).toContain("src/impl.ts:10");
-      expect(text).toContain("class FooImpl implements Foo");
-      expect(text).toContain("src/impl2.ts:20");
-    });
+  it("distinguishes callers from callees and reports omitted calls", () => {
+    const incoming = {
+      ...position,
+      ...noItems,
+      action: "incoming-calls",
+      symbol: "doStuff",
+    } as const;
+    const outgoing = {
+      ...position,
+      ...noItems,
+      action: "outgoing-calls",
+      symbol: "doStuff",
+    } as const;
+    expect(formatResult(incoming)).toBe("no callers of doStuff");
+    expect(formatResult(outgoing)).toBe("doStuff makes no calls");
+    expect(formatResult({ ...incoming, items: [call], total: 3, truncated: true })).toBe(
+      "3 callers of doStuff\nsrc/a.ts:12 function main — doStuff(args)\n... 2 more",
+    );
+    expect(formatResult({ ...outgoing, items: [call], total: 1 })).toBe(
+      "doStuff calls 1 function\nsrc/a.ts:12 function main — doStuff(args)",
+    );
   });
-
-  // ─── formatIncomingCalls ───────────────────────────────────────────────────
-
-  describe("formatIncomingCalls", () => {
-    it("returns 'no callers' for empty results", () => {
-      const r: IncomingCallsResult = {
-        action: "incoming-calls", path: "/a.ts", line: 5, character: 3,
-        symbol: "doStuff", total: 0, items: [], truncated: false,
-      };
-      expect(formatIncomingCalls(r)).toBe("no callers of doStuff");
-    });
-
-    it("formats callers with count and items", () => {
-      const r: IncomingCallsResult = {
-        action: "incoming-calls", path: "/a.ts", line: 5, character: 3,
-        symbol: "doStuff", total: 2, truncated: false,
-        items: [
-          { name: "main", kind: "function", relativePath: "src/index.ts", absolutePath: "/p/src/index.ts", line: 42, content: "doStuff(args)" },
-          { name: "handleRequest", kind: "method", relativePath: "src/handler.ts", absolutePath: "/p/src/handler.ts", line: 15, content: "this.doStuff(req)" },
-        ],
-      };
-      const text = formatIncomingCalls(r);
-      expect(text).toContain("2 callers of doStuff");
-      expect(text).toContain("src/index.ts:42 function main");
-      expect(text).toContain("src/handler.ts:15 method handleRequest");
-    });
-
-    it("shows truncation note", () => {
-      const r: IncomingCallsResult = {
-        action: "incoming-calls", path: "/a.ts", line: 5, character: 3,
-        symbol: "doStuff", total: 35, truncated: true,
-        items: [{ name: "a", kind: "function", relativePath: "a.ts", absolutePath: "/a.ts", line: 1, content: "a()" }],
-      };
-      const text = formatIncomingCalls(r);
-      expect(text).toContain("a.ts:1 function a");
-      expect(text).toContain("... 34 more");
-    });
-  });
-
-  // ─── formatOutgoingCalls ──────────────────────────────────────────────────
-
-  describe("formatOutgoingCalls", () => {
-    it("returns 'makes no calls' for empty results", () => {
-      const r: OutgoingCallsResult = {
-        action: "outgoing-calls", path: "/a.ts", line: 5, character: 3,
-        symbol: "init", total: 0, items: [], truncated: false,
-      };
-      expect(formatOutgoingCalls(r)).toBe("init makes no calls");
-    });
-
-    it("formats callees with count and items", () => {
-      const r: OutgoingCallsResult = {
-        action: "outgoing-calls", path: "/a.ts", line: 5, character: 3,
-        symbol: "init", total: 2, truncated: false,
-        items: [
-          { name: "loadConfig", kind: "function", relativePath: "src/config.ts", absolutePath: "/p/src/config.ts", line: 8, content: "export function loadConfig()" },
-          { name: "connect", kind: "function", relativePath: "src/db.ts", absolutePath: "/p/src/db.ts", line: 22, content: "export async function connect()" },
-        ],
-      };
-      const text = formatOutgoingCalls(r);
-      expect(text).toContain("init calls 2 functions");
-      expect(text).toContain("src/config.ts:8 function loadConfig");
-      expect(text).toContain("src/db.ts:22 function connect");
-    });
-  });
-
 });

@@ -6,7 +6,6 @@
  */
 
 import type {
-  LspResult,
   DiagnosticsResult,
   HoverResult,
   DefinitionResult,
@@ -18,14 +17,6 @@ import type {
   SymbolsResult,
   StatusResult,
 } from "./protocol";
-
-// ─── Main entry ─────────────────────────────────────────────────────────────
-
-/**
- * Format an LSP result to a dense text string for LLM consumption.
- * Delegates to the action registry if available, falls back to per-type formatters.
- */
-export { formatResult } from "./action-registry";
 
 // ─── Diagnostics ────────────────────────────────────────────────────────────
 
