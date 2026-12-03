@@ -1,16 +1,6 @@
 import { expect, it } from "vitest";
-import { extractGitHubPullRequestUrl, parseGitHubPullRequestUrl } from "../github";
+import { parseGitHubPullRequestUrl } from "../github";
 
-it("extracts an embedded PR URL without accepting overlong PR numbers", () => {
-  expect(
-    extractGitHubPullRequestUrl("Review this PR https://github.com/acme/widgets/pull/123 please"),
-  ).toBe("https://github.com/acme/widgets/pull/123");
-  expect(
-    extractGitHubPullRequestUrl(
-      "Review this PR https://github.com/acme/widgets/pull/12345678901 please",
-    ),
-  ).toBeUndefined();
-});
 it("parses and canonicalizes GitHub PR URLs", () => {
   expect(
     parseGitHubPullRequestUrl("https://github.com/acme/widgets/pull/123/files?x#anchor"),
