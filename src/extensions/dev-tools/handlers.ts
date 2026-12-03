@@ -405,7 +405,7 @@ async function handleCallHierarchy(
         relativePath: relativePath(ctx.projectRoot, peerPath),
         absolutePath: peerPath,
         line: peerLine + 1,
-        content: await deps.fileCache.getLine(peerPath, peerLine + 1),
+        content: await Effect.runPromise(deps.fileCache.getLineEffect(peerPath, peerLine + 1)),
       };
     }),
   );

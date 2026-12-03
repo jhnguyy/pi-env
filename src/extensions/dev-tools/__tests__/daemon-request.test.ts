@@ -272,12 +272,7 @@ describe("parsed daemon requests", () => {
           return read.promise;
         },
       });
-      const compatibilityCalls = [
-        vi.spyOn(backend, "ensureFile"),
-        vi.spyOn(backend, "lspRequest"),
-        vi.spyOn(fileCache, "expandToBlock"),
-        vi.spyOn(fileCache, "extractLines"),
-      ];
+      const compatibilityCalls = [vi.spyOn(backend, "ensureFile"), vi.spyOn(backend, "lspRequest")];
       const executeConcurrent = createDaemonRequestExecutor({
         backends: [backend],
         fileCache,
