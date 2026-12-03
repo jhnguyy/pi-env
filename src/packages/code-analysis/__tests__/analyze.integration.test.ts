@@ -13,6 +13,11 @@ import {
   testDuplicatesEffect,
 } from "../analyzers.js";
 import { runBenchmarkEffect } from "../benchmark.js";
+import {
+  AnalyzeDiagnosticEventType,
+  noopAnalysisDiagnostics,
+  type DiagnosticAttribute,
+} from "../diagnostics.js";
 import { analyze, analyzeEffect } from "../engine.js";
 import {
   bundleAnalyzerEffect,
@@ -411,6 +416,68 @@ describe("analysis budgets and capability loading", () => {
       ]),
     );
   });
+
+  it.each([false, true])(
+    "runs capabilities in order and stops after a memory breach (%s)",
+    async (breach) => {
+      const cwd = writeProject({ "src/a.ts": "export const a = 1;" });
+      const started: DiagnosticAttribute[] = [];
+      let rssBytes = 0;
+      let launches = 0;
+      const result = await Effect.runPromise(
+        analyzeEffect(
+          {
+            cwd,
+            scope: ScopeMode.All,
+            maxMemoryMb: 1024,
+            checks: [AnalyzerName.Dependencies, AnalyzerName.Types, AnalyzerName.Duplicates],
+          },
+          {
+            runtime: { ...zeroRuntime, memory: () => ({ ...zeroRuntime.memory(), rssBytes }) },
+            diagnostics: {
+              ...noopAnalysisDiagnostics,
+              record: (event) =>
+                Effect.sync(() => {
+                  if (
+                    event.type !== AnalyzeDiagnosticEventType.StageStarted ||
+                    event.attributes.stage !== "check"
+                  )
+                    return;
+                  started.push(event.attributes.analyzer);
+                  if (breach && event.attributes.analyzer === AnalyzerName.Duplicates)
+                    rssBytes = 1025 * 1024 * 1024;
+                }),
+            },
+            processRunner: () => {
+              launches++;
+              return Effect.succeed({
+                stdout: JSON.stringify({ summary: { violations: [] } }),
+                stderr: "",
+              });
+            },
+          },
+        ),
+      );
+      if (breach) {
+        expect(started).toEqual([AnalyzerName.Duplicates]);
+        expect(launches).toBe(0);
+        expect(result.analyzerFailures).toEqual([
+          expect.objectContaining({
+            analyzer: AnalyzerName.Duplicates,
+            message: expect.stringContaining("Memory budget exceeded after analyzer"),
+          }),
+        ]);
+      } else {
+        expect(started).toEqual([
+          AnalyzerName.Duplicates,
+          AnalyzerName.Types,
+          AnalyzerName.Dependencies,
+        ]);
+        expect(launches).toBe(1);
+        expect(result.analyzerFailures).toEqual([]);
+      }
+    },
+  );
 
   it("stops before project creation when runtime memory exceeds the budget", async () => {
     const result = await Effect.runPromise(
