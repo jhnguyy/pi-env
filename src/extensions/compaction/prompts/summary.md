@@ -1,4 +1,4 @@
-Write a context checkpoint so this session can continue after its earlier history is compacted. Do not continue the work, call tools, or answer open questions. Use this format and omit empty sections:
+The messages above are a conversation to summarize. Create a structured context checkpoint that another LLM will use to continue the work. Use this format and omit empty sections:
 
 ## Goal
 
@@ -26,6 +26,6 @@ Each decision, its rationale, and who made it (user, or agent proposal not yet c
 
 ## Critical Context
 
-Branches, worktrees, commit SHAs, commands, and errors needed to continue. Point to where full results live instead of copying them. A file list is added separately.
+Files central to the current work, branches, worktrees, commit SHAs, commands, and errors needed to continue. Point to where full results live instead of copying them.
 
 Keep exact file paths, names, and error messages.

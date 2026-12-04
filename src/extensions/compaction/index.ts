@@ -2,6 +2,7 @@ import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Schema } from "effect";
 import { decodeSettingsBlockSync } from "../../packages/pi/settings/settings";
 import { bindIdleCompaction, type IdleCompactionSettings } from "./idle-compaction";
+import { bindCompactionSummary } from "./summary";
 
 const DEFAULT_MIN_CONTEXT_TOKENS = 50_000;
 
@@ -19,5 +20,6 @@ function readSettings(cwd: string): IdleCompactionSettings {
 }
 
 export default function (pi: ExtensionAPI): void {
+  bindCompactionSummary(pi);
   bindIdleCompaction(pi, { settings: readSettings, now: Date.now });
 }

@@ -1,5 +1,5 @@
 {
-  "name": "@pi-env/idle-compaction",
+  "name": "@pi-env/compaction",
   "private": true,
   "license": "MIT",
   "type": "module",

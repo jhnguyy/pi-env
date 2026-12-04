@@ -14,7 +14,7 @@
     "src/extensions/notes",
     "src/extensions/review",
     "src/extensions/session-manager",
-    "src/extensions/idle-compaction",
+    "src/extensions/compaction",
     "src/extensions/share",
     "src/extensions/subagent"
   ],
@@ -146,7 +146,7 @@
       "src/extensions/notes",
       "src/extensions/review",
       "src/extensions/session-manager",
-      "src/extensions/idle-compaction",
+      "src/extensions/compaction",
       "src/extensions/share",
       "src/extensions/subagent"
     ],
