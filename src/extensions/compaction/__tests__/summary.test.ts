@@ -96,6 +96,7 @@ function harness(
   const compact = (
     preparation: Partial<SessionBeforeCompactEvent["preparation"]>,
     customInstructions?: string,
+    branchEntries: SessionBeforeCompactEvent["branchEntries"] = [],
   ) =>
     handler?.(
       {
@@ -104,7 +105,7 @@ function harness(
         willRetry: false,
         customInstructions,
         signal: new AbortController().signal,
-        branchEntries: [],
+        branchEntries,
         preparation: {
           firstKeptEntryId: "kept-1",
           tokensBefore: 150_000,
@@ -225,4 +226,38 @@ it("summarizes without the cache when budget-based thinking would change its key
 
   expect(session.requests).toHaveLength(1);
   expect(session.requests[0]?.context.systemPrompt).toBe(prompt("system"));
+});
+
+it("tells the replayed summary which trailing messages pi keeps verbatim", async () => {
+  const entry = (id: string, text: string) => ({
+    type: "message" as const,
+    id,
+    parentId: null,
+    timestamp: "2026-12-03T00:00:00.000Z",
+    message: message(text),
+  });
+  const session = harness([reply("summary")], [message("Fix it.")], "off");
+
+  await session.compact({ firstKeptEntryId: "kept-1" }, undefined, [
+    entry("old-1", "Earlier work."),
+    entry("kept-1", "Recent request."),
+    {
+      type: "usage",
+      id: "warm-1",
+      parentId: "kept-1",
+      timestamp: "2026-12-03T00:00:01.000Z",
+      kind: "cache_warm",
+      provider: "anthropic",
+      model: "claude-test",
+      usage: usage(1),
+    },
+    entry("kept-2", "Recent reply."),
+  ]);
+
+  expect(session.requests[0]?.context.messages.at(-1)?.content).toEqual([
+    {
+      type: "text",
+      text: `${prompt("summary")}\n\nThe last 2 messages above stay in context verbatim after this summary. Summarize what comes before them and do not restate them.`,
+    },
+  ]);
 });

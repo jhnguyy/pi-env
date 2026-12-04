@@ -76,14 +76,29 @@ async function summarizeFromCache(
   const options = requestOptions(event, ctx, level);
   // A request the cache cannot replay (budget-based Anthropic thinking) would rewrite it instead of reading it.
   if (!isCacheWarmingReplayable(model, options)) return undefined;
-  const instruction = {
-    role: "user" as const,
-    content: [{ type: "text" as const, text: prompt("summary") }],
-  };
+  // The replay must include the messages pi keeps verbatim for the cache to match, so say which they are.
+  const { branchEntries, preparation } = event;
+  const start = branchEntries.findIndex((entry) => entry.id === preparation.firstKeptEntryId);
+  const kept =
+    start < 0
+      ? 0
+      : branchEntries
+          .slice(start)
+          .filter((entry) => entry.type === "message" || entry.type === "custom_message").length;
+  const text =
+    prompt("summary") +
+    (kept > 0
+      ? `\n\n${kept === 1 ? "The last message above stays" : `The last ${kept} messages above stay`} in context verbatim after this summary. Summarize what comes before ${kept === 1 ? "it and do not restate it" : "them and do not restate them"}.`
+      : "");
   try {
     return await request(
       ctx,
-      { messages: [...convertToLlm(conversation), { ...instruction, timestamp: Date.now() }] },
+      {
+        messages: [
+          ...convertToLlm(conversation),
+          { role: "user", content: [{ type: "text", text }], timestamp: Date.now() },
+        ],
+      },
       options,
     );
   } catch {

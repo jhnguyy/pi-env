@@ -105,7 +105,13 @@ it("compacts an idle session before expiry with a summary that replays the cache
   expect(summaryRequests[0]?.messages.slice(0, prefix.length)).toEqual(prefix);
   expect(summaryRequests[0]?.messages.slice(prefix.length)).toMatchObject([
     { role: "assistant", content: [{ text: "Docs updated." }] },
-    { role: "user", content: [{ text: template }] },
+    // With a 1-token keep budget pi keeps only the last message, so the note names one.
+    {
+      role: "user",
+      content: [
+        { text: expect.stringMatching(/The last message above stays in context verbatim/) },
+      ],
+    },
   ]);
   // Another full cache lifetime passes without a second compaction.
   await new Promise((resolve) => setTimeout(resolve, (PROMPT_CACHE_SECONDS + 2) * 1000));
