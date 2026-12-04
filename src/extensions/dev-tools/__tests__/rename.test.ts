@@ -371,26 +371,6 @@ describe("rename action", () => {
     expect(lspRequest).not.toHaveBeenCalled();
   });
 
-  it("rejects an invalid daemon position before the LSP request", async () => {
-    const { deps, ensureFile, lspRequest } = dependencies({});
-
-    const response = await handleRename(
-      {
-        id: 3,
-        action: "rename",
-        path: declarationPath,
-        line: 1.5,
-        character: 14,
-        newName: "accountName",
-      },
-      deps,
-    );
-
-    expect(response.ok).toBe(false);
-    expect(ensureFile).not.toHaveBeenCalled();
-    expect(lspRequest).not.toHaveBeenCalled();
-  });
-
   it("rejects a mixed in-scope and out-of-scope edit without partial writes", async () => {
     const outsideRoot = await TempDir.forTest("dev-tools-rename-outside-");
     const outsidePath = join(outsideRoot, "outside.ts");

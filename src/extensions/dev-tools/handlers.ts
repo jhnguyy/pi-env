@@ -10,16 +10,9 @@ import type {
   DaemonRequest,
   DaemonResponse,
   DiagnosticsResult,
-  HoverResult,
   DefinitionLocation,
-  DefinitionResult,
-  ImplementationResult,
   CallHierarchyItem,
-  IncomingCallsResult,
-  OutgoingCallsResult,
   ReferenceItem,
-  ReferencesResult,
-  RenameResult,
   SymbolItem,
   SymbolsResult,
   StatusResult,
@@ -87,6 +80,7 @@ export function handlerErrorMessage(error: unknown): string {
 interface RequestContext<Backend extends RenameBackend = HandlerBackend> {
   backend: Backend;
   uri: string;
+  location: { path: string; line: number; character: number };
   pos: { line: number; character: number };
   projectRoot: string;
 }
@@ -104,7 +98,10 @@ function requestPosition(req: DaemonRequest, action: string) {
   ) {
     throw new Error(`positive integer line and character values required for ${action}`);
   }
-  return { path: req.path, pos: toZeroBased(req.line, req.character) };
+  return {
+    location: { path: req.path, line: req.line, character: req.character },
+    pos: toZeroBased(req.line, req.character),
+  };
 }
 
 async function prepareRequest<Backend extends RenameBackend>(
@@ -112,11 +109,12 @@ async function prepareRequest<Backend extends RenameBackend>(
   deps: { getBackend(filePath: string): Backend },
   action: string,
 ): Promise<RequestContext<Backend>> {
-  const { path, pos } = requestPosition(req, action);
+  const position = requestPosition(req, action);
+  const { path } = position.location;
   const backend = deps.getBackend(path);
   const uri = await backend.ensureFile(path);
   const projectRoot = backend.getProjectRoot(path);
-  return { backend, uri, pos, projectRoot };
+  return { backend, uri, ...position, projectRoot };
 }
 
 const preparePositionRequest = Effect.fnUntraced(function* (
@@ -124,19 +122,20 @@ const preparePositionRequest = Effect.fnUntraced(function* (
   deps: HandlerDeps,
   action: string,
 ) {
-  const { path, pos, backend } = yield* Effect.try({
+  const { position, backend } = yield* Effect.try({
     try: () => {
       const position = requestPosition(req, action);
-      return { ...position, backend: deps.getBackend(position.path) };
+      return { position, backend: deps.getBackend(position.location.path) };
     },
     catch: handlerFailure,
   });
+  const { path } = position.location;
   const uri = yield* backend.ensureFileEffect(path);
   const projectRoot = yield* Effect.try({
     try: () => backend.getProjectRoot(path),
     catch: handlerFailure,
   });
-  return { backend, uri, pos, projectRoot };
+  return { backend, uri, ...position, projectRoot };
 });
 
 const BULK_OPEN_CONCURRENCY = 4;
@@ -245,12 +244,10 @@ export const handleHover = Effect.fnUntraced(function* (
   ctx.backend.recordSemanticResult("textDocument/hover", signature ? 1 : 0);
   return okResponse(req.id, {
     action: "hover",
-    path: req.path,
-    line: req.line,
-    character: req.character,
+    ...ctx.location,
     signature,
     ...(docs ? { docs } : {}),
-  } as HoverResult);
+  });
 });
 
 const handleLocationAction = Effect.fnUntraced(function* (
@@ -315,11 +312,9 @@ const handleLocationAction = Effect.fnUntraced(function* (
 
   return okResponse(req.id, {
     action,
-    path: req.path,
-    line: req.line,
-    character: req.character,
+    ...ctx.location,
     locations,
-  } as DefinitionResult | ImplementationResult);
+  });
 });
 
 export function handleDefinition(
@@ -397,14 +392,12 @@ async function handleCallHierarchy(
   ctx.backend.recordSemanticResult(lspMethod, all.length);
   return okResponse(req.id, {
     action,
-    path: req.path,
-    line: req.line,
-    character: req.character,
+    ...ctx.location,
     symbol: symbolName,
     total: all.length,
     items,
     truncated: all.length > MAX,
-  } as IncomingCallsResult | OutgoingCallsResult);
+  });
 }
 
 export async function handleIncomingCalls(
@@ -464,13 +457,11 @@ export const handleReferences = Effect.fnUntraced(function* (
   ctx.backend.recordSemanticResult("textDocument/references", all.length);
   return okResponse(req.id, {
     action: "references",
-    path: req.path,
-    line: req.line,
-    character: req.character,
+    ...ctx.location,
     total: all.length,
     items,
     truncated: all.length > MAX,
-  } as ReferencesResult);
+  });
 });
 
 export async function handleRename(
@@ -529,9 +520,7 @@ export async function handleRename(
     ctx.backend.recordSemanticResult("textDocument/rename", applied.totalEdits);
     return okResponse(req.id, {
       action: "rename",
-      path: req.path,
-      line: req.line,
-      character: req.character,
+      ...ctx.location,
       newName: req.newName,
       totalEdits: applied.totalEdits,
       files: applied.files.map((file) => ({
@@ -539,7 +528,7 @@ export async function handleRename(
         absolutePath: file.absolutePath,
         editCount: file.editCount,
       })),
-    } as RenameResult);
+    });
   } catch (e) {
     return errorResponse(req.id, e instanceof Error ? e.message : String(e));
   }

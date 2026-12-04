@@ -204,7 +204,12 @@ export class SubagentJobManager {
         job.controller.abort();
         this.notifyJobsChanged();
         break;
-      default:
+      case SubagentJobStatus.Cancelling:
+      case SubagentJobStatus.Cancelled:
+      case SubagentJobStatus.Completed:
+      case SubagentJobStatus.Failed:
+      case SubagentJobStatus.Interrupted:
+      case SubagentJobStatus.Rejected:
         break;
     }
     return job;
@@ -265,10 +270,8 @@ export class SubagentJobManager {
           );
           job.resultText = bounded.text;
           job.resultTruncated = bounded.truncated;
-          const details = result.details as Partial<SubagentDetails>;
-          if (typeof details.task === "string" && details.usage) {
-            job.latestDetails = sanitizeDetails(result.details, bounded.text);
-          }
+          const { details } = result;
+          job.latestDetails = sanitizeDetails(details, bounded.text);
           if (job.controller.signal.aborted) {
             job.status = SubagentJobStatus.Cancelled;
           } else if (details.stopReason === "aborted") {

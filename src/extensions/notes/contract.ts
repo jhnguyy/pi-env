@@ -1,8 +1,9 @@
-import { Type, type TSchema } from "typebox";
-import { Errors } from "typebox/value";
+import { Type, type Static, type TSchema } from "typebox";
+import { Check, Errors } from "typebox/value";
 import {
   defineToolContract,
   type DomainToolContext,
+  type DomainToolResult,
 } from "../../packages/tool-contract/tool-contract";
 import {
   DEFAULT_COLLECTION_LIMIT,
@@ -378,10 +379,9 @@ function variantProperties(schema: VariantSchema): Record<string, SchemaNode> {
 }
 
 const NOTES_VARIANT_LIST: readonly Variant[] = NOTES_VARIANTS.anyOf.map((schema) => {
-  const properties = variantProperties(schema);
-  const collection = String(properties.collection?.const ?? "store");
-  const action = properties.action;
-  const actions = action?.const === undefined ? (action?.enum as string[]) : [String(action.const)];
+  const { action, collection: collectionField } = schema.properties;
+  const collection = collectionField.const;
+  const actions = "enum" in action ? action.enum : [action.const];
   return {
     label: actions.length === 1 ? `${collection} ${actions[0]}` : collection,
     collection,
@@ -450,7 +450,7 @@ function flattenNotesVariants() {
   }
   const actionUses = NOTES_VARIANT_LIST.map((variant) => ({
     label: variant.label,
-    schema: variantProperties(variant.schema).action,
+    schema: { ...variant.schema.properties.action },
   }));
   return Type.Object(
     {
@@ -485,8 +485,14 @@ function formatVariantError(error: ReturnType<typeof Errors>[number]): string | 
   return `${error.instancePath.slice(1) || "arguments"} ${error.message}`;
 }
 
+type ParsedNotesParams = Static<typeof NOTES_VARIANTS>;
+type CollectionParams<Collection, Action> = Extract<
+  ParsedNotesParams,
+  { collection: Collection; action: Action }
+>;
+
 /** Reject arguments that the flat schema admits but the selected collection and action do not. */
-export function parseNotesParams(params: NotesParams): NotesParams {
+function parseNotesParams(params: NotesParams): ParsedNotesParams {
   const collection = params.collection ?? "store";
   const variants = NOTES_VARIANT_LIST.filter((variant) => variant.collection === collection);
   const variant = variants.find((candidate) => candidate.actions.includes(params.action));
@@ -496,12 +502,11 @@ export function parseNotesParams(params: NotesParams): NotesParams {
       `notes ${collection} does not support action ${params.action}; use one of: ${supported}`,
     );
   }
+  if (Check(variant.schema, params)) return params;
   const problems = Errors(variant.schema, params)
     .map(formatVariantError)
     .filter((problem) => problem !== undefined);
-  if (problems.length > 0)
-    throw new Error(`Invalid notes ${variant.label} arguments: ${problems.join("; ")}`);
-  return params;
+  throw new Error(`Invalid notes ${variant.label} arguments: ${problems.join("; ")}`);
 }
 
 export interface NotesParams {
@@ -580,61 +585,60 @@ async function executeNotesAction(
   input: NotesParams,
   context: DomainToolContext,
   now: () => Date,
-) {
+): Promise<DomainToolResult<NotesToolDetails>> {
   const params = parseNotesParams(input);
-  const collection = params.collection ?? "store";
-  if (collection !== "store") {
-    return executeCollectionAction(provider, collection, params, context.signal, now);
+  const { signal } = context;
+  switch (params.collection) {
+    case "inbox":
+      return params.action === "read"
+        ? inboxReadAction(provider, params, signal)
+        : inboxWriteAction(provider, params, signal, now);
+    case "projects":
+      switch (params.action) {
+        case "list":
+          return projectsListAction(provider, params, signal);
+        case "read":
+          return projectsReadAction(provider, params, signal);
+        case "write":
+          return projectsWriteAction(provider, params, signal);
+      }
+    case "worklog":
+      return params.action === "read"
+        ? worklogReadAction(provider, params, signal, now)
+        : worklogRecordAction(provider, params, signal, now);
+    case "wiki":
+      return params.action === "read"
+        ? wikiReadAction(provider, params, signal)
+        : wikiWriteAction(provider, params, signal);
+    case "store":
+    case undefined:
+      return executeStoreAction(provider, params, signal);
   }
-  if (params.action === "record") throw invalidCollectionAction(collection, params.action);
-  switch (params.action) {
-    case "index":
-      return indexAction(provider, params, context.signal);
-    case "list":
-      return listAction(provider, params, context.signal);
-    case "read":
-      return readAction(provider, params, context.signal);
-    case "search":
-      return searchAction(provider, params, context.signal);
-    case "resolve":
-      return resolveAction(provider, params, context.signal);
-    case "write":
-      return writeAction(provider, params, context.signal);
-    case "edit":
-      return editAction(provider, params, context.signal);
-    case "delete":
-      return deleteAction(provider, params, context.signal);
-  }
-  throw new Error(`Unsupported notes action: ${String(params.action)}`);
 }
 
-function executeCollectionAction(
+function executeStoreAction(
   provider: NotesProvider,
-  collection: "inbox" | "projects" | "worklog" | "wiki",
-  params: NotesParams,
-  signal: AbortSignal | undefined,
-  now: () => Date,
-) {
-  switch (collection) {
-    case "inbox":
-      if (params.action === "read") return inboxReadAction(provider, params, signal);
-      if (params.action === "write") return inboxWriteAction(provider, params, signal, now);
-      break;
-    case "projects":
-      if (params.action === "list") return projectsListAction(provider, params, signal);
-      if (params.action === "read") return projectsReadAction(provider, params, signal);
-      if (params.action === "write") return projectsWriteAction(provider, params, signal);
-      break;
-    case "worklog":
-      if (params.action === "read") return worklogReadAction(provider, params, signal, now);
-      if (params.action === "record") return worklogRecordAction(provider, params, signal, now);
-      break;
-    case "wiki":
-      if (params.action === "read") return wikiReadAction(provider, params, signal);
-      if (params.action === "write") return wikiWriteAction(provider, params, signal);
-      break;
+  params: Extract<ParsedNotesParams, { collection?: "store" }>,
+  signal?: AbortSignal,
+): Promise<DomainToolResult<NotesToolDetails>> {
+  switch (params.action) {
+    case "index":
+      return indexAction(provider, params, signal);
+    case "list":
+      return listAction(provider, params, signal);
+    case "read":
+      return readAction(provider, params, signal);
+    case "search":
+      return searchAction(provider, params, signal);
+    case "resolve":
+      return resolveAction(provider, params, signal);
+    case "write":
+      return writeAction(provider, params, signal);
+    case "edit":
+      return editAction(provider, params, signal);
+    case "delete":
+      return deleteAction(provider, params, signal);
   }
-  throw invalidCollectionAction(collection, params.action);
 }
 
 async function inboxReadAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
@@ -727,11 +731,11 @@ function inboxResult(
 
 async function inboxWriteAction(
   provider: NotesProvider,
-  params: NotesParams,
+  params: CollectionParams<"inbox", "write">,
   signal: AbortSignal | undefined,
   now: () => Date,
 ) {
-  const kind = requireInboxKind(params.kind);
+  const { kind } = params;
   const text = requireItemText(params.text, "Inbox write");
   const date = localDate(now());
   const path = inboxPath(date);
@@ -787,7 +791,7 @@ async function projectsReadAction(
 
 async function projectsWriteAction(
   provider: NotesProvider,
-  params: NotesParams,
+  params: CollectionParams<"projects", "write">,
   signal?: AbortSignal,
 ) {
   const target = projectTarget(params.target);
@@ -909,7 +913,7 @@ function takeWorklogItems(
 
 async function worklogRecordAction(
   provider: NotesProvider,
-  params: NotesParams,
+  params: CollectionParams<"worklog", "record">,
   signal: AbortSignal | undefined,
   now: () => Date,
 ) {
@@ -958,7 +962,11 @@ async function wikiReadAction(provider: NotesProvider, params: NotesParams, sign
   });
 }
 
-async function wikiWriteAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
+async function wikiWriteAction(
+  provider: NotesProvider,
+  params: CollectionParams<"wiki", "write">,
+  signal?: AbortSignal,
+) {
   const target = wikiTarget(params.target);
   if (target.kind !== "file") throw new Error("notes wiki write requires a Markdown file target");
   return writeDocumentAction(provider, params, target.path, signal, "wiki");
@@ -1035,18 +1043,9 @@ async function readOptionalDocument(
   }
 }
 
-function requireInboxKind(kind: NotesParams["kind"]): InboxItemKind {
-  if (kind === "note" || kind === "followup") return kind;
-  throw new Error("notes inbox write requires kind note or followup");
-}
-
-function requireItemText(text: string | undefined, operation: string): string {
-  if (text === undefined || text.trim() === "") throw new Error(`${operation} requires text`);
+function requireItemText(text: string, operation: string): string {
+  if (text.trim() === "") throw new Error(`${operation} requires text`);
   return text;
-}
-
-function invalidCollectionAction(collection: string, action: string): Error {
-  return new Error(`notes ${collection} does not support action ${action}`);
 }
 
 function wikiChildCursorKey(child: { readonly kind: string; readonly target: string }): string {
@@ -1144,34 +1143,29 @@ function documentResult(
 }
 
 async function writeAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  return writeDocumentAction(provider, params, requirePath(params), signal);
+  const path = requirePath(params);
+  const { content, revision } = params;
+  if (content === undefined) throw new Error("notes write requires content");
+  if (revision === undefined)
+    throw new Error("notes write requires revision; use null only when creating a note");
+  return writeDocumentAction(provider, { content, revision }, path, signal);
 }
 
 async function writeDocumentAction(
   provider: NotesProvider,
-  params: NotesParams,
+  { content, revision }: { content: string; revision: string | null },
   path: string,
   signal?: AbortSignal,
   collection?: DocumentCollection,
 ) {
-  if (params.content === undefined) {
-    const subject = collection === undefined ? "notes write" : `notes ${collection} write`;
-    throw new Error(`${subject} requires content`);
-  }
-  assertNoteSize(params.content);
+  assertNoteSize(content);
+  if (revision !== null) validateRevision(revision, "request");
   const mutation = validateMutation(
-    await provider.write(
-      {
-        path,
-        content: params.content,
-        expectedRevision: requireWriteRevision(params),
-      },
-      signal,
-    ),
+    await provider.write({ path, content, expectedRevision: revision }, signal),
     path,
   );
   return result(`Wrote ${mutation.path}`, {
-    action: params.action,
+    action: "write",
     ...(collection === undefined ? {} : { collection }),
     path: mutation.path,
     revision: mutation.revision,
@@ -1412,32 +1406,23 @@ function validateIndex(index: NotesIndex): NotesIndex {
   return { text: index.text, ...(entries === undefined ? {} : { entries }) };
 }
 
-function validateListResult(result: unknown, limit = MAX_NOTE_COUNT): NotesListResult {
-  if (Array.isArray(result)) {
-    const entries = validateEntries(result as readonly NoteEntry[]);
-    if (entries.length > limit) {
-      throw providerContractError("Notes provider returned more list entries than requested.");
-    }
-    return { entries };
-  }
-  if (!isRecord(result) || !Array.isArray(result.entries)) {
+function validateListResult(result: unknown, limit: number): NotesListResult {
+  const page = Array.isArray(result) ? { entries: result } : result;
+  if (!isRecord(page) || !Array.isArray(page.entries)) {
     throw providerContractError("Notes provider returned an invalid list result.");
   }
-  const entries = validateEntries(result.entries as readonly NoteEntry[]);
-  if (entries.length > limit) {
+  if (page.entries.length > limit) {
     throw providerContractError("Notes provider returned more list entries than requested.");
   }
-  const nextCursor = validateOptionalText(result.nextCursor, MAX_LIST_CURSOR_LENGTH, "list cursor");
+  const entries = validateEntries(page.entries);
+  const nextCursor = validateOptionalText(page.nextCursor, MAX_LIST_CURSOR_LENGTH, "list cursor");
   if (nextCursor === "" || (nextCursor !== undefined && entries.length === 0)) {
     throw providerContractError("Notes provider returned a non-advancing list cursor.");
   }
   return { entries, ...(nextCursor === undefined ? {} : { nextCursor }) };
 }
 
-function validateEntries(entries: readonly NoteEntry[]): readonly NoteEntry[] {
-  if (!Array.isArray(entries) || entries.length > MAX_NOTE_COUNT) {
-    throw providerContractError("Notes provider returned too many entries.");
-  }
+function validateEntries(entries: readonly unknown[]): readonly NoteEntry[] {
   const paths = new Set<string>();
   return entries.map((entry) => {
     if (!isRecord(entry) || typeof entry.path !== "string") {
@@ -1593,14 +1578,6 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function providerContractError(message: string): NotesProviderError {
   return new NotesProviderError({ code: "invalid-provider", message });
-}
-
-function requireWriteRevision(params: NotesParams): string | null {
-  if (params.revision === undefined) {
-    throw new Error("notes write requires revision; use null only when creating a note");
-  }
-  if (params.revision !== null) validateRevision(params.revision, "request");
-  return params.revision;
 }
 
 function requireExistingRevision(params: NotesParams): string {

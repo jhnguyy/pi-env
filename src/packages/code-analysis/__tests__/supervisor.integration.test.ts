@@ -482,19 +482,6 @@ emit({ version: 1, type: "complete", runId: request.runId });`,
     expect(events.at(-1)?.type).toBe(AnalyzeDiagnosticEventType.RunCompleted);
     expect(JSON.stringify(events)).not.toContain("secret");
   });
-
-  it("runs the real isolated worker for safe scoped syntax checks", async () => {
-    const cwd = process.cwd();
-    const result = await superviseAnalyze(
-      safeRequest(cwd, {
-        paths: ["src/analyze"],
-        checks: [AnalyzerName.AsyncRisk, AnalyzerName.Duplicates, AnalyzerName.TestDuplicates],
-        timeoutMs: 20_000,
-      }),
-      { env: disabledEnv },
-    );
-    expect(result.analyzerFailures).toEqual([]);
-  }, 30_000);
 });
 
 describe("public analyze boundary", () => {

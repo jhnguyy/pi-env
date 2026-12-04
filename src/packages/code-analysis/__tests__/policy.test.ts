@@ -74,6 +74,7 @@ describe("safe analyze policy", () => {
       ).toMatchObject({ _tag: "invalid" });
     }
     const invalidRequests: readonly PublicAnalyzeRequest[] = [
+      { cwd, scope: ScopeMode.Paths, checks: [AnalyzerName.Duplicates] },
       { cwd, scope: ScopeMode.Diff, paths: [], checks: [AnalyzerName.Duplicates] },
       {
         cwd,
