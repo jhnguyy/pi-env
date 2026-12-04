@@ -69,6 +69,12 @@ in
       description = "Install the pi-env Ghostty config and themes. Enable only on GUI hosts.";
     };
 
+    sshAskpass.enable = lib.mkEnableOption ''
+      macOS dialogs for OpenSSH prompts, including security-key touch requests
+      that OpenSSH otherwise drops without a terminal. Sets
+      SSH_ASKPASS_REQUIRE=force, so terminal passphrase prompts also use dialogs
+    '';
+
     homeManager.sync = {
       enable = lib.mkEnableOption "pi-env setup checks of this Home Manager flake against the pi-env checkout. `./setup.sh --sync-home-manager` updates the input and switches";
 
@@ -211,6 +217,20 @@ in
           };
         }
       ))
+
+      (lib.mkIf cfg.sshAskpass.enable {
+        assertions = [
+          {
+            assertion = pkgs.stdenv.hostPlatform.isDarwin;
+            message = "pi-env.sshAskpass.enable requires macOS.";
+          }
+        ];
+        home.sessionVariables = {
+          SSH_ASKPASS = lib.getExe (import ./ssh-askpass.nix { inherit pkgs; });
+          # Without DISPLAY, OpenSSH runs askpass only when forced.
+          SSH_ASKPASS_REQUIRE = "force";
+        };
+      })
 
       (lib.mkIf cfg.ghostty.enable {
         home.file = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
