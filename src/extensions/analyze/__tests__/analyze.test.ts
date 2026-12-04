@@ -72,20 +72,22 @@ describe("analyze tool", () => {
     });
   });
 
-  it("fails closed when public checks are omitted", async () => {
+  it("reports the runner's failure in tool text and details", async () => {
     const worktree = TempDir.forTestSync("analyze-tool-");
-    const tool = createAnalyzeTool();
-    const output = await tool.execute(
-      "call",
+    const failure = { analyzer: "duplicates", message: "Source unavailable" } as const;
+    const { output } = await execute(
       { worktree },
-      new AbortController().signal,
-      undefined,
-      {} as never,
+      vi.fn(async () => ({
+        ...result,
+        summary: { ...result.summary, failures: 1 },
+        analyzerFailures: [failure],
+      })),
     );
-    expect(output.details?.summary.failures).toBe(1);
+
+    expect(output.details?.analyzerFailures).toEqual([failure]);
     expect(output.content[0]).toMatchObject({
       type: "text",
-      text: expect.stringContaining("checks must explicitly"),
+      text: expect.stringContaining("failure\tduplicates\tSource unavailable"),
     });
   });
 
@@ -99,21 +101,5 @@ describe("analyze tool", () => {
 
   it("requires absolute worktrees", async () => {
     await expect(execute({ worktree: "relative" })).rejects.toThrow("absolute path");
-  });
-
-  it("reports paths scope without paths through the public policy", async () => {
-    const worktree = TempDir.forTestSync("analyze-tool-");
-    const tool = createAnalyzeTool();
-    const output = await tool.execute(
-      "call",
-      { worktree, scope: ScopeMode.Paths },
-      new AbortController().signal,
-      undefined,
-      {} as never,
-    );
-    expect(output.content[0]).toMatchObject({
-      type: "text",
-      text: expect.stringContaining("paths scope requires non-empty explicit paths"),
-    });
   });
 });

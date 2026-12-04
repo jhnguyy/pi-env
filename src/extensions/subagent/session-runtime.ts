@@ -156,10 +156,8 @@ export class SubagentSessionRuntime {
           onChildUsage: this.accounting.childReporter(),
           runId: toolCallId,
           supervisor,
-          sessionStorage:
-            this.sessionState === SubagentSessionState.Active ? this.sessionStorage : undefined,
-          telemetryRuntime:
-            this.sessionState === SubagentSessionState.Active ? this.telemetryRuntime : undefined,
+          sessionStorage: this.sessionStorage,
+          telemetryRuntime: this.telemetryRuntime,
         }),
         (error) => {
           const reason =

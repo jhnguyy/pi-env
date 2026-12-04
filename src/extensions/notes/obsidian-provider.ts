@@ -81,10 +81,7 @@ class ObsidianProvider implements NotesProvider {
   ) {}
 
   async index(signal?: AbortSignal) {
-    const { entries, nextCursor } = await this.list({ limit: MAX_NOTE_COUNT }, signal);
-    if (nextCursor !== undefined) {
-      throw resourceLimit(`Notes index inventory exceeds ${MAX_NOTE_COUNT} notes.`);
-    }
+    const { entries } = await this.list({ limit: MAX_NOTE_COUNT }, signal);
     return {
       text: formatObsidianIndex(entries),
       entries: entries.slice(0, MAX_INDEX_ENTRIES),
@@ -154,10 +151,7 @@ class ObsidianProvider implements NotesProvider {
       throw resourceLimit(`Notes search query exceeds ${MAX_SEARCH_QUERY_LENGTH} characters.`);
     }
     try {
-      const { entries: notes, nextCursor } = await this.list({ limit: MAX_NOTE_COUNT }, signal);
-      if (nextCursor !== undefined) {
-        throw resourceLimit(`Notes search inventory exceeds ${MAX_NOTE_COUNT} notes.`);
-      }
+      const { entries: notes } = await this.list({ limit: MAX_NOTE_COUNT }, signal);
       const needle = request.query.toLocaleLowerCase();
       const limit = Math.min(request.limit ?? MAX_SEARCH_RESULTS, MAX_SEARCH_RESULTS);
       const results: NoteSearchResult[] = [];
@@ -245,7 +239,7 @@ class ObsidianProvider implements NotesProvider {
   }
 
   private async create(
-    normalized: string,
+    normalized: NormalizedNotePath,
     content: string,
     signal?: AbortSignal,
   ): Promise<NotesMutationResult> {
@@ -271,7 +265,7 @@ class ObsidianProvider implements NotesProvider {
     });
   }
 
-  private async requireMissing(notePath: string): Promise<void> {
+  private async requireMissing(notePath: NormalizedNotePath): Promise<void> {
     try {
       await this.resolveExistingNote(notePath);
       throw conflict(notePath);
@@ -282,7 +276,7 @@ class ObsidianProvider implements NotesProvider {
   }
 
   private async verifyCurrent(
-    notePath: string,
+    notePath: NormalizedNotePath,
     expectedTarget: ResolvedNote,
     expectedRevision: string,
   ): Promise<void> {
@@ -292,9 +286,8 @@ class ObsidianProvider implements NotesProvider {
     if (document.revision !== expectedRevision) throw conflict(notePath);
   }
 
-  private async resolveExistingNote(notePath: string): Promise<ResolvedNote> {
-    const normalized = normalizeNotePath(notePath);
-    const lexical = path.resolve(this.root, ...normalized.split("/"));
+  private async resolveExistingNote(notePath: NormalizedNotePath): Promise<ResolvedNote> {
+    const lexical = path.resolve(this.root, ...notePath.split("/"));
     assertLexicallyContained(this.root, lexical, notePath);
     let lexicalMetadata;
     try {
@@ -335,9 +328,8 @@ class ObsidianProvider implements NotesProvider {
     };
   }
 
-  private async resolveWritableNote(notePath: string): Promise<string> {
-    const normalized = normalizeNotePath(notePath);
-    const lexical = path.resolve(this.root, ...normalized.split("/"));
+  private async resolveWritableNote(notePath: NormalizedNotePath): Promise<string> {
+    const lexical = path.resolve(this.root, ...notePath.split("/"));
     assertLexicallyContained(this.root, lexical, notePath);
     const parent = path.dirname(lexical);
     await assertNoSymlinkPath(this.root, parent, notePath, true);
@@ -448,7 +440,10 @@ function providerError(cause: unknown, message: string): unknown {
   return new NotesProviderError({ code: "io", message, cause });
 }
 
-function normalizeNotePath(input: string): string {
+declare const normalizedNotePath: unique symbol;
+type NormalizedNotePath = string & { readonly [normalizedNotePath]: true };
+
+function normalizeNotePath(input: string): NormalizedNotePath {
   const stripped = input.replaceAll("\\", "/");
   if (
     stripped.length === 0 ||
@@ -480,7 +475,7 @@ function normalizeNotePath(input: string): string {
       message: `Note path must end in .md: ${input}`,
     });
   }
-  return normalized;
+  return normalized as NormalizedNotePath;
 }
 
 function normalizePrefix(input: string): string {

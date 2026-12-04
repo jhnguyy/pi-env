@@ -220,13 +220,22 @@ describe("parsed daemon requests", () => {
     },
   );
 
-  it("rejects hover with missing position parameters", async () => {
-    expect(await execute(request("hover", { path: position().path }))).toEqual({
-      id: 41,
-      ok: false,
-      error: "path, line, and character required for hover",
-    });
-  });
+  it.each([
+    [{ line: undefined }, "path, line, and character required for hover"],
+    [{ line: 0 }, "positive integer line and character values required for hover"],
+    [{ line: 1.5 }, "positive integer line and character values required for hover"],
+  ] as const)(
+    "rejects invalid position fields %j before opening a document",
+    async (fields, error) => {
+      const ensureFile = vi.spyOn(backend, "ensureFileEffect");
+      expect(await execute(request("hover", { ...position(), ...fields }))).toEqual({
+        id: 41,
+        ok: false,
+        error,
+      });
+      expect(ensureFile).not.toHaveBeenCalled();
+    },
+  );
 
   it.each(["definition", "implementation"] as const)(
     "returns a %s location with real source body",
@@ -312,12 +321,8 @@ describe("parsed daemon requests", () => {
   );
 
   it.each(["definition", "implementation"] as const)(
-    "preserves %s validation, preparation and LSP failures",
+    "preserves %s preparation and LSP failures",
     async (action) => {
-      expect(await execute(request(action, { ...position(), line: 0 }))).toMatchObject({
-        ok: false,
-        error: `positive integer line and character values required for ${action}`,
-      });
       vi.spyOn(backend, "ensureFileEffect").mockReturnValueOnce(
         Effect.fail(
           new LspBackendError({

@@ -265,10 +265,8 @@ export class SubagentJobManager {
           );
           job.resultText = bounded.text;
           job.resultTruncated = bounded.truncated;
-          const details = result.details as Partial<SubagentDetails>;
-          if (typeof details.task === "string" && details.usage) {
-            job.latestDetails = sanitizeDetails(result.details, bounded.text);
-          }
+          const { details } = result;
+          job.latestDetails = sanitizeDetails(details, bounded.text);
           if (job.controller.signal.aborted) {
             job.status = SubagentJobStatus.Cancelled;
           } else if (details.stopReason === "aborted") {

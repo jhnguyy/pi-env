@@ -41,9 +41,6 @@ function provider(): NotesProvider {
   };
 }
 
-// Pi validates the flat declaration; execution then requires the matching variant.
-const accepts = (value: unknown) => Check(NOTES_PARAMETERS, value) && Check(NOTES_VARIANTS, value);
-
 describe("notes tool contract", () => {
   it("declares variant fields at the top level and enforces the variant at execution", async () => {
     const flat: {
@@ -83,7 +80,14 @@ describe("notes tool contract", () => {
     await expect(
       contract.execute({ collection: "projects", action: "list", limit: 201 }, { cwd: "/repo" }),
     ).rejects.toThrow("Invalid notes projects list arguments: limit");
+    await expect(
+      contract.execute({ collection: "inbox", action: "write", text: "Capture" }, { cwd: "/repo" }),
+    ).rejects.toThrow("Invalid notes inbox write arguments: missing kind");
+    await expect(contract.execute({ action: "record" }, { cwd: "/repo" })).rejects.toThrow(
+      "notes store does not support action record",
+    );
     expect(fake.list).not.toHaveBeenCalled();
+    expect(fake.read).not.toHaveBeenCalled();
     expect(fake.write).not.toHaveBeenCalled();
     expect(fake.search).not.toHaveBeenCalled();
   });
@@ -251,13 +255,9 @@ describe("notes tool contract", () => {
     expect(cursor).toEqual(expect.any(String));
     if (cursor === undefined) throw new Error("Expected a Project continuation cursor");
     expect(cursor.length).toBeGreaterThan(4_096);
-    expect(
-      accepts({
-        collection: "projects",
-        action: "list",
-        cursor,
-      }),
-    ).toBe(true);
+    expect(Check(contract.parameters, { collection: "projects", action: "list", cursor })).toBe(
+      true,
+    );
 
     const second = await contract.execute(
       { collection: "projects", action: "list", cursor },
@@ -265,7 +265,7 @@ describe("notes tool contract", () => {
     );
     expect(second.details.items).toEqual([expect.objectContaining({ target })]);
     expect(
-      accepts({
+      Check(contract.parameters, {
         collection: "projects",
         action: "list",
         cursor: "x".repeat(MAX_LIST_CURSOR_LENGTH + 1),
