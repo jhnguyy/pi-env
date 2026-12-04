@@ -90,6 +90,16 @@ it("counts existing files that bash commands named and drops dependencies and sk
   expect(overview.details).toEqual({ readFiles: ["src/z.ts"], modifiedFiles: [] });
 });
 
+it("keeps modified skill files that read filtering would hide", () => {
+  const root = repo(["skills/review/SKILL.md"]);
+  const overview = fileOverview(
+    compaction(root, { read: ["skills/review/SKILL.md"], edited: ["skills/review/SKILL.md"] }),
+    root,
+  );
+
+  expect(overview.details).toEqual({ readFiles: [], modifiedFiles: ["skills/review/SKILL.md"] });
+});
+
 it("carries forward files from an earlier extension compaction", () => {
   const root = repo([]);
   const earlier = {

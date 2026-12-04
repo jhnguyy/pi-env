@@ -24,10 +24,11 @@ export function fileOverview(
   cwd: string,
 ): { section: string; details: FileDetails } {
   const { modified, read } = touchedPaths(event, cwd);
-  const shown = (paths: Iterable<string>) =>
-    [...new Set([...paths].flatMap((path) => displayPath(path, cwd) ?? []))].sort();
-  const modifiedFiles = shown(modified);
-  const readFiles = shown(read).filter((path) => !modifiedFiles.includes(path));
+  // Modified files are always shown; dependency, skill, and scratch reads are noise.
+  const shown = (paths: Iterable<string>, filtered: boolean) =>
+    [...new Set([...paths].flatMap((path) => displayPath(path, cwd, filtered) ?? []))].sort();
+  const modifiedFiles = shown(modified, false);
+  const readFiles = shown(read, true).filter((path) => !modifiedFiles.includes(path));
 
   const byFolder = new Map<string, string[]>();
   for (const path of readFiles)
@@ -49,10 +50,14 @@ function touchedPaths(event: SessionBeforeCompactEvent, cwd: string) {
   const { fileOps, messagesToSummarize, turnPrefixMessages } = event.preparation;
   const modified = new Set([...fileOps.edited, ...fileOps.written]);
   const read = new Set(fileOps.read);
-  for (const entry of event.branchEntries) {
-    if (entry.type !== "compaction" || !entry.fromHook || !isFileDetails(entry.details)) continue;
-    for (const path of entry.details.modifiedFiles) modified.add(path);
-    for (const path of entry.details.readFiles) read.add(path);
+  // Each extension compaction already carries its predecessors' lists, so the latest one suffices.
+  const earlier = [...event.branchEntries]
+    .reverse()
+    .find((entry) => entry.type === "compaction" && entry.fromHook && isFileDetails(entry.details));
+  const details = earlier?.type === "compaction" ? earlier.details : undefined;
+  if (isFileDetails(details)) {
+    for (const path of details.modifiedFiles) modified.add(path);
+    for (const path of details.readFiles) read.add(path);
   }
   for (const path of bashPaths([...messagesToSummarize, ...turnPrefixMessages], cwd))
     read.add(path);
@@ -78,12 +83,13 @@ function bashPaths(messages: AgentMessage[], cwd: string): string[] {
   );
 }
 
-function displayPath(path: string, cwd: string): string | undefined {
+function displayPath(path: string, cwd: string, filtered: boolean): string | undefined {
   const absolute = resolve(cwd, path);
   const local = relative(cwd, absolute);
   const outside = local.startsWith("..") || isAbsolute(local);
-  if (IGNORED.some((pattern) => pattern.test(absolute))) return undefined;
-  if (outside && absolute.startsWith(tmpdir())) return undefined;
+  const noise =
+    IGNORED.some((pattern) => pattern.test(absolute)) || (outside && absolute.startsWith(tmpdir()));
+  if (filtered && noise) return undefined;
   return outside ? absolute : local;
 }
 

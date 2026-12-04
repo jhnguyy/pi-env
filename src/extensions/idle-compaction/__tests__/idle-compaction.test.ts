@@ -69,7 +69,8 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
   };
   bindIdleCompaction(pi, { settings: () => settings, now: Date.now });
 
-  const state = { leafId: "leaf-1", idle: true, tokens: 120_000 };
+  const state = { idle: true, tokens: 120_000, branch: [{ type: "message", id: "leaf-1" }] };
+  let respond = async () => summaryMessage("## Goal\nFix the launcher.");
   const requests: Context[] = [];
   const compactions: CompactOptions[] = [];
   const ctx = {
@@ -77,33 +78,39 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
     model,
     isIdle: () => state.idle,
     getContextUsage: () => ({ tokens: state.tokens, contextWindow: 200_000, percent: 60 }),
-    sessionManager: { getLeafId: () => state.leafId, getSessionId: () => "session-1" },
+    sessionManager: { getBranch: () => state.branch, getSessionId: () => "session-1" },
     modelRegistry: {
       streamSimple: (_model: Model<"anthropic-messages">, context: Context) => {
         requests.push(context);
-        return { result: async () => summaryMessage("## Goal\nFix the launcher.") };
+        return { result: () => respond() };
       },
     },
     compact: (options: CompactOptions) => {
       compactions.push(options);
+      options.onComplete?.({ summary: "", firstKeptEntryId: "kept-1", tokensBefore: 120_000 });
     },
   } as ExtensionContext;
 
   const emit = (event: ExtensionEvent) =>
     (handlers.get(event.type) ?? []).map((handler) => handler(event, ctx));
 
-  const finishTurn = () => {
+  const setResponse = (next: () => Promise<AssistantMessage>) => {
+    respond = next;
+  };
+
+  const finishTurn = (aborted = false) => {
     state.idle = false;
     emit({ type: "agent_start" });
     emit({ type: "context_with_system", messages: lastRequest });
     emit({ type: "message_end", message: lastReply });
     state.idle = true;
-    emit({ type: "agent_settled", aborted: false });
+    emit({ type: "agent_settled", aborted });
   };
 
-  const compactEvent = (): SessionBeforeCompactEvent => ({
+  const compactEvent = (customInstructions?: string): SessionBeforeCompactEvent => ({
     type: "session_before_compact",
     reason: "manual",
+    customInstructions,
     willRetry: false,
     branchEntries: [],
     preparation: {
@@ -122,7 +129,7 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
     signal: new AbortController().signal,
   });
 
-  return { state, requests, compactions, emit, finishTurn, compactEvent };
+  return { state, requests, compactions, emit, finishTurn, compactEvent, setResponse };
 }
 
 beforeEach(() => {
@@ -180,6 +187,8 @@ it("waits for the next warming decision when pi refreshes the cache", async () =
   session.finishTurn();
 
   await vi.advanceTimersByTimeAsync(270_000);
+  // Pi records each refresh as a usage entry, which moves the session leaf.
+  session.state.branch = [...session.state.branch, { type: "usage", id: "warm-1" }];
   session.emit({
     type: "cache_warming_decision",
     action: "warm",
@@ -191,6 +200,8 @@ it("waits for the next warming decision when pi refreshes the cache", async () =
   expect(session.requests).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
   expect(session.requests).toHaveLength(1);
+  await vi.advanceTimersByTimeAsync(TTL_MS + 5_000);
+  expect(session.compactions).toHaveLength(1);
 });
 
 it("keeps the warm context when the user returns before the cache expires", async () => {
@@ -199,7 +210,7 @@ it("keeps the warm context when the user returns before the cache expires", asyn
 
   await vi.advanceTimersByTimeAsync(PREPARE_AT_MS);
   session.state.idle = false;
-  session.state.leafId = "leaf-2";
+  session.state.branch = [...session.state.branch, { type: "message", id: "leaf-2" }];
   session.emit({ type: "agent_start" });
   await vi.advanceTimersByTimeAsync(TTL_MS);
   expect(session.compactions).toHaveLength(0);
@@ -227,4 +238,49 @@ it("leaves sessions alone when disabled or below the context threshold", async (
   expect(disabled.requests).toHaveLength(0);
   expect(disabled.compactions).toHaveLength(0);
   expect(small.compactions).toHaveLength(0);
+});
+
+it("skips the summary when its timer fires after the cache already expired", async () => {
+  const session = harness();
+  session.finishTurn();
+
+  // A sleeping laptop fires the timer late; replaying the context then would be a full-price write.
+  vi.setSystemTime(TTL_MS);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(session.requests).toHaveLength(0);
+  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  expect(session.compactions).toHaveLength(1);
+  expect(session.emit(session.compactEvent())).toEqual([undefined]);
+});
+
+it("drops an in-flight summary when the user returns", async () => {
+  const session = harness();
+  let finish: (message: AssistantMessage) => void = () => {};
+  session.setResponse(() => new Promise((resolve) => (finish = resolve)));
+  session.finishTurn();
+  await vi.advanceTimersByTimeAsync(PREPARE_AT_MS);
+  expect(session.requests).toHaveLength(1);
+
+  session.state.idle = false;
+  session.emit({ type: "agent_start" });
+  finish(summaryMessage("## Goal\nStale."));
+  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  expect(session.compactions).toHaveLength(0);
+});
+
+it("does nothing after an aborted run", async () => {
+  const session = harness();
+  session.finishTurn(true);
+  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  expect(session.requests).toHaveLength(0);
+  expect(session.compactions).toHaveLength(0);
+});
+
+it("leaves a manual compaction to pi while a summary is prepared", async () => {
+  const session = harness();
+  session.finishTurn();
+  await vi.advanceTimersByTimeAsync(PREPARE_AT_MS);
+  expect(session.requests).toHaveLength(1);
+
+  expect(session.emit(session.compactEvent("Focus on the tests"))).toEqual([undefined]);
 });
