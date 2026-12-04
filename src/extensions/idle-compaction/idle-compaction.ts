@@ -1,11 +1,11 @@
+import { readFileSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import {
   getCacheWarmingDelayMs,
   getPromptCacheTtlMs,
   isCacheWarmingReplayable,
-  type Api,
-  type AssistantMessage,
-  type Model,
   type SimpleStreamOptions,
   type Usage,
 } from "@earendil-works/pi-ai";
@@ -13,9 +13,9 @@ import {
   convertToLlm,
   type ExtensionAPI,
   type ExtensionContext,
-  type SessionBeforeCompactEvent,
   type SessionBeforeCompactResult,
 } from "@earendil-works/pi-coding-agent";
+import { fileOverview } from "./files";
 
 export interface IdleCompactionSettings {
   readonly enabled: boolean;
@@ -27,57 +27,35 @@ export interface IdleCompactionDeps {
   readonly now: () => number;
 }
 
-type IdleCompactionApi = Pick<ExtensionAPI, "on" | "getThinkingLevel">;
-
 // The warmer decides at getCacheWarmingDelayMs(ttl); look just after it so a refresh it sends is already visible.
 const AFTER_WARM_DECISION_MS = 2_000;
 const COLD_MARGIN_MS = 5_000;
 const SUMMARY_MAX_TOKENS = 16_384;
 
-export const SUMMARY_REQUEST = `Write a context checkpoint so this session can continue after its earlier history is compacted. Do not continue the work, call tools, or answer open questions. Use this format and omit empty sections:
-
-## Goal
-The user's original request and the current goal, in the user's words where possible.
-
-## Constraints & Preferences
-Constraints, permissions, and preferences the user stated, with their scope.
-
-## Progress
-### In Progress
-### Blocked
-### Done
-Outcomes only, each with its commit, pull request, note, or file.
-
-## Key Decisions
-Each decision, its rationale, and who made it (user, or agent proposal not yet confirmed).
-
-## Next Steps
-
-## Critical Context
-Paths, branches, worktrees, commit SHAs, commands, and errors needed to continue. Point to where full results live instead of copying them.
-
-Keep exact file paths, names, and error messages.`;
-
-interface PreparedSummary {
-  readonly leafId: string;
-  readonly text: string;
-  readonly usage: Usage;
-}
+// Bundles load from dist/; tests load the source beside the template.
+const moduleDir = dirname(fileURLToPath(import.meta.url));
+export const SUMMARY_REQUEST_PATH = join(
+  basename(moduleDir) === "dist" ? dirname(moduleDir) : moduleDir,
+  "summary-request.md",
+);
 
 interface IdleWatch {
   readonly ctx: ExtensionContext;
   readonly leafId: string;
   readonly ttlMs: number;
+  readonly controller: AbortController;
   timer?: ReturnType<typeof setTimeout>;
-  summary?: PreparedSummary;
-  controller: AbortController;
+  summary?: { readonly text: string; readonly usage: Usage };
 }
 
 /**
  * Compacts an idle session once its prompt cache has expired, using a summary written while the cache was still
  * warm so the summary request reads the cached prefix instead of paying for it again.
  */
-export function bindIdleCompaction(pi: IdleCompactionApi, deps: IdleCompactionDeps): void {
+export function bindIdleCompaction(
+  pi: Pick<ExtensionAPI, "on" | "getThinkingLevel">,
+  deps: IdleCompactionDeps,
+): void {
   // The last request is the cached prefix; the reply it produced follows it uncached.
   let lastRequest: AgentMessage[] | undefined;
   let lastReply: AgentMessage | undefined;
@@ -85,47 +63,77 @@ export function bindIdleCompaction(pi: IdleCompactionApi, deps: IdleCompactionDe
   let compactedLeafId: string | undefined;
   let watch: IdleWatch | undefined;
 
-  const drop = (current: IdleWatch | undefined) => {
+  const drop = (current = watch) => {
     if (!current || watch !== current) return;
-    if (current.timer) clearTimeout(current.timer);
+    clearTimeout(current.timer);
     current.controller.abort();
     watch = undefined;
   };
-  const cancel = () => drop(watch);
 
   const stillIdle = (current: IdleWatch) =>
     watch === current &&
     current.ctx.isIdle() &&
     current.ctx.sessionManager.getLeafId() === current.leafId;
 
-  const at = (current: IdleWatch, time: number, step: (current: IdleWatch) => void) => {
+  const schedule = (current: IdleWatch, time: number, step: (current: IdleWatch) => unknown) => {
     current.timer = setTimeout(() => step(current), Math.max(0, time - deps.now()));
     current.timer.unref?.();
   };
 
-  const prepare = async (current: IdleWatch) => {
-    if (!stillIdle(current)) return drop(current);
-    const decisionAt = lastCacheTouchAt + (getCacheWarmingDelayMs(current.ttlMs) ?? 0);
-    if (deps.now() < decisionAt + AFTER_WARM_DECISION_MS) {
-      // A cache refresh moved the expiry; wait for the warmer's next decision.
-      return at(current, decisionAt + AFTER_WARM_DECISION_MS, (next) => void prepare(next));
-    }
-    const conversation = lastRequest && lastReply ? [...lastRequest, lastReply] : undefined;
-    const sentAt = deps.now();
-    current.summary = await summarize(pi, current, conversation);
-    if (!stillIdle(current)) return drop(current);
-    // Reading the cached prefix refreshes the entry, so the cache stays warm for another lifetime.
-    if (current.summary) lastCacheTouchAt = sentAt;
-    at(current, lastCacheTouchAt + current.ttlMs + COLD_MARGIN_MS, apply);
-  };
-
   const apply = (current: IdleWatch) => {
     if (!stillIdle(current)) return drop(current);
-    if (deps.now() < lastCacheTouchAt + current.ttlMs + COLD_MARGIN_MS) {
-      return at(current, lastCacheTouchAt + current.ttlMs + COLD_MARGIN_MS, apply);
-    }
+    const coldAt = lastCacheTouchAt + current.ttlMs + COLD_MARGIN_MS;
+    if (deps.now() < coldAt) return schedule(current, coldAt, apply);
     compactedLeafId = current.leafId;
     current.ctx.compact({ onError: () => drop(current) });
+  };
+
+  const prepare = async (current: IdleWatch) => {
+    if (!stillIdle(current)) return drop(current);
+    const decideAt =
+      lastCacheTouchAt + (getCacheWarmingDelayMs(current.ttlMs) ?? 0) + AFTER_WARM_DECISION_MS;
+    // A cache refresh moved the expiry; wait for the warmer's next decision.
+    if (deps.now() < decideAt) return schedule(current, decideAt, prepare);
+
+    const { ctx, controller } = current;
+    const level = pi.getThinkingLevel();
+    const options: SimpleStreamOptions = {
+      maxTokens: Math.min(ctx.model?.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS),
+      sessionId: ctx.sessionManager.getSessionId(),
+      signal: controller.signal,
+      ...(level === "off" ? {} : { reasoning: level }),
+    };
+    // Without a replayable request the summary would rewrite the cache; pi summarizes at compaction instead.
+    if (ctx.model && lastRequest && lastReply && isCacheWarmingReplayable(ctx.model, options)) {
+      const sentAt = deps.now();
+      try {
+        const instruction = readFileSync(SUMMARY_REQUEST_PATH, "utf8");
+        const response = await ctx.modelRegistry
+          .streamSimple(
+            ctx.model,
+            {
+              messages: [
+                ...convertToLlm([...lastRequest, lastReply]),
+                { role: "user", content: [{ type: "text", text: instruction }], timestamp: sentAt },
+              ],
+            },
+            options,
+          )
+          .result();
+        const text = response.content
+          .flatMap((block) => (block.type === "text" ? [block.text] : []))
+          .join("\n")
+          .trim();
+        if (response.stopReason === "stop" && text) {
+          current.summary = { text, usage: response.usage };
+          // Reading the cached prefix refreshes the entry, so the cache stays warm for another lifetime.
+          lastCacheTouchAt = sentAt;
+        }
+      } catch {
+        // Leave the summary unset; pi's own summarization runs at compaction.
+      }
+    }
+    apply(current);
   };
 
   pi.on("context_with_system", (event) => {
@@ -139,106 +147,37 @@ export function bindIdleCompaction(pi: IdleCompactionApi, deps: IdleCompactionDe
   pi.on("cache_warming_decision", (event) => {
     if (event.action === "warm") lastCacheTouchAt = deps.now();
   });
-  pi.on("agent_start", cancel);
+  pi.on("agent_start", () => drop());
   pi.on("session_shutdown", () => {
-    cancel();
+    drop();
     lastRequest = undefined;
     lastReply = undefined;
   });
 
   pi.on("agent_settled", (_event, ctx) => {
-    cancel();
+    drop();
     const leafId = ctx.sessionManager.getLeafId();
     const settings = deps.settings(ctx.cwd);
-    const tokens = ctx.getContextUsage()?.tokens ?? 0;
     const ttlMs = ctx.model ? getPromptCacheTtlMs(ctx.model, undefined) : undefined;
-    if (!settings.enabled || !leafId || leafId === compactedLeafId) return;
-    if (ttlMs === undefined || tokens < settings.minContextTokens) return;
+    if (!settings.enabled || !leafId || leafId === compactedLeafId || ttlMs === undefined) return;
+    if ((ctx.getContextUsage()?.tokens ?? 0) < settings.minContextTokens) return;
     watch = { ctx, leafId, ttlMs, controller: new AbortController() };
-    at(watch, deps.now(), (current) => void prepare(current));
+    schedule(watch, deps.now(), prepare);
   });
 
   pi.on("session_before_compact", (event, ctx): SessionBeforeCompactResult | undefined => {
     const summary = watch?.summary;
-    if (!summary || summary.leafId !== ctx.sessionManager.getLeafId()) return undefined;
+    if (!summary || watch?.leafId !== ctx.sessionManager.getLeafId()) return undefined;
     watch = undefined;
-    return compactionResult(event, summary);
+    const files = fileOverview(event, ctx.cwd);
+    return {
+      compaction: {
+        summary: summary.text + files.section,
+        firstKeptEntryId: event.preparation.firstKeptEntryId,
+        tokensBefore: event.preparation.tokensBefore,
+        usage: summary.usage,
+        details: files.details,
+      },
+    };
   });
-}
-
-async function summarize(
-  pi: IdleCompactionApi,
-  current: IdleWatch,
-  conversation: AgentMessage[] | undefined,
-): Promise<PreparedSummary | undefined> {
-  const model = current.ctx.model;
-  if (!model || !conversation) return undefined;
-  const options = summaryOptions(pi, current);
-  // Without a replayable request the summary would rewrite the cache; leave summarization to pi at apply time.
-  if (!isCacheWarmingReplayable(model, options)) return undefined;
-  try {
-    const response = await current.ctx.modelRegistry
-      .streamSimple(model, { messages: [...convertToLlm(conversation), summaryRequest()] }, options)
-      .result();
-    const text = summaryText(response);
-    return text ? { leafId: current.leafId, text, usage: response.usage } : undefined;
-  } catch {
-    return undefined;
-  }
-}
-
-function summaryOptions(pi: IdleCompactionApi, current: IdleWatch): SimpleStreamOptions {
-  const level = pi.getThinkingLevel();
-  return {
-    maxTokens: maxSummaryTokens(current.ctx.model),
-    sessionId: current.ctx.sessionManager.getSessionId(),
-    signal: current.controller.signal,
-    ...(level === "off" ? {} : { reasoning: level }),
-  };
-}
-
-function maxSummaryTokens(model: Model<Api> | undefined): number {
-  return Math.min(model?.maxTokens ?? SUMMARY_MAX_TOKENS, SUMMARY_MAX_TOKENS);
-}
-
-function summaryRequest() {
-  return {
-    role: "user" as const,
-    content: [{ type: "text" as const, text: SUMMARY_REQUEST }],
-    timestamp: Date.now(),
-  };
-}
-
-function summaryText(response: AssistantMessage): string | undefined {
-  if (response.stopReason !== "stop") return undefined;
-  const text = response.content
-    .flatMap((block) => (block.type === "text" ? [block.text] : []))
-    .join("\n")
-    .trim();
-  return text || undefined;
-}
-
-function compactionResult(
-  event: SessionBeforeCompactEvent,
-  summary: PreparedSummary,
-): SessionBeforeCompactResult {
-  const { fileOps, firstKeptEntryId, tokensBefore } = event.preparation;
-  const modifiedFiles = [...new Set([...fileOps.edited, ...fileOps.written])].sort();
-  const readFiles = [...fileOps.read].filter((path) => !modifiedFiles.includes(path)).sort();
-  return {
-    compaction: {
-      summary:
-        summary.text +
-        fileSection("read-files", readFiles) +
-        fileSection("modified-files", modifiedFiles),
-      firstKeptEntryId,
-      tokensBefore,
-      usage: summary.usage,
-      details: { readFiles, modifiedFiles },
-    },
-  };
-}
-
-function fileSection(tag: string, paths: readonly string[]): string {
-  return paths.length ? `\n\n<${tag}>\n${paths.join("\n")}\n</${tag}>` : "";
 }

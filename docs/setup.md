@@ -24,8 +24,6 @@ See [the philosophy](../setup/templates/APPEND_SYSTEM.md), [guidance installatio
 
 `PI_CODING_AGENT_DIR` selects user state; `PI_AGENT_DIR` is a legacy alias. Conflicting selections are rejected. See [directory resolution](../setup/agent-dir.sh).
 
-The launcher sets `PI_CACHE_RETENTION=long` unless it is already set. Cache entries then survive pauses of up to an hour where the provider supports it, though Anthropic charges more per cache write. Set `PI_CACHE_RETENTION=short` to keep the provider default.
-
 The [runtime adapter](../setup/runtime.mjs) provides portable CLI installation and session launching. [Hydration](../scripts/hydrate.mjs) prepares dependency-install artifacts. In Nix-backed setups, the [package outputs](../nix/outputs.nix) distinguish a tools-only environment from a toolchain that also supplies Pi. Keeping those outputs separate lets infrastructure provision tools without taking ownership of the application's revision.
 
 ### Declarative host integration

@@ -1,4 +1,4 @@
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fauxAssistantMessage, fauxProvider, type TranscriptContext } from "@earendil-works/pi-ai";
@@ -10,7 +10,7 @@ import {
   SettingsManager,
 } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { bindIdleCompaction, SUMMARY_REQUEST } from "../idle-compaction";
+import { bindIdleCompaction, SUMMARY_REQUEST_PATH } from "../idle-compaction";
 
 // An 11-second cache lifetime keeps the real-timer wait short: summary at ~3s, compaction at ~19s.
 const PROMPT_CACHE_SECONDS = 11;
@@ -98,7 +98,7 @@ it("persists a native compaction entry built from the summary written before the
   expect(summaryRequest?.messages.slice(0, prefix.length)).toEqual(prefix);
   expect(summaryRequest?.messages.slice(prefix.length)).toMatchObject([
     { role: "assistant", content: [{ text: "Docs updated." }] },
-    { role: "user", content: [{ text: SUMMARY_REQUEST }] },
+    { role: "user", content: [{ text: readFileSync(SUMMARY_REQUEST_PATH, "utf8") }] },
   ]);
 
   const compaction = sessionManager.getEntries().find((entry) => entry.type === "compaction");

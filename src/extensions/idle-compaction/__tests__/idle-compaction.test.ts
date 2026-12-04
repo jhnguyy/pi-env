@@ -7,7 +7,8 @@ import type {
   SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { bindIdleCompaction, SUMMARY_REQUEST } from "../idle-compaction";
+import { readFileSync } from "node:fs";
+import { bindIdleCompaction, SUMMARY_REQUEST_PATH } from "../idle-compaction";
 
 const TTL_MS = 300_000;
 // pi-ai's warmer decides at 90% of a 5-minute lifetime; the extension looks 2s later.
@@ -146,7 +147,7 @@ it("summarizes from the warm cache before expiry and compacts with that summary 
   expect(session.requests[0]?.messages.slice(0, -1)).toEqual([...lastRequest, lastReply]);
   expect(session.requests[0]?.messages.at(-1)).toMatchObject({
     role: "user",
-    content: [{ type: "text", text: SUMMARY_REQUEST }],
+    content: [{ type: "text", text: readFileSync(SUMMARY_REQUEST_PATH, "utf8") }],
   });
 
   await vi.advanceTimersByTimeAsync(COLD_AT_MS - PREPARE_AT_MS - 1);
@@ -166,7 +167,11 @@ it("summarizes from the warm cache before expiry and compacts with that summary 
     },
   });
   expect(result).toMatchObject({
-    compaction: { summary: expect.stringContaining("## Goal\nFix the launcher.") },
+    compaction: {
+      summary: expect.stringMatching(
+        /^## Goal\nFix the launcher\.\n\n## Files\nModified:\n- setup\/templates\/pi-launcher\.sh\nRead:\n- docs\/setup\.md$/,
+      ),
+    },
   });
 });
 
