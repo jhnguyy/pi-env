@@ -73,17 +73,37 @@ it("does not pass off an unsearched model answer as search results", async () =>
 });
 
 it.each([
-  { stopReason: "error", errorMessage: "Search unavailable" },
-  { stopReason: "length" },
-  { stopReason: "stop", rawStopReason: "pause_turn" },
-] as const)(
-  "reports incomplete provider responses ($stopReason, $rawStopReason)",
-  async (response) => {
-    const f = await fixture();
-    Object.assign(f.response, response);
-    expect((await f.execute()).isError).toBe(true);
-  },
-);
+  [{ stopReason: "error", errorMessage: "Search unavailable" }, "Search unavailable"],
+  [{ stopReason: "length" }, "Search response incomplete (length)."],
+  [
+    { stopReason: "stop", rawStopReason: "pause_turn" },
+    "Provider paused web search before completing; try a narrower query.",
+  ],
+] as const)("reports incomplete responses even when search ran: %j", async (response, error) => {
+  const f = await fixture();
+  const model = { ...f.model, provider: "anthropic", api: "anthropic-messages" } as const;
+  f.ctx.model = model;
+  Object.assign(f.response, response, { provider: model.provider, api: model.api });
+  f.complete.mockImplementationOnce(async (_model, _context, options) => {
+    await options?.onProviderStreamEvent?.(
+      {
+        type: "content_block_start",
+        index: 0,
+        content_block: {
+          type: "web_search_tool_result",
+          content: [{ type: "web_search_result", url: "https://example.com/release" }],
+        },
+      },
+      model,
+    );
+    return f.response;
+  });
+
+  const result = await f.execute();
+  expect(result).toMatchObject({ isError: true, details: { error } });
+  expect(toolResultText(result)).toContain(error);
+  expect(toolResultText(result)).not.toContain("The release is available.");
+});
 
 it("reports hosted search errors rather than an empty search", async () => {
   const f = await fixture();

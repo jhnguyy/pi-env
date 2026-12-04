@@ -111,13 +111,11 @@ it("compacts just before expiry with the cached conversation available to the su
   expect(session.idle.warmConversation()).toBeUndefined();
 });
 
-it("waits for the warmer's next decision when pi refreshes the cache", async () => {
+it("defers compaction when Pi decides to warm the cache", async () => {
   const session = harness();
   session.finishTurn();
 
   await vi.advanceTimersByTimeAsync(270_000);
-  // Pi records each refresh as a usage entry, which moves the session leaf.
-  session.state.branch = [...session.state.branch, { type: "usage", id: "warm-1" }];
   session.emit({
     type: "cache_warming_decision",
     action: "warm",
@@ -125,6 +123,8 @@ it("waits for the warmer's next decision when pi refreshes the cache", async () 
     missCost: 0.4,
     continuationProbability: 0.15,
   });
+  // Pi records usage after a successful refresh, not when it emits the decision.
+  session.state.branch = [...session.state.branch, { type: "usage", id: "warm-1" }];
   await vi.advanceTimersByTimeAsync(DECIDE_AT_MS - 1);
   expect(session.compactions).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
@@ -141,14 +141,14 @@ it("still compacts after a late timer, but without claiming a warm cache", async
   expect(session.compactions).toEqual([undefined]);
 });
 
-it("keeps the context when the user returns first", async () => {
+it("cancels the old timer on agent start even if the session returns to idle on the same tip", async () => {
   const session = harness();
   session.finishTurn();
 
   await vi.advanceTimersByTimeAsync(DECIDE_AT_MS - 1);
   session.state.idle = false;
-  session.state.branch = [...session.state.branch, { type: "message", id: "leaf-2" }];
   session.emit({ type: "agent_start" });
+  session.state.idle = true;
   await vi.advanceTimersByTimeAsync(TTL_MS);
   expect(session.compactions).toHaveLength(0);
 });

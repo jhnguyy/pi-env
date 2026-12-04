@@ -27,7 +27,7 @@ it("does not start a contract invocation that is already aborted", async () => {
 
 // Isolated adapter check: the same domain contract receives each native invocation's
 // cwd, signal and progress callback. Native execution is covered by SDK integration.
-it("forwards per-invocation native context and compact progress", async () => {
+it("forwards native context, per-invocation results, and compact progress", async () => {
   const seen: Array<{ cwd: string; signal?: AbortSignal }> = [];
   const updates: unknown[] = [];
   const contract: ToolContract<{ value: string }, { cwd: string }> = {
@@ -48,10 +48,22 @@ it("forwards per-invocation native context and compact progress", async () => {
   );
   const [[tool]] = registerTool.mock.calls;
   const signal = new AbortController().signal;
-  await tool.execute("one", { value: "a" }, signal, (update) => updates.push(update), {
-    cwd: "/one",
+  const first = await tool.execute(
+    "one",
+    { value: "a" },
+    signal,
+    (update) => updates.push(update),
+    {
+      cwd: "/one",
+    } as any,
+  );
+  const second = await tool.execute("two", { value: "b" }, undefined, undefined, {
+    cwd: "/two",
   } as any);
-  await tool.execute("two", { value: "b" }, undefined, undefined, { cwd: "/two" } as any);
+  expect([first, second]).toEqual([
+    { content: [{ type: "text", text: "a" }], details: { cwd: "/one" } },
+    { content: [{ type: "text", text: "b" }], details: { cwd: "/two" } },
+  ]);
   expect(seen).toEqual([
     { cwd: "/one", signal },
     { cwd: "/two", signal: undefined },

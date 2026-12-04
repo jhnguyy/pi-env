@@ -1,5 +1,9 @@
 import { describe, expect, it, vi } from "vitest";
-import { ScopeMode, type AnalysisResult } from "../../../packages/code-analysis/model";
+import {
+  AnalyzerName,
+  ScopeMode,
+  type AnalysisResult,
+} from "../../../packages/code-analysis/model";
 import { createAnalyzeTool } from "../index";
 import * as TempDir from "../../../packages/test-support/temp-dir";
 
@@ -45,11 +49,17 @@ describe("analyze tool", () => {
       worktree,
       scope: ScopeMode.Diff,
       ref: "main",
+      checks: [AnalyzerName.Duplicates],
       max_findings: 1,
     });
 
     expect(runner).toHaveBeenCalledWith(
-      expect.objectContaining({ cwd: worktree, scope: ScopeMode.Diff, ref: "main" }),
+      expect.objectContaining({
+        cwd: worktree,
+        scope: ScopeMode.Diff,
+        ref: "main",
+        checks: [AnalyzerName.Duplicates],
+      }),
       expect.any(AbortSignal),
     );
     expect(output.content[0]).toMatchObject({

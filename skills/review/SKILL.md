@@ -23,6 +23,8 @@ Challenge unnecessary complexity with a concrete smaller alternative that preser
 
 Distinguish observed execution, static deduction, and hypotheses. A source inspection, artifact identity, successful build, or completed agent run does not establish successful execution of the affected behavior. Conversely, do not suppress a statically demonstrated bug merely because it has not been reproduced at runtime.
 
+For a changed test or a test you rely on, name the production regression that should make it fail. Check whether a different guard or fallback would still satisfy the assertion, and whether the fake preserves the production inputs and event order that matter to the outcome. When that evidence is uncertain, use a focused regression probe as described in the [testing-practices skill](../testing-practices/SKILL.md#maintain-useful-coverage).
+
 For a material proof gap, identify the smallest focused check and the claim its result would establish. Run it when authorized and practical; otherwise report the gap and its effect on confidence.
 
 ## Consolidate without losing meaning
