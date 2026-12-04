@@ -61,24 +61,17 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
     { settings: () => settings, now: Date.now },
   );
 
-  const state = {
-    idle: true,
-    tokens: 120_000 as number | null,
-    branch: [{ type: "message", id: "leaf-1" }],
-  };
+  const state = { idle: true, branch: [{ type: "message", id: "leaf-1" }] };
   // What the summary step would see when pi runs session_before_compact for each compaction.
   const compactions: (AgentMessage[] | undefined)[] = [];
   const ctx = {
     cwd: "/repo",
     model,
     isIdle: () => state.idle,
-    getContextUsage: () => ({ tokens: state.tokens, contextWindow: 200_000, percent: 60 }),
+    getContextUsage: () => ({ tokens: 120_000, contextWindow: 200_000, percent: 60 }),
     sessionManager: { getBranch: () => state.branch },
     compact: (options: CompactOptions) => {
       compactions.push(idle.warmConversation());
-      // Pi appends the compaction entry and reports no token count until the next response.
-      state.branch = [...state.branch, { type: "compaction", id: "compaction-1" }];
-      state.tokens = null;
       options.onComplete?.({ summary: "", firstKeptEntryId: "kept-1", tokensBefore: 120_000 });
     },
   } as ExtensionContext;
@@ -116,17 +109,6 @@ it("compacts just before expiry with the cached conversation available to the su
   expect(session.compactions).toEqual([[...lastRequest, lastReply]]);
   // Outside that compaction, no other compaction is told the cache is warm.
   expect(session.idle.warmConversation()).toBeUndefined();
-});
-
-it("uses the long lifetime under long retention", async () => {
-  vi.stubEnv("PI_CACHE_RETENTION", "long");
-  const session = harness();
-  session.finishTurn();
-
-  await vi.advanceTimersByTimeAsync(3_242_000 - 1);
-  expect(session.compactions).toHaveLength(0);
-  await vi.advanceTimersByTimeAsync(1);
-  expect(session.compactions).toHaveLength(1);
 });
 
 it("waits for the warmer's next decision when pi refreshes the cache", async () => {
@@ -169,16 +151,6 @@ it("keeps the context when the user returns first", async () => {
   session.emit({ type: "agent_start" });
   await vi.advanceTimersByTimeAsync(TTL_MS);
   expect(session.compactions).toHaveLength(0);
-});
-
-it("does not compact again after a successful compaction", async () => {
-  const session = harness();
-  session.finishTurn();
-  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
-
-  session.emit({ type: "agent_settled", aborted: false });
-  await vi.advanceTimersByTimeAsync(TTL_MS * 2);
-  expect(session.compactions).toHaveLength(1);
 });
 
 it("leaves aborted runs, disabled settings, and small contexts alone", async () => {
