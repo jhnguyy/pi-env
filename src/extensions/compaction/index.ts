@@ -20,6 +20,6 @@ function readSettings(cwd: string): IdleCompactionSettings {
 }
 
 export default function (pi: ExtensionAPI): void {
-  bindCompactionSummary(pi);
-  bindIdleCompaction(pi, { settings: readSettings, now: Date.now });
+  const idle = bindIdleCompaction(pi, { settings: readSettings, now: Date.now });
+  bindCompactionSummary(pi, idle.warmConversation);
 }

@@ -60,17 +60,25 @@ const message = (text: string): AgentMessage => ({
   timestamp: 0,
 });
 
-function harness(replies: AssistantMessage[]) {
+function harness(
+  replies: AssistantMessage[],
+  warm?: AgentMessage[],
+  level: "off" | "high" = "high",
+) {
   let handler: ((event: ExtensionEvent, ctx: ExtensionContext) => unknown) | undefined;
-  bindCompactionSummary({
-    on(_name: string, candidate: unknown) {
-      handler = candidate as typeof handler;
-      return () => {};
+  bindCompactionSummary(
+    {
+      on(_name: string, candidate: unknown) {
+        handler = candidate as typeof handler;
+        return () => {};
+      },
+      getThinkingLevel: () => level,
     },
-    getThinkingLevel: () => "high" as const,
-  });
+    () => warm,
+  );
   const requests: { context: Context; options?: SimpleStreamOptions }[] = [];
   const ctx = {
+    cwd: "/repo",
     model,
     sessionManager: { getSessionId: () => "session-1" },
     modelRegistry: {
@@ -117,17 +125,18 @@ function harness(replies: AssistantMessage[]) {
   return { compact, requests, userText };
 }
 
-it("summarizes the compacted span with the summary template and adds no file lists", async () => {
+it("summarizes the compacted span with the summary template and a folder file overview", async () => {
   const session = harness([reply("## Goal\nFix the launcher.")]);
 
   const result = await session.compact({});
 
   expect(result).toEqual({
     compaction: {
-      summary: "## Goal\nFix the launcher.",
+      summary: "## Goal\nFix the launcher.\n\n## Files\nRead:\n- docs/setup.md",
       firstKeptEntryId: "kept-1",
       tokensBefore: 150_000,
       usage: usage(25),
+      details: { readFiles: ["docs/setup.md"], modifiedFiles: [] },
     },
   });
   expect(session.requests[0]?.context.systemPrompt).toBe(prompt("system"));
@@ -162,7 +171,9 @@ it("summarizes a split turn's prefix separately and merges it as pi does", async
   expect(session.userText(1).endsWith(`# Instructions\n${prompt("turn-prefix")}`)).toBe(true);
   expect(result).toMatchObject({
     compaction: {
-      summary: "history\n\n---\n\n**Turn Context (split turn):**\n\nprefix",
+      summary: expect.stringMatching(
+        /^history\n\n---\n\n\*\*Turn Context \(split turn\):\*\*\n\nprefix\n\n## Files/,
+      ),
       usage: { output: 13, totalTokens: 213, cost: { total: 0.6 } },
     },
   });
@@ -172,4 +183,46 @@ it("leaves the summary to pi when the model does not return one", async () => {
   const session = harness([reply("partial", "length")]);
 
   expect(await session.compact({})).toBeUndefined();
+});
+
+it("replays the still-cached conversation for an idle compaction so the summary reads the cache", async () => {
+  const cached = [message("Fix the launcher."), reply("Launcher fixed.")];
+  const session = harness([reply("## Goal\nFix the launcher.")], cached, "off");
+
+  const result = await session.compact({});
+
+  expect(session.requests).toHaveLength(1);
+  expect(session.requests[0]?.context.systemPrompt).toBeUndefined();
+  expect(session.requests[0]?.context.messages.slice(0, -1)).toEqual(cached);
+  expect(session.requests[0]?.context.messages.at(-1)).toMatchObject({
+    role: "user",
+    content: [{ type: "text", text: prompt("summary") }],
+  });
+  // The cache is only read when the request keeps the session's retention.
+  expect(session.requests[0]?.options?.cacheRetention).toBeUndefined();
+  expect(result).toMatchObject({
+    compaction: { summary: "## Goal\nFix the launcher.\n\n## Files\nRead:\n- docs/setup.md" },
+  });
+});
+
+it("falls back to the serialized summary when the cached replay fails", async () => {
+  const session = harness(
+    [reply("partial", "length"), reply("serialized")],
+    [message("Fix it.")],
+    "off",
+  );
+
+  const result = await session.compact({});
+
+  expect(session.requests[1]?.context.systemPrompt).toBe(prompt("system"));
+  expect(result).toMatchObject({ compaction: { summary: expect.stringMatching(/^serialized/) } });
+});
+
+it("summarizes without the cache when budget-based thinking would change its key", async () => {
+  const session = harness([reply("serialized")], [message("Fix it.")], "high");
+
+  await session.compact({});
+
+  expect(session.requests).toHaveLength(1);
+  expect(session.requests[0]?.context.systemPrompt).toBe(prompt("system"));
 });

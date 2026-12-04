@@ -1,3 +1,4 @@
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type { Model } from "@earendil-works/pi-ai";
 import type {
   CompactOptions,
@@ -7,8 +8,9 @@ import type {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { bindIdleCompaction } from "../idle-compaction";
 
+// Pi's warmer decides at 90% of a 5-minute lifetime; the trigger looks 2s later, still before expiry.
 const TTL_MS = 300_000;
-const COLD_AT_MS = TTL_MS + 5_000;
+const DECIDE_AT_MS = 272_000;
 
 const model = {
   id: "claude-test",
@@ -24,11 +26,32 @@ const model = {
   promptCache: { short: 300, long: 3600 },
 } satisfies Model<"anthropic-messages">;
 
+const lastRequest: AgentMessage[] = [
+  { role: "user", content: [{ type: "text", text: "Fix the launcher." }], timestamp: 1 },
+];
+const lastReply: AgentMessage = {
+  role: "assistant",
+  content: [{ type: "text", text: "Launcher fixed." }],
+  api: model.api,
+  provider: model.provider,
+  model: model.id,
+  usage: {
+    input: 0,
+    output: 0,
+    cacheRead: 0,
+    cacheWrite: 0,
+    totalTokens: 0,
+    cost: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, total: 0 },
+  },
+  stopReason: "stop",
+  timestamp: 2,
+};
+
 type Handler = (event: ExtensionEvent, ctx: ExtensionContext) => unknown;
 
 function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
   const handlers = new Map<string, Handler[]>();
-  bindIdleCompaction(
+  const idle = bindIdleCompaction(
     {
       on(name: string, handler: unknown) {
         handlers.set(name, [...(handlers.get(name) ?? []), handler as Handler]);
@@ -39,7 +62,8 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
   );
 
   const state = { idle: true, branch: [{ type: "message", id: "leaf-1" }] };
-  const compactions: CompactOptions[] = [];
+  // What the summary step would see when pi runs session_before_compact for each compaction.
+  const compactions: (AgentMessage[] | undefined)[] = [];
   const ctx = {
     cwd: "/repo",
     model,
@@ -47,7 +71,7 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
     getContextUsage: () => ({ tokens: 120_000, contextWindow: 200_000, percent: 60 }),
     sessionManager: { getBranch: () => state.branch },
     compact: (options: CompactOptions) => {
-      compactions.push(options);
+      compactions.push(idle.warmConversation());
       options.onComplete?.({ summary: "", firstKeptEntryId: "kept-1", tokensBefore: 120_000 });
     },
   } as ExtensionContext;
@@ -57,11 +81,12 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
   const finishTurn = (aborted = false) => {
     state.idle = false;
     emit({ type: "agent_start" });
-    emit({ type: "context_with_system", messages: [] });
+    emit({ type: "context_with_system", messages: lastRequest });
+    emit({ type: "message_end", message: lastReply });
     state.idle = true;
     emit({ type: "agent_settled", aborted });
   };
-  return { state, compactions, emit, finishTurn };
+  return { state, compactions, emit, finishTurn, idle };
 }
 
 beforeEach(() => {
@@ -74,14 +99,16 @@ afterEach(() => {
   vi.unstubAllEnvs();
 });
 
-it("runs pi's compaction once the model's cache lifetime has passed", async () => {
+it("compacts just before expiry with the cached conversation available to the summary", async () => {
   const session = harness();
   session.finishTurn();
 
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS - 1);
+  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS - 1);
   expect(session.compactions).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
-  expect(session.compactions).toHaveLength(1);
+  expect(session.compactions).toEqual([[...lastRequest, lastReply]]);
+  // Outside that compaction, no other compaction is told the cache is warm.
+  expect(session.idle.warmConversation()).toBeUndefined();
 });
 
 it("uses the long lifetime under long retention", async () => {
@@ -89,13 +116,13 @@ it("uses the long lifetime under long retention", async () => {
   const session = harness();
   session.finishTurn();
 
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  await vi.advanceTimersByTimeAsync(3_242_000 - 1);
   expect(session.compactions).toHaveLength(0);
-  await vi.advanceTimersByTimeAsync(3_600_000);
+  await vi.advanceTimersByTimeAsync(1);
   expect(session.compactions).toHaveLength(1);
 });
 
-it("waits for the refreshed expiry when pi warms the cache", async () => {
+it("waits for the warmer's next decision when pi refreshes the cache", async () => {
   const session = harness();
   session.finishTurn();
 
@@ -109,31 +136,41 @@ it("waits for the refreshed expiry when pi warms the cache", async () => {
     missCost: 0.4,
     continuationProbability: 0.15,
   });
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS - 1);
+  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS - 1);
   expect(session.compactions).toHaveLength(0);
   await vi.advanceTimersByTimeAsync(1);
   expect(session.compactions).toHaveLength(1);
 });
 
-it("keeps the context when the user returns before expiry", async () => {
+it("still compacts after a late timer, but without claiming a warm cache", async () => {
   const session = harness();
   session.finishTurn();
 
-  await vi.advanceTimersByTimeAsync(TTL_MS - 1);
+  // A sleeping laptop fires the timer after expiry.
+  vi.setSystemTime(TTL_MS);
+  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
+  expect(session.compactions).toEqual([undefined]);
+});
+
+it("keeps the context when the user returns first", async () => {
+  const session = harness();
+  session.finishTurn();
+
+  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS - 1);
   session.state.idle = false;
   session.state.branch = [...session.state.branch, { type: "message", id: "leaf-2" }];
   session.emit({ type: "agent_start" });
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  await vi.advanceTimersByTimeAsync(TTL_MS);
   expect(session.compactions).toHaveLength(0);
 });
 
 it("compacts an idle period only once", async () => {
   const session = harness();
   session.finishTurn();
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
 
   session.emit({ type: "agent_settled", aborted: false });
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
   expect(session.compactions).toHaveLength(1);
 });
 
@@ -145,7 +182,7 @@ it("leaves aborted runs, disabled settings, and small contexts alone", async () 
   const small = harness({ enabled: true, minContextTokens: 200_000 });
   small.finishTurn();
 
-  await vi.advanceTimersByTimeAsync(COLD_AT_MS);
+  await vi.advanceTimersByTimeAsync(TTL_MS);
   expect([aborted, disabled, small].map((session) => session.compactions.length)).toEqual([
     0, 0, 0,
   ]);

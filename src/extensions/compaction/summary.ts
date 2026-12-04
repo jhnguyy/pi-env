@@ -2,7 +2,12 @@ import { readFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
-import type { Usage } from "@earendil-works/pi-ai";
+import {
+  isCacheWarmingReplayable,
+  type Context,
+  type SimpleStreamOptions,
+  type Usage,
+} from "@earendil-works/pi-ai";
 import {
   convertToLlm,
   serializeConversation,
@@ -10,6 +15,7 @@ import {
   type ExtensionContext,
   type SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
+import { fileOverview } from "./files";
 
 // Bundles load from dist/; tests load the source beside the prompts.
 const moduleDir = dirname(fileURLToPath(import.meta.url));
@@ -20,35 +26,36 @@ export const PROMPTS_DIR = join(
 const prompt = (name: "system" | "summary" | "update" | "turn-prefix") =>
   readFileSync(join(PROMPTS_DIR, `${name}.md`), "utf8").trim();
 
+type Level = ReturnType<ExtensionAPI["getThinkingLevel"]>;
+interface Summary {
+  readonly summary: string;
+  readonly usage?: Usage;
+}
+
 /**
- * Pi's compaction with the summary prompts replaced by the templates in prompts/. Pi still chooses the cut point,
- * kept messages, and previous summary, and persists the entry; this mirrors its summarization (iterative updates,
- * split turns, failure handling) but adds no file lists. Returning undefined lets pi's own summary run instead.
+ * Pi's compaction with the summary prompts replaced by the templates in prompts/ and pi's flat file lists replaced
+ * by a folder overview. Pi still chooses the cut point, kept messages, and previous summary, and persists the entry.
+ * When `warmConversation` supplies the still-cached conversation, the summary request replays it so its input is a
+ * cache read; otherwise this mirrors pi's summarization. Returning undefined lets pi's own compaction run.
  */
-export function bindCompactionSummary(pi: Pick<ExtensionAPI, "on" | "getThinkingLevel">): void {
+export function bindCompactionSummary(
+  pi: Pick<ExtensionAPI, "on" | "getThinkingLevel">,
+  warmConversation: () => AgentMessage[] | undefined = () => undefined,
+): void {
   pi.on("session_before_compact", async (event, ctx) => {
-    const { firstKeptEntryId, tokensBefore, isSplitTurn, turnPrefixMessages } = event.preparation;
+    const level = pi.getThinkingLevel();
     try {
-      const history = await summarizeHistory(event, ctx, pi.getThinkingLevel());
-      const prefix =
-        isSplitTurn && turnPrefixMessages.length > 0
-          ? await summarize(
-              ctx,
-              event,
-              pi.getThinkingLevel(),
-              withFocus(
-                `# Conversation\n${conversation(turnPrefixMessages)}\n\n# Instructions\n${prompt("turn-prefix")}`,
-                event.customInstructions,
-              ),
-            )
-          : undefined;
-      if (!prefix) return { compaction: { firstKeptEntryId, tokensBefore, ...history } };
+      const { summary, usage } =
+        (await summarizeFromCache(event, ctx, level, warmConversation())) ??
+        (await summarizeLikePi(event, ctx, level));
+      const files = fileOverview(event, ctx.cwd);
       return {
         compaction: {
-          firstKeptEntryId,
-          tokensBefore,
-          summary: `${history.summary}\n\n---\n\n**Turn Context (split turn):**\n\n${prefix.summary}`,
-          usage: history.usage ? addUsage(history.usage, prefix.usage) : prefix.usage,
+          summary: summary + files.section,
+          firstKeptEntryId: event.preparation.firstKeptEntryId,
+          tokensBefore: event.preparation.tokensBefore,
+          usage,
+          details: files.details,
         },
       };
     } catch {
@@ -57,49 +64,92 @@ export function bindCompactionSummary(pi: Pick<ExtensionAPI, "on" | "getThinking
   });
 }
 
-async function summarizeHistory(
+/** Replays the cached conversation with the summary template appended; undefined falls back to pi's flow. */
+async function summarizeFromCache(
   event: SessionBeforeCompactEvent,
   ctx: ExtensionContext,
-  level: ReturnType<ExtensionAPI["getThinkingLevel"]>,
-): Promise<{ summary: string; usage?: Usage }> {
-  const { messagesToSummarize, previousSummary, isSplitTurn } = event.preparation;
-  // A split turn with nothing before it keeps the previous summary as its history, as pi does.
-  if (isSplitTurn && messagesToSummarize.length === 0) {
-    return { summary: previousSummary ?? "No prior history." };
+  level: Level,
+  conversation: AgentMessage[] | undefined,
+): Promise<Summary | undefined> {
+  const { model } = ctx;
+  if (!model || !conversation) return undefined;
+  const options = requestOptions(event, ctx, level);
+  // A request the cache cannot replay (budget-based Anthropic thinking) would rewrite it instead of reading it.
+  if (!isCacheWarmingReplayable(model, options)) return undefined;
+  const instruction = {
+    role: "user" as const,
+    content: [{ type: "text" as const, text: prompt("summary") }],
+  };
+  try {
+    return await request(
+      ctx,
+      { messages: [...convertToLlm(conversation), { ...instruction, timestamp: Date.now() }] },
+      options,
+    );
+  } catch {
+    return undefined;
   }
-  const previous = previousSummary
-    ? `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n`
-    : "";
-  const text =
-    `<conversation>\n${conversation(messagesToSummarize)}\n</conversation>\n\n${previous}` +
-    withFocus(prompt(previousSummary ? "update" : "summary"), event.customInstructions);
-  return summarize(ctx, event, level, text);
 }
 
-async function summarize(
-  ctx: ExtensionContext,
+async function summarizeLikePi(
   event: SessionBeforeCompactEvent,
-  level: ReturnType<ExtensionAPI["getThinkingLevel"]>,
-  text: string,
-): Promise<{ summary: string; usage: Usage }> {
-  const { model } = ctx;
-  if (!model) throw new Error("No model selected for compaction");
-  const response = await ctx.modelRegistry
-    .streamSimple(
-      model,
+  ctx: ExtensionContext,
+  level: Level,
+): Promise<Summary> {
+  const { messagesToSummarize, previousSummary, isSplitTurn, turnPrefixMessages } =
+    event.preparation;
+  const ask = (text: string) =>
+    request(
+      ctx,
       {
         systemPrompt: prompt("system"),
         messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }],
       },
-      {
-        signal: event.signal,
-        sessionId: ctx.sessionManager.getSessionId(),
-        // One-off summaries are not reused, so pi writes nothing to the cache for them.
-        cacheRetention: "none",
-        ...(model.reasoning && level !== "off" ? { reasoning: level } : {}),
-      },
-    )
-    .result();
+      // One-off summaries are not reused, so pi writes nothing to the cache for them.
+      { ...requestOptions(event, ctx, level), cacheRetention: "none" },
+    );
+  const focus = event.customInstructions ? `\n\nAdditional focus: ${event.customInstructions}` : "";
+  const previous = previousSummary
+    ? `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n`
+    : "";
+  // A split turn with nothing before it keeps the previous summary as its history, as pi does.
+  const history: Summary =
+    isSplitTurn && messagesToSummarize.length === 0
+      ? { summary: previousSummary ?? "No prior history." }
+      : await ask(
+          `<conversation>\n${conversation(messagesToSummarize)}\n</conversation>\n\n${previous}` +
+            prompt(previousSummary ? "update" : "summary") +
+            focus,
+        );
+  if (!isSplitTurn || turnPrefixMessages.length === 0) return history;
+  const prefix = await ask(
+    `# Conversation\n${conversation(turnPrefixMessages)}\n\n# Instructions\n${prompt("turn-prefix")}${focus}`,
+  );
+  return {
+    summary: `${history.summary}\n\n---\n\n**Turn Context (split turn):**\n\n${prefix.summary}`,
+    usage: history.usage && prefix.usage ? addUsage(history.usage, prefix.usage) : prefix.usage,
+  };
+}
+
+function requestOptions(
+  event: SessionBeforeCompactEvent,
+  ctx: ExtensionContext,
+  level: Level,
+): SimpleStreamOptions {
+  return {
+    signal: event.signal,
+    sessionId: ctx.sessionManager.getSessionId(),
+    ...(ctx.model?.reasoning && level !== "off" ? { reasoning: level } : {}),
+  };
+}
+
+async function request(
+  ctx: ExtensionContext,
+  context: Context,
+  options: SimpleStreamOptions,
+): Promise<Summary> {
+  if (!ctx.model) throw new Error("No model selected for compaction");
+  const response = await ctx.modelRegistry.streamSimple(ctx.model, context, options).result();
   if (
     response.stopReason !== "stop" ||
     response.content.some((block) => block.type === "toolCall")
@@ -114,10 +164,6 @@ async function summarize(
 
 function conversation(messages: AgentMessage[]): string {
   return serializeConversation(convertToLlm(messages));
-}
-
-function withFocus(text: string, customInstructions: string | undefined): string {
-  return customInstructions ? `${text}\n\nAdditional focus: ${customInstructions}` : text;
 }
 
 function addUsage(a: Usage, b: Usage): Usage {

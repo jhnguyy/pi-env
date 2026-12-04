@@ -1,4 +1,5 @@
-import { getPromptCacheTtlMs } from "@earendil-works/pi-ai";
+import type { AgentMessage } from "@earendil-works/pi-agent-core";
+import { getCacheWarmingDelayMs, getPromptCacheTtlMs } from "@earendil-works/pi-ai";
 import type { ExtensionAPI, ExtensionContext } from "@earendil-works/pi-coding-agent";
 
 export interface IdleCompactionSettings {
@@ -11,8 +12,10 @@ export interface IdleCompactionDeps {
   readonly now: () => number;
 }
 
-// Compact a little after expiry so a cache entry is not discarded while it may still be read.
-const COLD_MARGIN_MS = 5_000;
+// Pi's warmer decides at getCacheWarmingDelayMs(ttl); look just after it so a refresh it sends is already visible.
+const AFTER_WARM_DECISION_MS = 2_000;
+// Closer than this to expiry, a cache read may already be a write.
+const EXPIRY_MARGIN_MS = 5_000;
 
 interface IdleWatch {
   readonly ctx: ExtensionContext;
@@ -27,14 +30,21 @@ function conversationTip(sessionManager: ExtensionContext["sessionManager"]): st
 }
 
 /**
- * Runs Pi's compaction once an idle session's prompt cache has expired, so the next request writes the compacted
- * context instead of the whole conversation. The cache lifetime is the model's `promptCache` for the active
- * retention; refreshes by Pi's cache warmer push the expiry back.
+ * Runs Pi's compaction on an idle session just before its prompt cache expires: at the point where Pi's warmer
+ * decides whether to refresh, if it did not. The lifetime is the model's `promptCache` for the active retention.
+ * `warmConversation` gives the summary step the cached conversation while that compaction runs.
  */
-export function bindIdleCompaction(pi: Pick<ExtensionAPI, "on">, deps: IdleCompactionDeps): void {
+export function bindIdleCompaction(
+  pi: Pick<ExtensionAPI, "on">,
+  deps: IdleCompactionDeps,
+): { warmConversation: () => AgentMessage[] | undefined } {
+  // The last request is the cached prefix; the reply it produced follows it uncached.
+  let lastRequest: AgentMessage[] | undefined;
+  let lastReply: AgentMessage | undefined;
   let lastCacheTouchAt = 0;
   let compactedTipId: string | undefined;
   let watch: IdleWatch | undefined;
+  let warmUntil: number | undefined;
 
   const drop = (current = watch) => {
     if (!current || watch !== current) return;
@@ -42,34 +52,52 @@ export function bindIdleCompaction(pi: Pick<ExtensionAPI, "on">, deps: IdleCompa
     watch = undefined;
   };
 
-  const compactWhenCold = (current: IdleWatch) => {
+  const compactBeforeExpiry = (current: IdleWatch) => {
     const stillIdle =
       watch === current &&
       current.ctx.isIdle() &&
       conversationTip(current.ctx.sessionManager) === current.tipId;
     if (!stillIdle) return drop(current);
-    const coldAt = lastCacheTouchAt + current.ttlMs + COLD_MARGIN_MS;
-    if (deps.now() < coldAt) {
-      current.timer = setTimeout(() => compactWhenCold(current), coldAt - deps.now());
+    const decideAt =
+      lastCacheTouchAt + (getCacheWarmingDelayMs(current.ttlMs) ?? 0) + AFTER_WARM_DECISION_MS;
+    if (deps.now() < decideAt) {
+      // A refresh moved the expiry; wait for the warmer's next decision.
+      current.timer = setTimeout(() => compactBeforeExpiry(current), decideAt - deps.now());
       current.timer.unref?.();
       return;
     }
     drop(current);
+    // A late timer (after sleep) finds the cache expired; compaction still runs, summarized without it.
+    warmUntil = lastCacheTouchAt + current.ttlMs - EXPIRY_MARGIN_MS;
+    const done = () => {
+      warmUntil = undefined;
+    };
     current.ctx.compact({
       onComplete: () => {
         compactedTipId = current.tipId;
+        done();
       },
+      onError: done,
     });
   };
 
-  pi.on("context_with_system", () => {
+  pi.on("context_with_system", (event) => {
+    lastRequest = event.messages;
+    lastReply = undefined;
     lastCacheTouchAt = deps.now();
+  });
+  pi.on("message_end", (event) => {
+    if (event.message.role === "assistant") lastReply = event.message;
   });
   pi.on("cache_warming_decision", (event) => {
     if (event.action === "warm") lastCacheTouchAt = deps.now();
   });
   pi.on("agent_start", () => drop());
-  pi.on("session_shutdown", () => drop());
+  pi.on("session_shutdown", () => {
+    drop();
+    lastRequest = undefined;
+    lastReply = undefined;
+  });
 
   pi.on("agent_settled", (event, ctx) => {
     drop();
@@ -80,6 +108,13 @@ export function bindIdleCompaction(pi: Pick<ExtensionAPI, "on">, deps: IdleCompa
     if (!settings.enabled || !tipId || tipId === compactedTipId || ttlMs === undefined) return;
     if ((ctx.getContextUsage()?.tokens ?? 0) < settings.minContextTokens) return;
     watch = { ctx, tipId, ttlMs };
-    compactWhenCold(watch);
+    compactBeforeExpiry(watch);
   });
+
+  return {
+    warmConversation: () =>
+      warmUntil !== undefined && deps.now() < warmUntil && lastRequest && lastReply
+        ? [...lastRequest, lastReply]
+        : undefined,
+  };
 }
