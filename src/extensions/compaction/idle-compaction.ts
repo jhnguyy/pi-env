@@ -42,7 +42,6 @@ export function bindIdleCompaction(
   let lastRequest: AgentMessage[] | undefined;
   let lastReply: AgentMessage | undefined;
   let lastCacheTouchAt = 0;
-  let compactedTipId: string | undefined;
   let watch: IdleWatch | undefined;
   let warmUntil: number | undefined;
 
@@ -72,13 +71,7 @@ export function bindIdleCompaction(
     const done = () => {
       warmUntil = undefined;
     };
-    current.ctx.compact({
-      onComplete: () => {
-        compactedTipId = current.tipId;
-        done();
-      },
-      onError: done,
-    });
+    current.ctx.compact({ onComplete: done, onError: done });
   };
 
   pi.on("context_with_system", (event) => {
@@ -105,7 +98,8 @@ export function bindIdleCompaction(
     const tipId = conversationTip(ctx.sessionManager);
     const settings = deps.settings(ctx.cwd);
     const ttlMs = ctx.model ? getPromptCacheTtlMs(ctx.model, undefined) : undefined;
-    if (!settings.enabled || !tipId || tipId === compactedTipId || ttlMs === undefined) return;
+    if (!settings.enabled || !tipId || ttlMs === undefined) return;
+    // Pi reports no token count until the first response after a compaction, so that compaction cannot repeat.
     if ((ctx.getContextUsage()?.tokens ?? 0) < settings.minContextTokens) return;
     watch = { ctx, tipId, ttlMs };
     compactBeforeExpiry(watch);

@@ -107,9 +107,13 @@ it("compacts an idle session before expiry with a summary that replays the cache
     { role: "assistant", content: [{ text: "Docs updated." }] },
     { role: "user", content: [{ text: template }] },
   ]);
-  const compaction = sessionManager.getEntries().find((entry) => entry.type === "compaction");
+  // Another full cache lifetime passes without a second compaction.
+  await new Promise((resolve) => setTimeout(resolve, (PROMPT_CACHE_SECONDS + 2) * 1000));
+  const compactions = sessionManager.getEntries().filter((entry) => entry.type === "compaction");
+  expect(compactions).toHaveLength(1);
+  const compaction = compactions[0];
   expect(compaction).toMatchObject({
     summary: "## Goal\nDefault the launcher to long cache retention.",
     fromHook: true,
   });
-}, 40_000);
+}, 60_000);

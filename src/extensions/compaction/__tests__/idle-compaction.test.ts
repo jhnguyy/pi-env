@@ -61,17 +61,24 @@ function harness(settings = { enabled: true, minContextTokens: 50_000 }) {
     { settings: () => settings, now: Date.now },
   );
 
-  const state = { idle: true, branch: [{ type: "message", id: "leaf-1" }] };
+  const state = {
+    idle: true,
+    tokens: 120_000 as number | null,
+    branch: [{ type: "message", id: "leaf-1" }],
+  };
   // What the summary step would see when pi runs session_before_compact for each compaction.
   const compactions: (AgentMessage[] | undefined)[] = [];
   const ctx = {
     cwd: "/repo",
     model,
     isIdle: () => state.idle,
-    getContextUsage: () => ({ tokens: 120_000, contextWindow: 200_000, percent: 60 }),
+    getContextUsage: () => ({ tokens: state.tokens, contextWindow: 200_000, percent: 60 }),
     sessionManager: { getBranch: () => state.branch },
     compact: (options: CompactOptions) => {
       compactions.push(idle.warmConversation());
+      // Pi appends the compaction entry and reports no token count until the next response.
+      state.branch = [...state.branch, { type: "compaction", id: "compaction-1" }];
+      state.tokens = null;
       options.onComplete?.({ summary: "", firstKeptEntryId: "kept-1", tokensBefore: 120_000 });
     },
   } as ExtensionContext;
@@ -164,13 +171,13 @@ it("keeps the context when the user returns first", async () => {
   expect(session.compactions).toHaveLength(0);
 });
 
-it("compacts an idle period only once", async () => {
+it("does not compact again after a successful compaction", async () => {
   const session = harness();
   session.finishTurn();
   await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
 
   session.emit({ type: "agent_settled", aborted: false });
-  await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
+  await vi.advanceTimersByTimeAsync(TTL_MS * 2);
   expect(session.compactions).toHaveLength(1);
 });
 
