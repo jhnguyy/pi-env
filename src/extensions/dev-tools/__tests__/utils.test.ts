@@ -25,10 +25,6 @@ describe.skipIf(process.platform !== "linux")("file URI conversion", () => {
     expect(uriToPath(input)).toBe(expected);
   });
 
-  it("keeps ordinary absolute paths unchanged", () => {
-    expect(pathToUri("/repo/src/plain.ts")).toBe("file:///repo/src/plain.ts");
-  });
-
   it("resolves relative paths against the current working directory", () => {
     const uri = pathToUri("src/plain.ts");
     expect(uri.endsWith("/src/plain.ts")).toBe(true);

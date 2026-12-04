@@ -48,22 +48,15 @@ test_agent_guidelines_are_reconciled_idempotently() {
   printf '%s\n' '# Local instructions' '' 'Keep this local rule.' >"$agents_file"
 
   configure_pi "$home"
-  assert_file_count "$agents_file" "$START_MARKER" 1
-  assert_file_count "$agents_file" "$END_MARKER" 1
   assert_file_contains "$agents_file" 'Keep this local rule.'
   assert_managed_content "$agents_file"
 
-  printf '%s\n' '' 'Keep this trailing rule.' >>"$agents_file"
-  run_node -e '
-    const fs = require("node:fs");
-    const [path, start, end] = process.argv.slice(1);
-    const current = fs.readFileSync(path, "utf8");
-    const from = current.indexOf(start) + start.length;
-    const to = current.indexOf(end);
-    fs.writeFileSync(path, `${current.slice(0, from)}\nstale guidelines\n${current.slice(to)}`);
-  ' "$agents_file" "$START_MARKER" "$END_MARKER"
+  printf '%s\n' '# Local instructions' '' 'Keep this local rule.' '' \
+    "$START_MARKER" 'stale guidelines' "$END_MARKER" '' 'Keep this trailing rule.' >"$agents_file"
 
   configure_pi "$home"
+  assert_file_count "$agents_file" "$START_MARKER" 1
+  assert_file_count "$agents_file" "$END_MARKER" 1
   assert_file_contains "$agents_file" 'Keep this local rule.'
   assert_file_contains "$agents_file" 'Keep this trailing rule.'
   assert_managed_content "$agents_file"

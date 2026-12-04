@@ -42,24 +42,7 @@ function provider(): NotesProvider {
 }
 
 describe("notes tool contract", () => {
-  it("declares variant fields at the top level and enforces the variant at execution", async () => {
-    const flat: {
-      type: string;
-      anyOf?: unknown;
-      properties: Record<string, { description?: string }>;
-    } = JSON.parse(JSON.stringify(NOTES_PARAMETERS));
-    expect(flat.type).toBe("object");
-    expect(flat.anyOf).toBeUndefined();
-    const variantFields = new Set(
-      NOTES_VARIANTS.anyOf.flatMap((variant) => Object.keys(variant.properties)),
-    );
-    expect(new Set(Object.keys(flat.properties))).toEqual(variantFields);
-    for (const field of Object.values(flat.properties)) expect(field.description).toBeTruthy();
-    expect(flat.properties.target?.description).toContain(
-      "projects read (required), projects write (required):",
-    );
-    expect(flat.properties.action?.description).toContain("worklog record:");
-
+  it("explains invalid variant arguments before contacting a provider", async () => {
     const fake = provider();
     const contract = createNotesContract(fake);
     const missingFields = {

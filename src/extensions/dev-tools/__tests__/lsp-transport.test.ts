@@ -30,21 +30,12 @@ describe("LspTransport", () => {
       return msgs;
     }
 
-    it("parses a single complete message", () => {
-      const msg: LspMessage = { jsonrpc: "2.0", id: 1, method: "textDocument/didOpen" };
-      const msgs = collectMessages([serializeMessage(msg)]);
-      expect(msgs.length).toBe(1);
-      expect(msgs[0]).toEqual(msg);
-    });
-
     it("parses two messages in one chunk", () => {
       const m1: LspMessage = { jsonrpc: "2.0", id: 1, method: "initialize" };
       const m2: LspMessage = { jsonrpc: "2.0", id: 2, result: null };
       const combined = Buffer.concat([serializeMessage(m1), serializeMessage(m2)]);
       const msgs = collectMessages([combined]);
-      expect(msgs.length).toBe(2);
-      expect(msgs[0]).toEqual(m1);
-      expect(msgs[1]).toEqual(m2);
+      expect(msgs).toEqual([m1, m2]);
     });
 
     it("assembles a fragmented response and continues into the next frame", () => {
@@ -69,9 +60,7 @@ describe("LspTransport", () => {
       const buf = serializeMessage(msg);
       const chunks: Buffer[] = [];
       for (let i = 0; i < buf.length; i++) chunks.push(buf.subarray(i, i + 1));
-      const msgs = collectMessages(chunks);
-      expect(msgs.length).toBe(1);
-      expect(msgs[0]).toEqual(msg);
+      expect(collectMessages(chunks)).toEqual([msg]);
     });
 
     it("skips malformed JSON body", () => {
@@ -84,9 +73,7 @@ describe("LspTransport", () => {
       const parser = new LspParser((m) => msgs.push(m));
       parser.push(badBuf);
       parser.push(serializeMessage(good));
-      // bad message skipped, good one still parsed
-      expect(msgs.length).toBe(1);
-      expect(msgs[0]).toEqual(good);
+      expect(msgs).toEqual([good]);
     });
   });
 });

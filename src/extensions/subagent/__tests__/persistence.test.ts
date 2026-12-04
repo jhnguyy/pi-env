@@ -9,26 +9,6 @@ import * as Config from "../config";
 import { testCleanup } from "./cleanup";
 
 describe("persistent subagent sessions", () => {
-  it("stores a named child below its parent session ID and records its parent link and session name", () => {
-    const sessionDir = mkdtempSync(join(tmpdir(), "pi-subagent-session-"));
-    try {
-      const parent = SessionManager.create("/tmp/project", sessionDir);
-      const child = createPersistentSubagentSession("Recon: Auth Flow", {
-        cwd: "/tmp/project",
-        sessionManager: parent,
-      } as any);
-
-      expect(child.file).toBeDefined();
-      expect(child.manager.getSessionDir()).toBe(
-        join(parent.getSessionDir(), "_children", parent.getSessionId()),
-      );
-      expect(child.manager.getHeader()?.parentSession).toBe(parent.getSessionFile());
-      expect(child.manager.getSessionName()).toBe("sub-recon-auth-flow");
-    } finally {
-      rmSync(sessionDir, { recursive: true, force: true });
-    }
-  });
-
   it("keeps nested children out of native discovery while exact-path resume remains available", async () => {
     const sessionDir = mkdtempSync(join(tmpdir(), "pi-subagent-native-discovery-"));
     try {
@@ -44,7 +24,7 @@ describe("persistent subagent sessions", () => {
         content: [{ type: "text", text: "parent response" }],
         timestamp: Date.now(),
       } as any);
-      const child = createPersistentSubagentSession("audit", {
+      const child = createPersistentSubagentSession("Recon: Auth Flow", {
         cwd: "/tmp/project",
         sessionManager: parent,
       } as any);
@@ -71,7 +51,7 @@ describe("persistent subagent sessions", () => {
       const reopened = SessionManager.open(child.file!);
       expect(reopened.getSessionId()).toBe(child.id);
       expect(reopened.getHeader()?.parentSession).toBe(parent.getSessionFile());
-      expect(reopened.getSessionName()).toBe("sub-audit");
+      expect(reopened.getSessionName()).toBe("sub-recon-auth-flow");
       expect(reopened.buildSessionContext().messages).toEqual([
         expect.objectContaining({ role: "user", content: "child prompt" }),
         expect.objectContaining({

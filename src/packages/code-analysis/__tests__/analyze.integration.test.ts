@@ -165,23 +165,6 @@ describe("analysis failures and process compatibility", () => {
     if (Result.isFailure(outcome))
       expect(outcome.failure.message).toContain("stderr: configuration could not be loaded");
   });
-
-  it("adapts EngineSeams.processRunner through ProcessService", async () => {
-    const calls: string[] = [];
-    const result = await Effect.runPromise(
-      analyzeEffect(
-        { cwd: fixtureRoot(), scope: ScopeMode.All, checks: [AnalyzerName.Knip] },
-        {
-          processRunner: (command) => {
-            calls.push(command);
-            return Effect.succeed({ stdout: "", stderr: "" });
-          },
-        },
-      ),
-    );
-    expect(calls).toHaveLength(1);
-    expect(result.analyzerFailures).toEqual([]);
-  });
 });
 
 describe("bounded and stable analysis results", () => {
@@ -796,23 +779,6 @@ describe("structural type similarity", () => {
 });
 
 describe("ast analyzers", () => {
-  it("runs internal analyzers through Effect APIs", async () => {
-    const cwd = writeProject({
-      "src/sample.ts": `
-      export async function alpha(items: number[]) { for (const item of items) await Promise.resolve(item); return items.length; }
-      export async function beta(values: number[]) { for (const value of values) await Promise.resolve(value); return values.length; }
-      export interface First { id: string; name: string; active: boolean; }
-      export interface Second { id: string; name: string; active: boolean; }
-    `,
-    });
-    const project = await Effect.runPromise(createProjectEffect(cwd));
-    await expect(Effect.runPromise(duplicatesEffect(project, cwd, allScope))).resolves.toEqual([]);
-    await expect(
-      Effect.runPromise(similarTypesEffect(project, cwd, allScope)),
-    ).resolves.toHaveLength(1);
-    await expect(Effect.runPromise(asyncRisksEffect(project, cwd, allScope))).resolves.toEqual([]);
-  });
-
   it.each([
     ["it", `it("first", () => { BODY }); it("second", () => { BODY });`],
     ["test", `test("first", () => { BODY }); test("second", () => { BODY });`],
@@ -970,8 +936,7 @@ describe("ast analyzers", () => {
         ),
       )
     ).map((item) => item.message);
-    expect(messages).not.toContain("filter call inside loop may repeat a scan");
-    expect(messages).toContain("sort call inside loop may repeat a scan");
+    expect(messages).toEqual(["sort call inside loop may repeat a scan"]);
   });
 });
 

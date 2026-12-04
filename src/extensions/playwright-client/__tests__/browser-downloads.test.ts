@@ -4,12 +4,12 @@ import { dirname, join } from "node:path";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { BrowserClient, type BrowserLike, type PlaywrightLoader } from "../browser";
 import type { BrowserClientConfig } from "../config";
-import type { LocatorLike, PageLike } from "../locators";
+import type { DownloadLike, LocatorLike, PageLike } from "../locators";
 import * as TempDir from "../../../packages/test-support/temp-dir";
 
 describe("BrowserClient downloads with a fake browser", () => {
   let artifactDir: string;
-  let page: FakePage;
+  let page: PageLike;
   let connectOverCDP: ReturnType<typeof vi.fn<(endpointURL: string) => Promise<BrowserLike>>>;
   let loadPlaywright: PlaywrightLoader;
 
@@ -25,7 +25,7 @@ describe("BrowserClient downloads with a fake browser", () => {
 
     const result = await client.download("local", { text: "Export" });
 
-    expect(page.downloadRequested).toBe(true);
+    expect(result.locator).toBe("text=Export");
     expect(result.suggestedFilename).toBe("report.csv");
     expect(dirname(result.path)).toBe(join(artifactDir, "downloads"));
     expect(result.path).toMatch(/report\.csv$/);
@@ -51,8 +51,6 @@ function config(artifactDir: string): BrowserClientConfig {
   };
 }
 
-type FakePage = PageLike & { downloadRequested: boolean };
-
 function fakeBrowser(page: PageLike): BrowserLike {
   return {
     contexts: () => [{ pages: () => [page], newPage: async () => page }],
@@ -62,8 +60,8 @@ function fakeBrowser(page: PageLike): BrowserLike {
   };
 }
 
-function fakePage(): FakePage {
-  let downloadListenerRegistered = false;
+function fakePage(): PageLike {
+  let publishDownload: ((download: DownloadLike) => void) | undefined;
   const passiveLocator: LocatorLike = {
     click: async () => undefined,
     fill: async () => undefined,
@@ -72,8 +70,7 @@ function fakePage(): FakePage {
     innerText: async () => "",
     ariaSnapshot: async () => "",
   };
-  const page: FakePage = {
-    downloadRequested: false,
+  return {
     title: async () => "Reports",
     url: () => "https://example.test/reports",
     goto: async () => undefined,
@@ -84,12 +81,9 @@ function fakePage(): FakePage {
     waitForURL: async () => undefined,
     waitForEvent: async (event) => {
       expect(event).toBe("download");
-      downloadListenerRegistered = true;
-      return {
-        suggestedFilename: () => "report.csv",
-        failure: async () => null,
-        saveAs: async (path) => writeFile(path, "a,b\n1,2\n"),
-      };
+      return new Promise<DownloadLike>((resolve) => {
+        publishDownload = resolve;
+      });
     },
     screenshot: async () => new Uint8Array(),
     locator: (selector) => ({
@@ -100,11 +94,14 @@ function fakePage(): FakePage {
       ...passiveLocator,
       click: async () => {
         expect(text).toBe("Export");
-        expect(downloadListenerRegistered).toBe(true);
-        page.downloadRequested = true;
+        if (!publishDownload) throw new Error("Clicked before listening for a download");
+        publishDownload({
+          suggestedFilename: () => "report.csv",
+          failure: async () => null,
+          saveAs: async (path) => writeFile(path, "a,b\n1,2\n"),
+        });
       },
     }),
     keyboard: { type: async () => undefined },
   };
-  return page;
 }

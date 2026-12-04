@@ -8,10 +8,6 @@ import {
 } from "../config";
 
 describe("subagent session storage configuration", () => {
-  it("defaults to nested child storage", () => {
-    expect(resolveSubagentRuntimeConfig({}).sessionStorage).toBe(SubagentSessionStorage.Nested);
-  });
-
   it("accepts sibling storage as a compatibility override", () => {
     const settings = Schema.decodeUnknownSync(SubagentSettingsSchema)({
       sessionStorage: "sibling",

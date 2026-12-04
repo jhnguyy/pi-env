@@ -15,7 +15,6 @@ function provider(id: string): NotesProvider {
   };
 }
 
-
 describe("notes provider registry", () => {
   it("resolves and unregisters a registered provider", () => {
     const external = provider("notes-assistant");
@@ -29,7 +28,6 @@ describe("notes provider registry", () => {
   it("rejects duplicate and incomplete providers", () => {
     const same = provider("same");
     onTestFinished(registerNotesProvider(same));
-    expect(() => registerNotesProvider(same)).toThrow("already registered");
     expect(() => registerNotesProvider(provider("same"))).toThrow("already registered");
     // oxlint-disable-next-line anti-slop/no-chained-type-assertions -- The incomplete literal independently proves registry validation rejects missing provider methods.
     expect(() => registerNotesProvider({ id: "incomplete" } as unknown as NotesProvider)).toThrow(

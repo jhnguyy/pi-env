@@ -5,7 +5,6 @@ import { join } from "node:path";
 import { Effect } from "effect";
 import { expect, test } from "vitest";
 import { runProcess } from "../../src/packages/process/platform.ts";
-import { changedVerificationPlan, fullVerificationPlan } from "../verification-plan.mjs";
 
 const repo = process.cwd();
 const manifest = JSON.parse(await readFile(join(repo, "package.json"), "utf8"));
@@ -63,19 +62,6 @@ const it = test.extend({
       await rm(root, { recursive: true, force: true });
     }
   },
-});
-
-test("selects no work for an empty delta and only formatting for documentation", () => {
-  expect(changedVerificationPlan({ base: "main", files: [], edited: [] })).toEqual([]);
-  expect(
-    changedVerificationPlan({ base: "main", files: ["README.md"], edited: ["README.md"] }),
-  ).toEqual([
-    {
-      label: "format:files",
-      command: "nub",
-      args: ["run", "format:files", "--check", "--", "README.md"],
-    },
-  ]);
 });
 
 it("lints the complete changed file without linting unchanged files", async ({ workspace }) => {
@@ -159,12 +145,9 @@ it("never passes deleted rename paths to source checkers", async ({ workspace })
   git(workspace.root, "mv", "src/feature/value.ts", "src/consumer/new name.ts");
   const result = await workspace.verify(["--list"]);
   expect(result.exitCode, result.stderr).toBe(0);
-  const lines = result.stdout.split("\n");
-  expect(
-    lines.some(
-      (line) => /format|lint:|patterns/.test(line) && line.includes("src/feature/value.ts"),
-    ),
-  ).toBe(false);
+  const checks = result.stdout.split("\n").filter((line) => /format|lint:|patterns/.test(line));
+  expect(checks.join("\n")).toContain("src/consumer/new name.ts");
+  expect(checks.join("\n")).not.toContain("src/feature/value.ts");
 });
 
 it("checks every changed shell script rather than treating later paths as arguments", async ({
@@ -177,11 +160,16 @@ it("checks every changed shell script rather than treating later paths as argume
   expect(result.stderr).toContain("second.sh");
 });
 
-it("rejects unsupported full-run options before starting work", async ({ workspace }) => {
-  const result = await workspace.run("verify:full", ["--list"]);
-  expect(result.exitCode).not.toBe(0);
-  expect(result.stderr).toContain("--list");
-});
+for (const [option, diagnostic] of [
+  ["--list", "--list"],
+  ["--defer-workflows", "--defer-workflows requires --prebuilt"],
+]) {
+  it(`rejects invalid full-run option ${option}`, async ({ workspace }) => {
+    const result = await workspace.run("verify:full", [option]);
+    expect(result.exitCode).not.toBe(0);
+    expect(result.stderr).toContain(diagnostic);
+  });
+}
 
 for (const exitCode of [7, 0]) {
   it(
@@ -209,19 +197,9 @@ for (const exitCode of [7, 0]) {
   );
 }
 
-test("defers only the workflow suite when explicitly qualifying prebuilt output", () => {
-  const standalone = fullVerificationPlan(["--prebuilt"]);
-  expect(standalone.at(-1)?.label).toBe("test:workflows");
-  expect(fullVerificationPlan(["--prebuilt", "--defer-workflows"])).toEqual(
-    standalone.slice(0, -1),
-  );
-  expect(() => fullVerificationPlan(["--defer-workflows"])).toThrow(
-    "--defer-workflows requires --prebuilt",
-  );
-});
-
 for (const { title, args, prebuilt } of [
   { title: "builds output for source qualification", args: [], prebuilt: false },
+  { title: "runs workflows against baked output", args: ["--prebuilt"], prebuilt: true },
   {
     title: "defers workflows but still checks baked output for image qualification",
     args: ["--prebuilt", "--defer-workflows"],
@@ -259,7 +237,7 @@ for (const { title, args, prebuilt } of [
     expect(await readFile(join(workspace.root, "verified-artifact"), "utf8")).toBe(
       prebuilt ? "baked" : "rebuilt",
     );
-    if (prebuilt) {
+    if (args.includes("--defer-workflows")) {
       await expect(readFile(marker, "utf8")).rejects.toMatchObject({ code: "ENOENT" });
     } else {
       expect(await readFile(marker, "utf8")).toBe("yes");

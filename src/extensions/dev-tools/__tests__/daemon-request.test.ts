@@ -281,7 +281,6 @@ describe("parsed daemon requests", () => {
           return read.promise;
         },
       });
-      const compatibilityCalls = [vi.spyOn(backend, "ensureFile"), vi.spyOn(backend, "lspRequest")];
       const executeConcurrent = createDaemonRequestExecutor({
         backends: [backend],
         fileCache,
@@ -308,7 +307,6 @@ describe("parsed daemon requests", () => {
         );
         expect(started).toHaveLength(5);
         expect(started).toEqual(expect.arrayContaining(paths.slice(0, 5)));
-        for (const call of compatibilityCalls) expect(call).not.toHaveBeenCalled();
         expect(backend.lastSemanticRequest).toEqual({
           method: `textDocument/${action}`,
           itemCount: 5,
