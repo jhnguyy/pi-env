@@ -11,7 +11,7 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { bindIdleCompaction } from "../idle-compaction";
-import { bindCompactionSummary, PROMPTS_DIR } from "../summary";
+import { bindCompactionSummary, TEMPLATE_PATH } from "../summary";
 
 // An 11-second cache lifetime keeps the real-timer wait short: Pi's warmer decides at 1s, compaction follows.
 const PROMPT_CACHE_SECONDS = 11;
@@ -72,7 +72,7 @@ it("compacts an idle session before expiry with a summary that replays the cache
   onTestFinished(() => session.dispose());
   await session.bindExtensions({ mode: "print" });
 
-  const template = readFileSync(join(PROMPTS_DIR, "summary.md"), "utf8").trim();
+  const template = readFileSync(TEMPLATE_PATH, "utf8").trim();
   const agentRequests: TranscriptContext[] = [];
   const summaryRequests: TranscriptContext[] = [];
   // Pi's cache warmer also replays requests against the short test lifetime, so answer by request kind.

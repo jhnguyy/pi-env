@@ -1,5 +1,4 @@
 import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import type { AgentMessage } from "@earendil-works/pi-agent-core";
 import type {
   AssistantMessage,
@@ -14,9 +13,9 @@ import type {
   SessionBeforeCompactEvent,
 } from "@earendil-works/pi-coding-agent";
 import { expect, it } from "vitest";
-import { bindCompactionSummary, PROMPTS_DIR } from "../summary";
+import { bindCompactionSummary, TEMPLATE_PATH } from "../summary";
 
-const prompt = (name: string) => readFileSync(join(PROMPTS_DIR, `${name}.md`), "utf8").trim();
+const template = readFileSync(TEMPLATE_PATH, "utf8").trim();
 
 const model = {
   id: "claude-test",
@@ -140,11 +139,10 @@ it("summarizes the compacted span with the summary template and a folder file ov
       details: { readFiles: ["docs/setup.md"], modifiedFiles: [] },
     },
   });
-  expect(session.requests[0]?.context.systemPrompt).toBe(prompt("system"));
   expect(session.userText(0)).toMatch(
     /^<conversation>\n[\s\S]*Fix the launcher\.[\s\S]*\n<\/conversation>\n\n/,
   );
-  expect(session.userText(0).endsWith(prompt("summary"))).toBe(true);
+  expect(session.userText(0).endsWith(template)).toBe(true);
   expect(session.requests[0]?.options).toMatchObject({ cacheRetention: "none", reasoning: "high" });
 });
 
@@ -156,28 +154,23 @@ it("updates the previous summary with the update template", async () => {
   expect(session.userText(0)).toContain(
     "<previous-summary>\n## Goal\nEarlier.\n</previous-summary>\n\n",
   );
-  expect(
-    session.userText(0).endsWith(`${prompt("update")}\n\nAdditional focus: Focus on tests`),
-  ).toBe(true);
+  expect(session.userText(0).endsWith(`${template}\n\nAdditional focus: Focus on tests`)).toBe(
+    true,
+  );
 });
 
-it("summarizes a split turn's prefix separately and merges it as pi does", async () => {
-  const session = harness([reply("history"), reply("prefix")]);
+it("summarizes a split turn's prefix together with the history in one request", async () => {
+  const session = harness([reply("merged")]);
 
-  const result = await session.compact({
+  await session.compact({
     isSplitTurn: true,
     turnPrefixMessages: [message("Start the refactor.")],
   });
 
-  expect(session.userText(1).endsWith(`# Instructions\n${prompt("turn-prefix")}`)).toBe(true);
-  expect(result).toMatchObject({
-    compaction: {
-      summary: expect.stringMatching(
-        /^history\n\n---\n\n\*\*Turn Context \(split turn\):\*\*\n\nprefix\n\n## Files/,
-      ),
-      usage: { output: 13, totalTokens: 213, cost: { total: 0.6 } },
-    },
-  });
+  expect(session.requests).toHaveLength(1);
+  expect(session.userText(0)).toMatch(
+    /Fix the launcher\.[\s\S]*Start the refactor\.[\s\S]*<\/conversation>/,
+  );
 });
 
 it("leaves the summary to pi when the model does not return one", async () => {
@@ -193,11 +186,10 @@ it("replays the still-cached conversation for an idle compaction so the summary 
   const result = await session.compact({});
 
   expect(session.requests).toHaveLength(1);
-  expect(session.requests[0]?.context.systemPrompt).toBeUndefined();
   expect(session.requests[0]?.context.messages.slice(0, -1)).toEqual(cached);
   expect(session.requests[0]?.context.messages.at(-1)).toMatchObject({
     role: "user",
-    content: [{ type: "text", text: prompt("summary") }],
+    content: [{ type: "text", text: template }],
   });
   // The cache is only read when the request keeps the session's retention.
   expect(session.requests[0]?.options?.cacheRetention).toBeUndefined();
@@ -215,7 +207,7 @@ it("falls back to the serialized summary when the cached replay fails", async ()
 
   const result = await session.compact({});
 
-  expect(session.requests[1]?.context.systemPrompt).toBe(prompt("system"));
+  expect(session.userText(1)).toMatch(/^<conversation>/);
   expect(result).toMatchObject({ compaction: { summary: expect.stringMatching(/^serialized/) } });
 });
 
@@ -225,7 +217,6 @@ it("summarizes without the cache when budget-based thinking would change its key
   await session.compact({});
 
   expect(session.requests).toHaveLength(1);
-  expect(session.requests[0]?.context.systemPrompt).toBe(prompt("system"));
 });
 
 it("tells the replayed summary which trailing messages pi keeps verbatim", async () => {
@@ -257,7 +248,7 @@ it("tells the replayed summary which trailing messages pi keeps verbatim", async
   expect(session.requests[0]?.context.messages.at(-1)?.content).toEqual([
     {
       type: "text",
-      text: `${prompt("summary")}\n\nThe last 2 messages above stay in context verbatim after this summary. Summarize what comes before them and do not restate them.`,
+      text: `${template}\n\nThe last 2 messages above stay in context verbatim after this summary. Summarize what comes before them and do not restate them.`,
     },
   ]);
 });

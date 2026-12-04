@@ -17,24 +17,22 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import { fileOverview } from "./files";
 
-// Bundles load from dist/; tests load the source beside the prompts.
+// Bundles load from dist/; tests load the source beside the template.
 const moduleDir = dirname(fileURLToPath(import.meta.url));
-export const PROMPTS_DIR = join(
+export const TEMPLATE_PATH = join(
   basename(moduleDir) === "dist" ? dirname(moduleDir) : moduleDir,
-  "prompts",
+  "summary.md",
 );
-const prompt = (name: "system" | "summary" | "update" | "turn-prefix") =>
-  readFileSync(join(PROMPTS_DIR, `${name}.md`), "utf8").trim();
 
 type Level = ReturnType<ExtensionAPI["getThinkingLevel"]>;
 interface Summary {
   readonly summary: string;
-  readonly usage?: Usage;
+  readonly usage: Usage;
 }
 
 /**
- * Pi's compaction with the summary prompts replaced by the templates in prompts/ and pi's flat file lists replaced
- * by a folder overview. Pi still chooses the cut point, kept messages, and previous summary, and persists the entry.
+ * Pi's compaction with the summary prompt replaced by summary.md and pi's flat file lists replaced by a folder
+ * overview. Pi still chooses the cut point, kept messages, and previous summary, and persists the entry.
  * When `warmConversation` supplies the still-cached conversation, the summary request replays it so its input is a
  * cache read; otherwise this mirrors pi's summarization. Returning undefined lets pi's own compaction run.
  */
@@ -86,7 +84,7 @@ async function summarizeFromCache(
           .slice(start)
           .filter((entry) => entry.type === "message" || entry.type === "custom_message").length;
   const text =
-    prompt("summary") +
+    readFileSync(TEMPLATE_PATH, "utf8").trim() +
     (kept > 0
       ? `\n\n${kept === 1 ? "The last message above stays" : `The last ${kept} messages above stay`} in context verbatim after this summary. Summarize what comes before ${kept === 1 ? "it and do not restate it" : "them and do not restate them"}.`
       : "");
@@ -106,44 +104,28 @@ async function summarizeFromCache(
   }
 }
 
+/** Pi's summarization request (serialized conversation, no cache writes) with the template as its prompt. */
 async function summarizeLikePi(
   event: SessionBeforeCompactEvent,
   ctx: ExtensionContext,
   level: Level,
 ): Promise<Summary> {
-  const { messagesToSummarize, previousSummary, isSplitTurn, turnPrefixMessages } =
-    event.preparation;
-  const ask = (text: string) =>
-    request(
-      ctx,
-      {
-        systemPrompt: prompt("system"),
-        messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }],
-      },
-      // One-off summaries are not reused, so pi writes nothing to the cache for them.
-      { ...requestOptions(event, ctx, level), cacheRetention: "none" },
-    );
-  const focus = event.customInstructions ? `\n\nAdditional focus: ${event.customInstructions}` : "";
+  const { messagesToSummarize, turnPrefixMessages, previousSummary } = event.preparation;
+  // A split turn's prefix is summarized with the history in one request, as pi's custom-compaction example does.
+  const conversation = serializeConversation(
+    convertToLlm([...messagesToSummarize, ...turnPrefixMessages]),
+  );
   const previous = previousSummary
     ? `<previous-summary>\n${previousSummary}\n</previous-summary>\n\n`
     : "";
-  // A split turn with nothing before it keeps the previous summary as its history, as pi does.
-  const history: Summary =
-    isSplitTurn && messagesToSummarize.length === 0
-      ? { summary: previousSummary ?? "No prior history." }
-      : await ask(
-          `<conversation>\n${conversation(messagesToSummarize)}\n</conversation>\n\n${previous}` +
-            prompt(previousSummary ? "update" : "summary") +
-            focus,
-        );
-  if (!isSplitTurn || turnPrefixMessages.length === 0) return history;
-  const prefix = await ask(
-    `# Conversation\n${conversation(turnPrefixMessages)}\n\n# Instructions\n${prompt("turn-prefix")}${focus}`,
+  const focus = event.customInstructions ? `\n\nAdditional focus: ${event.customInstructions}` : "";
+  const text = `<conversation>\n${conversation}\n</conversation>\n\n${previous}${readFileSync(TEMPLATE_PATH, "utf8").trim()}${focus}`;
+  return request(
+    ctx,
+    { messages: [{ role: "user", content: [{ type: "text", text }], timestamp: Date.now() }] },
+    // One-off summaries are not reused, so pi writes nothing to the cache for them.
+    { ...requestOptions(event, ctx, level), cacheRetention: "none" },
   );
-  return {
-    summary: `${history.summary}\n\n---\n\n**Turn Context (split turn):**\n\n${prefix.summary}`,
-    usage: history.usage && prefix.usage ? addUsage(history.usage, prefix.usage) : prefix.usage,
-  };
 }
 
 function requestOptions(
@@ -175,25 +157,4 @@ async function request(
     .flatMap((block) => (block.type === "text" ? [block.text] : []))
     .join("\n");
   return { summary, usage: response.usage };
-}
-
-function conversation(messages: AgentMessage[]): string {
-  return serializeConversation(convertToLlm(messages));
-}
-
-function addUsage(a: Usage, b: Usage): Usage {
-  return {
-    input: a.input + b.input,
-    output: a.output + b.output,
-    cacheRead: a.cacheRead + b.cacheRead,
-    cacheWrite: a.cacheWrite + b.cacheWrite,
-    totalTokens: a.totalTokens + b.totalTokens,
-    cost: {
-      input: a.cost.input + b.cost.input,
-      output: a.cost.output + b.cost.output,
-      cacheRead: a.cost.cacheRead + b.cost.cacheRead,
-      cacheWrite: a.cost.cacheWrite + b.cost.cacheWrite,
-      total: a.cost.total + b.cost.total,
-    },
-  };
 }
