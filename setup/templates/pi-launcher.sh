@@ -6,6 +6,7 @@ if [ -z "$PI_EXECUTABLE" ] && [ -n "$REQUESTED_PI_PACKAGE_DIR" ] && [ -f "$REQUE
 fi
 PI_ENTRY="$PI_PACKAGE_DIR/$PI_PACKAGE_ENTRY"
 export PI_ENV_NODE_BIN="$NODE_BIN"
+export PI_CACHE_RETENTION="${PI_CACHE_RETENTION:-long}"
 if [ -z "${PI_CODING_AGENT_DIR:-}" ] && [ -n "${PI_AGENT_DIR:-}" ]; then
   export PI_CODING_AGENT_DIR="$PI_AGENT_DIR"
 fi

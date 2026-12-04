@@ -1,0 +1,19 @@
+{
+  "name": "@pi-env/compaction",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "effect": "4.1.2"
+  },
+  "peerDependencies": {
+    "@earendil-works/pi-agent-core": "*",
+    "@earendil-works/pi-ai": "*",
+    "@earendil-works/pi-coding-agent": "*"
+  },
+  "pi": {
+    "extensions": [
+      "./dist/index.js"
+    ]
+  }
+}

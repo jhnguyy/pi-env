@@ -130,6 +130,21 @@ importers:
 
   src/extensions/analyze: {}
 
+  src/extensions/compaction:
+    dependencies:
+      '@earendil-works/pi-agent-core':
+        specifier: '*'
+        version: 1.8.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(node-fetch@3.3.2)(supports-color@7.2.0)(undici@8.12.4)(undici-types@7.24.6)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-ai':
+        specifier: '*'
+        version: 1.8.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(node-fetch@3.3.2)(supports-color@7.2.0)(undici@8.12.4)(undici-types@7.24.6)(ws@8.23.0)(zod@4.6.7)
+      '@earendil-works/pi-coding-agent':
+        specifier: '*'
+        version: 1.8.0(@smithy/signature-v4@5.7.4)(google-auth-library@10.9.1)(node-fetch@3.3.2)(supports-color@7.2.0)(undici-types@7.24.6)(ws@8.23.0)(zod@4.6.7)
+      effect:
+        specifier: 4.1.2
+        version: 4.1.2
+
   src/extensions/dev-tools:
     dependencies:
       bash-language-server:
