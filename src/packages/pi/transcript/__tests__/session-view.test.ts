@@ -41,11 +41,16 @@ it("reads the bound session live, keeps its last values after shutdown, and foll
   ]);
 
   stale = false;
+  outputPad = 2;
   listeners.get("session_start")?.(
     {},
     session("print", () => true),
   );
-  expect([view.interactive, view.toolsExpanded()]).toEqual([false, false]);
+  expect([view.interactive, view.toolsExpanded(), view.settings()]).toEqual([
+    false,
+    false,
+    { outputPad: 2 },
+  ]);
 });
 
 it("detaches from the session even when a shutdown read fails", () => {

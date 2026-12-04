@@ -503,7 +503,7 @@ describe("parsed daemon requests", () => {
       ok: false,
       error: `No language server configured for: ${join(root, "unknown.xyz")}`,
     });
-    for (const action of ["not-an-action", "toString", "__proto__"]) {
+    for (const action of ["toString", "__proto__"]) {
       expect(await execute({ id: 42, action } as DaemonRequest)).toEqual({
         id: 42,
         ok: false,

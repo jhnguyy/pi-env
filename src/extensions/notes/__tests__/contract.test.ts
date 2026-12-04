@@ -67,13 +67,13 @@ describe("notes tool contract", () => {
       action: "write",
       content: "# Plan",
       path: "projects/plan.md",
-    };
+    } as const;
     expect(Check(contract.parameters, missingFields)).toBe(true);
-    await expect(contract.execute(missingFields as never, { cwd: "/repo" })).rejects.toThrow(
+    await expect(contract.execute(missingFields, { cwd: "/repo" })).rejects.toThrow(
       "Invalid notes projects write arguments: missing target, revision; unsupported path",
     );
     await expect(
-      contract.execute({ collection: "projects", action: "search" } as never, { cwd: "/repo" }),
+      contract.execute({ collection: "projects", action: "search" }, { cwd: "/repo" }),
     ).rejects.toThrow(
       "notes projects does not support action search; use one of: list, read, write",
     );
