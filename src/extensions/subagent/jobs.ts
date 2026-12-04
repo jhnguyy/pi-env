@@ -204,7 +204,12 @@ export class SubagentJobManager {
         job.controller.abort();
         this.notifyJobsChanged();
         break;
-      default:
+      case SubagentJobStatus.Cancelling:
+      case SubagentJobStatus.Cancelled:
+      case SubagentJobStatus.Completed:
+      case SubagentJobStatus.Failed:
+      case SubagentJobStatus.Interrupted:
+      case SubagentJobStatus.Rejected:
         break;
     }
     return job;

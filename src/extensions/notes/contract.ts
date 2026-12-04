@@ -379,10 +379,9 @@ function variantProperties(schema: VariantSchema): Record<string, SchemaNode> {
 }
 
 const NOTES_VARIANT_LIST: readonly Variant[] = NOTES_VARIANTS.anyOf.map((schema) => {
-  const properties = variantProperties(schema);
-  const collection = String(properties.collection?.const ?? "store");
-  const action = properties.action;
-  const actions = action?.const === undefined ? (action?.enum as string[]) : [String(action.const)];
+  const { action, collection: collectionField } = schema.properties;
+  const collection = collectionField.const;
+  const actions = "enum" in action ? action.enum : [action.const];
   return {
     label: actions.length === 1 ? `${collection} ${actions[0]}` : collection,
     collection,
@@ -451,7 +450,7 @@ function flattenNotesVariants() {
   }
   const actionUses = NOTES_VARIANT_LIST.map((variant) => ({
     label: variant.label,
-    schema: variantProperties(variant.schema).action,
+    schema: { ...variant.schema.properties.action },
   }));
   return Type.Object(
     {

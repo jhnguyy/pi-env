@@ -21,6 +21,17 @@
   },
   "overrides": [
     {
+      "files": [
+        "src/extensions/notes/contract.ts",
+        "src/extensions/subagent/jobs.ts",
+        "src/extensions/subagent/session-runtime.ts"
+      ],
+      "rules": {
+        "typescript/no-unnecessary-condition": "error",
+        "typescript/switch-exhaustiveness-check": "error"
+      }
+    },
+    {
       "files": ["tools/oxlint/anti-slop/**"],
       "rules": {
         "anti-slop/no-array-filter-map": "error",
