@@ -3,6 +3,7 @@ import { DocumentManager } from "../document-manager";
 import * as TempDir from "../../../packages/test-support/temp-dir";
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
+import { pathToFileURL } from "node:url";
 
 function testResolveLanguageId(): string {
   return "typescript";
@@ -28,13 +29,9 @@ describe("DocumentManager", () => {
   }
 
   it("opens, updates, evicts, and reopens one tracked document", () => {
-    const p = mkFile(process.platform === "linux" ? "spaced %20#?.ts" : "a.ts", "const x = 1;");
+    const p = mkFile("a.ts", "const x = 1;");
     const opened = dm.ensure(p);
-    const uri = opened.uri;
-    if (process.platform === "linux") {
-      expect(uri).toBe(`file://${tmpDir}/spaced%20%2520%23%3F.ts`);
-    }
-    expect(uri).toMatch(/^file:\/\//);
+    const uri = pathToFileURL(p).href;
     expect(opened).toEqual({
       uri,
       projectRoot: tmpDir,

@@ -2,7 +2,7 @@ import { execFileSync } from "node:child_process";
 import { copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath, pathToFileURL } from "node:url";
+import { fileURLToPath } from "node:url";
 import { expect, it, onTestFinished } from "vitest";
 
 it("follows extension activation and sidecar changes without ignoring shared source", async () => {
@@ -15,17 +15,18 @@ it("follows extension activation and sidecar changes without ignoring shared sou
     join(root, "scripts/extension-manifest.mjs"),
   );
   for (const name of ["alpha", "browser", "_shared"]) {
-    await mkdir(join(root, "plugins", name), { recursive: true });
-    await writeFile(join(root, "plugins", name, "index.ts"), "");
+    const directory = join(root, "src/extensions", name);
+    await mkdir(directory, { recursive: true });
+    await writeFile(join(directory, "index.ts"), "");
+    await writeFile(join(directory, "orphan.ts"), "export const unused = true;\n");
     if (name !== "_shared") {
-      await writeFile(join(root, "plugins", name, "package.json"), JSON.stringify({ name }));
+      await writeFile(join(directory, "package.json"), JSON.stringify({ name }));
     }
   }
-  await writeFile(join(root, "scripts/dev.mjs"), "import '../plugins/_shared/index.ts';\n");
+  await writeFile(join(root, "scripts/dev.mjs"), "import '../src/extensions/_shared/index.ts';\n");
   await writeFile(join(root, "scripts/orphan.mjs"), "export const unused = true;\n");
-  await writeFile(join(root, "plugins/alpha/worker.ts"), "console.log('worker');\n");
-  await writeFile(join(root, "plugins/alpha/orphan.ts"), "export const unused = true;\n");
-  await writeFile(join(root, "plugins/browser/manual.ts"), "console.log('manual');\n");
+  await writeFile(join(root, "src/extensions/alpha/worker.ts"), "console.log('worker');\n");
+  await writeFile(join(root, "src/extensions/browser/manual.ts"), "console.log('manual');\n");
   const scan = () =>
     JSON.parse(
       execFileSync(
@@ -55,31 +56,24 @@ it("follows extension activation and sidecar changes without ignoring shared sou
     );
     await writeFile(
       join(root, "pi-build.config.json"),
-      JSON.stringify({ extensionsDir: "plugins", sidecars }),
+      JSON.stringify({ extensionsDir: "src/extensions", sidecars }),
     );
   };
-  const load = async (revision) =>
-    (await import(`${pathToFileURL(join(root, "knip.config.js")).href}?${revision}`)).default;
-
-  await configure(["plugins/alpha"], {
+  await configure(["src/extensions/alpha"], {
     alpha: [{ entry: "worker.ts", outfile: "dist/worker.js" }],
   });
-  const initial = await load(1);
-  expect(initial.workspaces["plugins/alpha"].entry).toEqual(["index.ts", "worker.ts"]);
-  expect(initial.workspaces["plugins/browser"]).toBeUndefined();
-  expect(scan()).toEqual(["plugins/alpha/orphan.ts", "scripts/orphan.mjs"]);
-  expect(initial.ignore).toContain("plugins/browser/**");
-  expect(initial.ignore).not.toContain("plugins/alpha/**");
-  expect(initial.ignore).not.toContain("plugins/_shared/**");
+  expect(scan()).toEqual([
+    "scripts/orphan.mjs",
+    "src/extensions/_shared/orphan.ts",
+    "src/extensions/alpha/orphan.ts",
+  ]);
 
-  await configure(["plugins/browser"], {
+  await configure(["src/extensions/browser"], {
     browser: [{ entry: "manual.ts", outfile: "dist/manual.js" }],
   });
-  const updated = await load(2);
-  expect(updated.workspaces["plugins/browser"].entry).toEqual(["index.ts", "manual.ts"]);
-  expect(updated.workspaces["plugins/alpha"]).toBeUndefined();
-  expect(scan()).toEqual(["scripts/orphan.mjs"]);
-  expect(updated.ignore).toContain("plugins/alpha/**");
-  expect(updated.ignore).not.toContain("plugins/browser/**");
-  expect(updated.ignore).not.toContain("plugins/_shared/**");
+  expect(scan()).toEqual([
+    "scripts/orphan.mjs",
+    "src/extensions/_shared/orphan.ts",
+    "src/extensions/browser/orphan.ts",
+  ]);
 });

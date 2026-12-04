@@ -248,23 +248,6 @@ describe("web fetch", () => {
     }
   });
 
-  it("returns typed body failures through the Promise seam", async () => {
-    const response = new Response(null);
-    response.arrayBuffer = async () => {
-      throw new Error("body stream reset");
-    };
-    const injectedFetch: WebFetch = async () => response;
-
-    await expect(
-      fetchWebText("https://example.com", {}, { fetch: injectedFetch }),
-    ).rejects.toMatchObject({
-      _tag: "WebFetchFailure",
-      kind: WebFetchFailureKind.Body,
-      message: "Web fetch body read failed: body stream reset",
-      cause: expect.any(Error),
-    });
-  });
-
   it("preserves a stream read failure and releases the reader", async () => {
     const cause = new Error("stream read failed");
     const body = new ReadableStream<Uint8Array>({
@@ -280,7 +263,12 @@ describe("web fetch", () => {
           fetch: async () => new Response(body),
         },
       ),
-    ).rejects.toMatchObject({ kind: WebFetchFailureKind.Body, cause });
+    ).rejects.toMatchObject({
+      _tag: "WebFetchFailure",
+      kind: WebFetchFailureKind.Body,
+      message: "Web fetch body read failed: stream read failed",
+      cause,
+    });
     expect(body.locked).toBe(false);
   });
 

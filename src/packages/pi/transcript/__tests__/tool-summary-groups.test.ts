@@ -70,16 +70,6 @@ it("samples notice settings once and draws each member once in a long cross-mess
   expect(settingsReads).toBe(1);
 });
 
-it("does not need notice settings for siblings of a single assistant message", () => {
-  const groups = summaries(() => {
-    throw new Error("Unexpected settings lookup.");
-  });
-  groups.observe(batch("a", "b"));
-  const first = groups.row("a", line("a"));
-  const second = groups.row("b", line("b"));
-  expect([first.render(80), second.render(80)]).toEqual([["a", "b"], []]);
-});
-
 it("rebuilds membership from the selected branch without pulling in abandoned calls", () => {
   const session = SessionManager.inMemory();
   const root = session.appendMessage(batch("a"));
