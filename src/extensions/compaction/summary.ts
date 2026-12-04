@@ -37,14 +37,24 @@ interface Summary {
  * cache read; otherwise this mirrors pi's summarization. Returning undefined lets pi's own compaction run.
  */
 export function bindCompactionSummary(
-  pi: Pick<ExtensionAPI, "on" | "getThinkingLevel">,
+  pi: Pick<ExtensionAPI, "on" | "getThinkingLevel" | "getSettings">,
   warmConversation: () => AgentMessage[] | undefined = () => undefined,
 ): void {
   pi.on("session_before_compact", async (event, ctx) => {
     const level = pi.getThinkingLevel();
+    // Pi swaps images for placeholders only on its own requests, so a replay would send blocked images.
+    const warm = warmConversation();
+    const blocked =
+      pi.getSettings().images?.blockImages &&
+      warm?.some(
+        (message) =>
+          (message.role === "user" || message.role === "toolResult") &&
+          Array.isArray(message.content) &&
+          message.content.some((block) => block.type === "image"),
+      );
     try {
       const { summary, usage } =
-        (await summarizeFromCache(event, ctx, level, warmConversation())) ??
+        (await summarizeFromCache(event, ctx, level, blocked ? undefined : warm)) ??
         (await summarizeLikePi(event, ctx, level));
       const files = fileOverview(event, ctx.cwd);
       return {

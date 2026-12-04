@@ -63,6 +63,7 @@ function harness(
   replies: AssistantMessage[],
   warm?: AgentMessage[],
   level: "off" | "high" = "high",
+  blockImages = false,
 ) {
   let handler: ((event: ExtensionEvent, ctx: ExtensionContext) => unknown) | undefined;
   bindCompactionSummary(
@@ -72,6 +73,7 @@ function harness(
         return () => {};
       },
       getThinkingLevel: () => level,
+      getSettings: () => ({ images: { blockImages } }),
     },
     () => warm,
   );
@@ -193,6 +195,24 @@ it("replays the cached conversation for an idle compaction and names the message
       text: `${template}\n\nThe last 2 messages above stay in context verbatim after this summary. Summarize what comes before them and do not restate them.`,
     },
   ]);
+});
+
+it("summarizes from text instead of replaying images that settings block", async () => {
+  const withImage: AgentMessage = {
+    role: "user",
+    content: [
+      { type: "text", text: "What does this show?" },
+      { type: "image", data: "aW1hZ2U=", mimeType: "image/png" },
+    ],
+    timestamp: 0,
+  };
+  const session = harness([reply("summary")], [withImage], "off", true);
+
+  await session.compact({ messagesToSummarize: [withImage] });
+
+  expect(session.requests).toHaveLength(1);
+  expect(session.userText(0)).toMatch(/^<conversation>/);
+  expect(JSON.stringify(session.requests[0]?.context)).not.toContain("aW1hZ2U=");
 });
 
 it("leaves the compaction to pi when the model returns no complete summary", async () => {
