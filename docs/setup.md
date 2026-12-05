@@ -18,7 +18,9 @@ See [settings registration and rollback](../setup/apply-managed-settings.mjs) fo
 
 After updating guidance, rerun setup, then start a new Pi session or use `/reload`. A trusted project `.pi/APPEND_SYSTEM.md` overrides the agent-directory file.
 
-See [the philosophy](../setup/templates/APPEND_SYSTEM.md), [guidance installation](../setup/pi-config.mjs), and [managed-block preservation rules](../setup/managed-block.mjs).
+Keep shared guidance in `APPEND_SYSTEM.md`. The general extension adds the agent-directory `APPEND_SYSTEM_ROOT.md` to top-level sessions only; delegated subagents don't load it.
+
+See [the philosophy](../setup/templates/APPEND_SYSTEM.md), [root communication guidance](../setup/templates/APPEND_SYSTEM_ROOT.md), [guidance installation](../setup/pi-config.mjs), and [managed-block preservation rules](../setup/managed-block.mjs).
 
 ## Runtime integration
 

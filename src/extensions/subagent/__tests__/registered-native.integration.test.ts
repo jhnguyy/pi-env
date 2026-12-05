@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it, vi } from "vitest";
+import { getCurrentSystemPrompt } from "@earendil-works/pi-ai";
 import {
   createAgentSessionServices,
   createAgentSessionFromServices,
@@ -414,10 +415,12 @@ export default function(pi) {
  });
 }`,
     );
+    await writeFile(join(agentDir, "APPEND_SYSTEM.md"), "Shared system guidance.");
+    await writeFile(join(agentDir, "APPEND_SYSTEM_ROOT.md"), "Root presentation guidance.");
     await writeFile(
       join(agentDir, "settings.json"),
       JSON.stringify({
-        extensions: [extension],
+        extensions: [extension, join(process.cwd(), "src/extensions/general/dist/index.js")],
         defaultProvider: "selection-public",
         defaultModel: "faux-1",
         defaultTools: ["read"],
@@ -491,8 +494,15 @@ export default function(pi) { initSubagent(pi); pi.on('session_start',()=> { wri
     expect(child.inspect().activeTools).toEqual([]);
     expect(child.inspect().callableTools).toEqual([]);
     expect(child.inspect().model).toBe("selection-public/selected");
-    expect(child.inspect().systemPrompt).toContain("Native target AGENTS context remains active.");
-    expect(child.inspect().systemPrompt).toContain("Explicit delegated instruction");
+    const parentPrompt = getCurrentSystemPrompt(parent.messages);
+    const childPrompt = getCurrentSystemPrompt(child.inspect().messages);
+    expect(parentPrompt).toContain("Shared system guidance.");
+    expect(parentPrompt).toContain("Pi session mode: print.\n\nRoot presentation guidance.");
+    expect(parentPrompt).not.toContain("Explicit delegated instruction");
+    expect(childPrompt).toContain("Shared system guidance.");
+    expect(childPrompt).not.toContain("Root presentation guidance.");
+    expect(childPrompt).toContain("Native target AGENTS context remains active.");
+    expect(childPrompt).toContain("Explicit delegated instruction");
     expect(existsSync(join(target, "started"))).toBe(true);
     await launch({});
     child = [...supervisor.children.values()].at(-1)!;
