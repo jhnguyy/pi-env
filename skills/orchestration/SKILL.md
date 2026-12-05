@@ -9,7 +9,7 @@ Keep the work in the parent session unless a separate context, parallel executio
 
 ## Agree on the outcome and choose a pattern
 
-Before dispatch, state the desired outcome, what must stay true, what may change, and how to tell whether each material requirement is met. Name the check for each requirement: a test, a benchmark, or an explicit review criterion when a runnable check is not available. Agree on limits and when to ask the user for a decision. For long or costly work, get agreement on this brief before committing resources or making changes. Specify what to achieve and how to check it without prescribing an implementation the worker should discover.
+Before dispatch, state the desired outcome, what must stay true, what may change, and how to tell whether each material requirement is met. Name the check for each requirement: a test, a benchmark, or an explicit review criterion when a runnable check is not available. Agree on limits and when to ask the user for a decision. If a shortcut such as substituting a mock for real execution would defeat the purpose of the task, say so before work starts. For long or costly work, get agreement on this brief before committing resources or making changes. Specify what to achieve and how to check it without prescribing an implementation the worker should discover.
 
 Choose the smallest pattern that fits:
 
@@ -30,18 +30,20 @@ Inspect the live `subagent` tool description before dispatch. Check that the tar
 Give each child a brief with:
 
 - **Goal and inputs:** the question or outcome, the relevant baseline, and only the facts, files, and skills it needs. Gather common evidence once unless independent investigation is the point.
-- **Boundaries:** what it owns or must not touch, whether it can write, prerequisite decisions, and when to stop or ask for help. Grant only the tool access the assignment needs.
+- **Boundaries:** what it owns or must not touch, whether it can write, and what would invalidate its assignment, such as finding that an agreed interface behaves differently. Grant only the tool access the assignment needs.
 - **Handoff:** the finding or exact artifact to integrate, checks run and their results, and any assumptions, blockers, or unverified claims. A dependent child should receive the accepted input, not have to recover it from another transcript.
 
-Keep child contexts separate and route findings and decisions through the parent. At checkpoints, compare tracks, redirect duplicates unless replication is intentional, and pass confirmed findings where they change another track's next step. If a job stalls or fails, check its work and any effects before retrying only the failed slice. Preserve useful results and adjust the brief, tools, or scope instead of rerunning the group.
+Keep child contexts separate and route findings and decisions through the parent. At checkpoints, compare tracks, redirect duplicates unless replication is intentional, and pass confirmed findings where they change another track's next step.
+
+When evidence invalidates the plan, the child stops the affected work and reports what it found, what it already changed, and what needs deciding. The parent replans within the agreed scope and lets unaffected work continue. Ask the user only when the decision belongs to them or the next step needs authorization. If a job stalls or fails, check its work and effects before retrying only the failed slice.
 
 ## Accept results and preserve progress
 
-Compare each handoff with the agreed checks. When an error would be costly or the implementer chose the checks, have the parent or a separate verifier inspect the exact artifact and run the relevant checks rather than relying on the implementer's summary. Give independent reviewers the same requirements and candidate, with distinct questions when you need different kinds of evidence. Resolve disagreements against the evidence, not by vote.
+Compare each handoff with the agreed checks. When an error would be costly or the implementer chose the checks, have the parent or a separate verifier inspect the exact artifact and run the relevant checks rather than relying on the implementer's summary. Confirm that the required path actually ran and that the candidate did not bypass the behavior or weaken the check. Give independent reviewers the same requirements and candidate, with distinct questions when you need different kinds of evidence. Resolve disagreements against the evidence, not by vote.
 
 Integrate accepted results and verify the combined candidate against the original requirements, including required repository checks. Separate passes don't prove that changes work together. If required evidence is missing or a check fails, keep that result provisional, reopen the affected slice, or report the blocker. When stopping, account for outstanding jobs and their effects. Say what passed and what remains unverified.
 
-For work that spans milestones or sessions, keep a handoff in the task workspace at a location allowed by local policy. Record the agreed outcome and checks, the current milestone and dependencies, exact references to accepted artifacts, verification outcomes, unresolved decisions, and the next action. Update it when a milestone is accepted or blocked and before handing off. On resume, check that the artifacts and evidence still match the current state; don't assume background jobs survived.
+For work that spans milestones or sessions, keep a handoff in the task workspace at a location allowed by local policy. Record the agreed outcome and checks, the current milestone and dependencies, exact references to accepted artifacts, verification outcomes, unresolved decisions, and the next action. Keep material rejected approaches with the evidence that ruled them out and any reusable findings, so the next worker does not repeat them. Update the handoff when a milestone is accepted or blocked and before handing off. On resume, check that the artifacts and evidence still match the current state; don't assume background jobs survived.
 
 ## Search when full evaluation is expensive
 
