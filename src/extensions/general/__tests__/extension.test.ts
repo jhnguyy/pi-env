@@ -1,7 +1,10 @@
 import type { AgentSettledEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import { writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import agentNotificationExtension from "../index";
 import * as AgentTools from "../../../packages/pi/tool-adapter/agent-tools";
+import * as TempDir from "../../../packages/test-support/temp-dir";
 
 type SettledHandler = (event: AgentSettledEvent, context: ExtensionContext) => unknown;
 
@@ -16,6 +19,13 @@ function settledHandler(): SettledHandler {
     },
   };
 
+  // Keep the 1Password broker out of the test process and away from personal settings.
+  const agentDir = TempDir.forTestSync("pi-env-general-");
+  writeFileSync(
+    join(agentDir, "settings.json"),
+    JSON.stringify({ general: { onePasswordBroker: false } }),
+  );
+  vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
   agentNotificationExtension(pi);
   expect(handler).toBeTypeOf("function");
   return handler!;
@@ -31,6 +41,7 @@ function emittedBytes(write: ReturnType<typeof vi.spyOn>): number[] {
 
 afterEach(() => {
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
 });
 
 describe("agent notification extension", () => {

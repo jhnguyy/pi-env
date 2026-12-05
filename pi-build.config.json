@@ -13,6 +13,7 @@
     "@opentelemetry/exporter-trace-otlp-http",
     "@opentelemetry/sdk-trace-node",
     "effect",
+    "@effect/platform-node",
     "esbuild",
     "playwright"
   ],
@@ -24,6 +25,12 @@
     }
   },
   "sidecars": {
+    "general": [
+      {
+        "entry": "../../packages/onepassword/client.ts",
+        "outfile": "dist/op-client.js"
+      }
+    ],
     "analyze": [
       {
         "entry": "worker-main.ts",
