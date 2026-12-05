@@ -12,6 +12,10 @@ const ManagedFiles = Object.freeze([
     ],
   },
   {
+    path: "APPEND_SYSTEM_ROOT.md",
+    blocks: [{ name: "root-guidance", source: "setup/templates/APPEND_SYSTEM_ROOT.md" }],
+  },
+  {
     path: "AGENTS.md",
     blocks: [{ name: "agent-guidelines", source: "setup/templates/AGENTS.md" }],
   },

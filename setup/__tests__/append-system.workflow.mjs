@@ -74,4 +74,12 @@ function verifyStaleBlockRepair(fixture, installed) {
 using home = mkdtempDisposableSync(join(tmpdir(), "pi-env-append-system-"));
 const fixture = createFixture(home.path);
 verifyStaleBlockRepair(fixture, verifyPersonalTextPreserved(fixture));
+const rootGuidance = readFileSync(
+  join(root, "setup/templates/APPEND_SYSTEM_ROOT.md"),
+  "utf8",
+).trim();
+assert.ok(
+  readFileSync(join(fixture.agentDir, "APPEND_SYSTEM_ROOT.md"), "utf8").includes(rootGuidance),
+);
+assert.ok(!readFileSync(fixture.appendFile, "utf8").includes(rootGuidance));
 console.log("append-system workflow passed");

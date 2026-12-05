@@ -5,6 +5,7 @@ import { bindSessionView } from "../../packages/pi/transcript/session-view";
 import { bindSessionStatus } from "../../packages/pi/session-status/session";
 import { compactToolRows } from "../../packages/pi/transcript/tool-rows";
 import { bindToolSummaryGroups } from "../../packages/pi/transcript/tool-summary-groups";
+import { bindRootGuidance } from "./root-guidance";
 
 export default function (
   pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings">,
@@ -17,4 +18,5 @@ export default function (
   });
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups, live));
   bindSessionStatus(pi);
+  bindRootGuidance(pi);
 }
