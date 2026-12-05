@@ -2,12 +2,13 @@ import { spawn } from "node:child_process";
 import { writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
-import { resolveNodeCommand } from "../../../packages/process/platform";
-import * as TempDir from "../../../packages/test-support/temp-dir";
+import { resolveNodeCommand } from "../../process/platform";
+import * as TempDir from "../../test-support/temp-dir";
 import { startBroker } from "../broker";
 
 const node = resolveNodeCommand();
-const client = resolve(__dirname, "../dist/client.js");
+// The built sidecar, as Pi loads it; run `nub run build` first.
+const client = resolve(__dirname, "../../../extensions/general/dist/op-client.js");
 
 // Reports who started it, so a test can tell a brokered run from a direct one.
 function writeFakeOp(dir: string): string {

@@ -24,10 +24,10 @@
     }
   },
   "sidecars": {
-    "onepassword": [
+    "general": [
       {
-        "entry": "client.ts",
-        "outfile": "dist/client.js"
+        "entry": "../../packages/onepassword/client.ts",
+        "outfile": "dist/op-client.js"
       }
     ],
     "analyze": [

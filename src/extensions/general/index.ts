@@ -1,4 +1,7 @@
+import { resolve } from "node:path";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
+import { installBroker } from "../../packages/onepassword/broker";
+import { resolveNodeCommand } from "../../packages/process/platform";
 import { bindActivityTranscript } from "../../packages/pi/transcript/activity-view";
 import { bindLiveToolTail } from "../../packages/pi/transcript/live-tool-tail";
 import { bindSessionView } from "../../packages/pi/transcript/session-view";
@@ -17,4 +20,5 @@ export default function (
   });
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups, live));
   bindSessionStatus(pi);
+  installBroker({ node: resolveNodeCommand(), client: resolve(__dirname, "op-client.js") });
 }
