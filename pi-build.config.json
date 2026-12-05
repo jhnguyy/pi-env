@@ -24,6 +24,12 @@
     }
   },
   "sidecars": {
+    "onepassword": [
+      {
+        "entry": "client.ts",
+        "outfile": "dist/client.js"
+      }
+    ],
     "analyze": [
       {
         "entry": "worker-main.ts",

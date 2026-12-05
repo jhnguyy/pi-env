@@ -16,7 +16,8 @@
     "src/extensions/session-manager",
     "src/extensions/compaction",
     "src/extensions/share",
-    "src/extensions/subagent"
+    "src/extensions/subagent",
+    "src/extensions/onepassword"
   ],
   "type": "module",
   "exports": {
@@ -148,7 +149,8 @@
       "src/extensions/session-manager",
       "src/extensions/compaction",
       "src/extensions/share",
-      "src/extensions/subagent"
+      "src/extensions/subagent",
+      "src/extensions/onepassword"
     ],
     "skills": [
       "skills"
