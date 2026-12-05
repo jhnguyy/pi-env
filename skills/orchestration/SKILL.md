@@ -15,11 +15,11 @@ A dependency graph lets you mix parallel and sequential work without making ever
 
 A review loop is useful when the parts are too coupled to split into separate edits. Let one child produce a candidate and another challenge it against the original requirements. Bring the objection back into the next revision, then check whether the revision resolves it. In exploratory work, pass along why a plausible approach failed as well as what worked; otherwise the next child may repeat the same attempt.
 
-A repeatable workflow makes sense when the inputs and steps are already known. For example, review each changed package in parallel, collect the findings by package, then verify the combined result after fixes. The sequence can stay in the parent session; it does not need a script. Keep references to the results you plan to reuse. If a step fails, check its partial effects before retrying it with the same inputs.
+A repeatable workflow makes sense when the inputs and steps are already known. For example, review each changed package in parallel, collect the findings by package, then verify the combined result after fixes. Separate passes do not show that the parts work together. The sequence can stay in the parent session; it does not need a script. Keep references to the results you plan to reuse. If a step fails, check its partial effects before retrying it with the same inputs.
 
 These shapes can change as the work develops. Evidence from a first pass can reveal a better split or show that two tracks should converge on one candidate. When a finding invalidates an assumption, revise the work that depends on it and leave unrelated work moving. If a run spans sessions, retain the current decision, verified artifacts, and what can start next so a fresh session can pick it up.
 
-Check the live `subagent` tool description when the pattern depends on concurrency, workspace isolation, or follow-up. Separate contexts do not isolate files or shared services, and jobs launched together may still serialize. Use separate workspaces when edits or builds would interfere. Verify the combined result when it matters: separate passes do not show that the parts work together.
+If two jobs need to run at the same time, check whether the runtime will queue them. Use separate worktrees when edits or builds would interfere.
 
 ## When full evaluation is the bottleneck
 
