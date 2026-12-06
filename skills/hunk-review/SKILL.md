@@ -1,5 +1,6 @@
 ---
 name: hunk-review
+disable-model-invocation: true
 description: Launch and drive Hunk diff review sessions, explain changes with inline notes, and collect and answer user feedback.
 ---
 

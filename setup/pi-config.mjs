@@ -17,7 +17,7 @@ const ManagedFiles = Object.freeze([
   },
   {
     path: "AGENTS.md",
-    blocks: [{ name: "agent-guidelines", source: "setup/templates/AGENTS.md" }],
+    blocks: [{ name: "agent-guidelines", enabled: false }],
   },
 ]);
 
@@ -26,10 +26,9 @@ export function configurePiEffect(ctx) {
     section("Pi");
     yield* registerSettingsEffect(ctx);
     for (const { path, blocks } of ManagedFiles) {
-      const resolved = blocks.map(({ name, source }) => ({
-        name,
-        source: join(ctx.sourceRoot, source),
-      }));
+      const resolved = blocks.map((block) =>
+        block.enabled === false ? block : { ...block, source: join(ctx.sourceRoot, block.source) },
+      );
       const target = join(ctx.agentDir, path);
       yield* managedFileEffect(target, resolved, displayPath(target, ctx.home));
     }
