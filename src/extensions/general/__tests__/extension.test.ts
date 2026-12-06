@@ -1,4 +1,8 @@
-import type { AgentSettledEvent, ExtensionContext } from "@earendil-works/pi-coding-agent";
+import type {
+  AgentSettledEvent,
+  ExtensionAPI,
+  ExtensionContext,
+} from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import agentNotificationExtension from "../index";
 import * as AgentTools from "../../../packages/pi/tool-adapter/agent-tools";
@@ -9,6 +13,8 @@ function settledHandler(): SettledHandler {
   let handler: SettledHandler | undefined;
   const pi = {
     getSettings: () => ({}),
+    getSessionName: () => undefined,
+    exec: vi.fn<ExtensionAPI["exec"]>(),
     registerToolRenderer() {},
     on(event: string, candidate: unknown) {
       if (event === AgentTools.PiEvent.AgentSettled) handler = candidate as SettledHandler;

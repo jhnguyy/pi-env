@@ -22,9 +22,7 @@ Setup [reports](../setup/environment.sh) missing recommended tools, including Gh
 
 ## tmux window naming
 
-Interactive Pi sessions inside tmux can label their windows through
-[session-manager](session-manager.md). Naming does not require a coordinator or a
-workspace manifest.
+The `general` extension [labels tmux windows](tmux-window-naming.md) for interactive Pi sessions.
 
 ## Dev-tools runtime
 

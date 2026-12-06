@@ -1,6 +1,6 @@
-# Session manager
+# tmux window naming
 
-`session-manager` names the current tmux window for an interactive Pi session. It uses the native session name when present; otherwise it uses `pi-` followed by the session ID's last six characters. UUIDv7 IDs share a timestamp prefix, so the random tail distinguishes sessions started close together. The fallback is only a window label: it does not set a native session name.
+The `general` extension names the current tmux window for an interactive Pi session. It uses the native session name when present; otherwise it uses `pi-` followed by the session ID's last six characters. UUIDv7 IDs share a timestamp prefix, so the random tail distinguishes sessions started close together. The fallback is only a window label: it does not set a native session name.
 
 Native `/name` changes, including clearing the name, update the window. Names remain literal rather than evaluating tmux formats; tmux applies its usual visible escaping to backslashes and control characters.
 
@@ -17,7 +17,11 @@ An unowned window with `automatic-rename off` is treated as manually named and l
 
 A crash can leave tags behind. A later runtime in the same pane can reclaim them if the label has not changed. There is no cross-pane recovery or registry. To opt out, manually rename the window; to reuse a stranded window from another pane, clear both `@pi_naming_owner` and `@pi_naming_label` with tmux and enable `automatic-rename` before starting Pi. Changing a manual name back to the exact last-applied label is indistinguishable from retaining the extension's label.
 
-The extension creates no manifests, session catalog, sockets, sidecars, custom commands, or editor hooks. It does not enroll sessions, coordinate workspaces, mark completion, or restore runtimes. Naming failures produce a warning without blocking native session behavior.
+Naming changes only the tmux window. If naming fails, Pi shows a warning and continues the native session.
+
+## Resource selection
+
+Window naming loads with `general`; `pi config` no longer lists a separate `session-manager` resource. A saved filter that excluded only `session-manager` no longer opts out of naming. If your allowlist selected `session-manager` but not `general`, select `general` to restore naming. To keep an individual window unmanaged, name it manually before starting Pi.
 
 ## Updating from coordinator-based session management
 
@@ -33,5 +37,5 @@ Windows with automatic naming disabled remain unchanged, including old labels.
 The focused integration suite uses real tmux on temporary private servers, an empty tmux configuration, and isolated agent directories. It invokes native lifecycle handlers with a small API adapter; it does not qualify loading a built bundle in Pi's interactive TUI.
 
 ```bash
-nub run test:integration src/extensions/session-manager/__tests__/naming.integration.test.ts
+nub run test:integration src/extensions/general/__tests__/tmux-window-naming.integration.test.ts
 ```

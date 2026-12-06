@@ -6,9 +6,10 @@ import { bindSessionStatus } from "../../packages/pi/session-status/session";
 import { compactToolRows } from "../../packages/pi/transcript/tool-rows";
 import { bindToolSummaryGroups } from "../../packages/pi/transcript/tool-summary-groups";
 import { bindRootGuidance } from "./root-guidance";
+import { bindTmuxWindowNaming } from "./tmux-window-naming";
 
 export default function (
-  pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings">,
+  pi: Pick<ExtensionAPI, "on" | "registerToolRenderer" | "getSettings" | "exec" | "getSessionName">,
 ): void {
   const view = bindSessionView(pi);
   const live = bindLiveToolTail(pi, view);
@@ -19,4 +20,5 @@ export default function (
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups, live));
   bindSessionStatus(pi);
   bindRootGuidance(pi);
+  bindTmuxWindowNaming(pi);
 }

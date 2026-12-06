@@ -10,7 +10,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { withChildContext } from "../../../packages/pi/child-context/child-context";
-import sessionManager from "../index";
+import { bindTmuxWindowNaming } from "../tmux-window-naming";
 
 const execute = promisify(execFile);
 const sessionId = "019553e0-0000-7000-8000-012345abcdef";
@@ -65,7 +65,7 @@ describe("tmux naming on a private server", () => {
       ui: { notify },
     };
     // Unused host services stay absent so accidental new effects fail this fixture.
-    sessionManager(pi as ExtensionAPI);
+    bindTmuxWindowNaming(pi);
     return {
       exec,
       notify,
