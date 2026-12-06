@@ -11,7 +11,9 @@ const literalName = (name: string): string => name.replaceAll("#", "##");
 const commands = (...items: string[][]): string =>
   items.map((args) => args.map(quote).join(" ")).join(" ; ");
 
-export default function sessionManager(pi: ExtensionAPI): void {
+export function bindTmuxWindowNaming(
+  pi: Pick<ExtensionAPI, "on" | "exec" | "getSessionName">,
+): void {
   if (getChildContext()) return;
 
   let binding: { pane: string; token: string; fallback: string } | undefined;

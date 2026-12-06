@@ -13,7 +13,6 @@ import {
 import notesExtension from "../index";
 import * as ChildContext from "../../../packages/pi/child-context/child-context";
 import reviewExtension from "../../review/index";
-import sessionManagerExtension from "../../session-manager/index";
 
 // Only inference is scripted. Resource loading, native tool dispatch, session files, and vaults
 // are real. The native provider extension is loaded separately for each owner.
@@ -83,7 +82,6 @@ it("keeps simultaneous native owners' configured vaults independent through shut
                 factory: notesExtension,
               },
               { name: "review", factory: reviewExtension },
-              { name: "session-manager", factory: sessionManagerExtension },
             ],
           },
         }),
@@ -98,17 +96,12 @@ it("keeps simultaneous native owners' configured vaults independent through shut
       });
       sessions.push(session);
       expect(extensionsResult.errors).toEqual([]);
-      // Both root factories loaded successfully but installed no root-only resources.
-      const rootExtensions = extensionsResult.extensions.filter(
-        (extension) =>
-          extension.path.includes("review") || extension.path.includes("session-manager"),
+      const review = extensionsResult.extensions.find((extension) =>
+        extension.path.includes("review"),
       );
-      expect(rootExtensions).toHaveLength(2);
-      for (const extension of rootExtensions) {
-        expect(extension.handlers.size).toBe(0);
-        expect(extension.tools.size).toBe(0);
-        expect(extension.commands.size).toBe(0);
-      }
+      expect(review?.handlers.size).toBe(0);
+      expect(review?.tools.size).toBe(0);
+      expect(review?.commands.size).toBe(0);
       await session.bindExtensions({ mode: "print" });
       return { session, provider };
     };

@@ -499,11 +499,14 @@ describe("tmux status integration (real isolated server)", () => {
     expect(await f.indicator(), "retried completion is unseen").toBe(indicator("done"));
   });
 
-  it("uses native Pi for errors, recovery, cancellation, theme polling and shutdown", async () => {
+  it("publishes status through native Pi events and releases status and naming on shutdown", async () => {
     const f = await fixture();
     const n = await nativeSession(f);
     await expect.poll(() => f.paneValue(), { timeout: 7_000 }).toMatch(/^idle\|[01]\|colour8\|0$/);
     await expect.poll(() => f.indicator(), { timeout: 7_000 }).toBe(indicator("idle"));
+    expect(await f.command("display-message", "-p", "-t", f.pane, "#{window_name}")).toBe(
+      `pi-${n.session.sessionManager.getSessionId().slice(-6)}`,
+    );
 
     const gate = responseGate();
     n.provider.setResponses([gate.step]);
@@ -560,6 +563,7 @@ describe("tmux status integration (real isolated server)", () => {
     await n.session.extensionRunner.emit({ type: "session_shutdown", reason: "quit" });
     expect(await f.paneValue(), "shutdown drains pane metadata").toBe("");
     expect(await f.indicator(), "shutdown drains window metadata").toBe("");
+    expect(await f.command("show-options", "-wv", "-t", f.pane, "automatic-rename")).toBe("on");
   }, 30_000);
 
   it("drains the replacement publisher when shutdown overlaps session rebind", async () => {

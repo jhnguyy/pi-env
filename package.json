@@ -13,7 +13,6 @@
     "src/extensions/dev-tools",
     "src/extensions/notes",
     "src/extensions/review",
-    "src/extensions/session-manager",
     "src/extensions/compaction",
     "src/extensions/share",
     "src/extensions/subagent"
@@ -145,7 +144,6 @@
       "src/extensions/dev-tools",
       "src/extensions/notes",
       "src/extensions/review",
-      "src/extensions/session-manager",
       "src/extensions/compaction",
       "src/extensions/share",
       "src/extensions/subagent"
