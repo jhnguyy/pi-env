@@ -4,71 +4,43 @@ set -euo pipefail
 # shellcheck source=setup/__tests__/helpers.sh
 source "$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/helpers.sh"
 
-START_MARKER='<!-- pi-env:agent-guidelines:start -->'
-END_MARKER='<!-- pi-env:agent-guidelines:end -->'
-
 configure_pi() {
   run_configure pi "$ROOT" "$1" >/dev/null
 }
 
-assert_managed_content() {
-  local agents_file="$1"
-  run_node -e '
-    const fs = require("node:fs");
-    const [agentsPath, sourcePath, start, end] = process.argv.slice(1);
-    const actual = fs.readFileSync(agentsPath, "utf8");
-    const source = fs.readFileSync(sourcePath, "utf8").trim();
-    const expected = `${start}\n${source}\n${end}`;
-    if (!actual.includes(expected)) {
-      console.error("managed agent guidelines do not match their source");
-      process.exit(1);
-    }
-  ' "$agents_file" "$ROOT/setup/templates/AGENTS.md" "$START_MARKER" "$END_MARKER"
+test_setup_does_not_create_agent_guidelines() {
+  local home
+  home="$(with_temp_dir)/home"
+  configure_pi "$home"
+  [ ! -e "$home/.pi/agent/AGENTS.md" ] || fail 'setup created AGENTS.md'
 }
 
-test_agent_guidelines_are_created_from_the_managed_source() {
-  local tmp home agents_file
+test_setup_retires_only_the_old_managed_block() {
+  local tmp home dir agents_file expected
   tmp="$(with_temp_dir)"
   home="$tmp/home"
-  agents_file="$home/.pi/agent/AGENTS.md"
+  dir="$home/.pi/agent"
+  agents_file="$dir/AGENTS.md"
+  expected="$tmp/expected.md"
+  mkdir -p "$dir"
+  printf '%s\n' '# Local instructions' 'Keep this local rule.' \
+    '<!-- pi-env:agent-guidelines:start -->' 'Old working standard' \
+    '<!-- pi-env:agent-guidelines:end -->' \
+    '<!-- pi-env:atuin-guidelines:start -->' 'Keep this history rule.' \
+    '<!-- pi-env:atuin-guidelines:end -->' >"$agents_file"
+  printf '%s\n' '# Local instructions' 'Keep this local rule.' '' \
+    '<!-- pi-env:atuin-guidelines:start -->' 'Keep this history rule.' \
+    '<!-- pi-env:atuin-guidelines:end -->' >"$expected"
 
   configure_pi "$home"
-  assert_file_count "$agents_file" "$START_MARKER" 1
-  assert_file_count "$agents_file" "$END_MARKER" 1
-  assert_managed_content "$agents_file"
-
+  assert_eq "$(sha256sum <"$agents_file")" "$(sha256sum <"$expected")" \
+    'setup must remove only the old managed block'
+  configure_pi "$home"
+  assert_eq "$(sha256sum <"$agents_file")" "$(sha256sum <"$expected")" \
+    'a repeated setup must not change AGENTS.md'
 }
 
-test_agent_guidelines_are_reconciled_idempotently() {
-  local tmp home agents_file before after
-  tmp="$(with_temp_dir)"
-  home="$tmp/home"
-  agents_file="$home/.pi/agent/AGENTS.md"
-  mkdir -p "$(dirname "$agents_file")"
-  printf '%s\n' '# Local instructions' '' 'Keep this local rule.' >"$agents_file"
+test_setup_does_not_create_agent_guidelines
+test_setup_retires_only_the_old_managed_block
 
-  configure_pi "$home"
-  assert_file_contains "$agents_file" 'Keep this local rule.'
-  assert_managed_content "$agents_file"
-
-  printf '%s\n' '# Local instructions' '' 'Keep this local rule.' '' \
-    "$START_MARKER" 'stale guidelines' "$END_MARKER" '' 'Keep this trailing rule.' >"$agents_file"
-
-  configure_pi "$home"
-  assert_file_count "$agents_file" "$START_MARKER" 1
-  assert_file_count "$agents_file" "$END_MARKER" 1
-  assert_file_contains "$agents_file" 'Keep this local rule.'
-  assert_file_contains "$agents_file" 'Keep this trailing rule.'
-  assert_managed_content "$agents_file"
-
-  before="$(sha256sum "$agents_file")"
-  configure_pi "$home"
-  after="$(sha256sum "$agents_file")"
-  assert_eq "$after" "$before" 'a repeated setup must not change AGENTS.md'
-
-}
-
-test_agent_guidelines_are_created_from_the_managed_source
-test_agent_guidelines_are_reconciled_idempotently
-
-echo "agent guideline tests passed"
+echo 'agent guideline tests passed'
