@@ -23,9 +23,15 @@ import * as CodingAgent from "../coding-agent";
 const capabilitiesPath = "_meta/capabilities.md";
 const declaration = (value: unknown) =>
   `# Capabilities\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`\n`;
+const datedWorklog = (root: string, dateFormat: string) => ({
+  root,
+  dateFormat,
+  actions: ["read", "write", "edit"],
+  shortcuts: { today: { kind: "date", offset: 0 }, yesterday: { kind: "date", offset: -1 } },
+});
 const datedRecords = declaration({
   version: 1,
-  worklog: { folder: "records", format: "YYYY/MM/DD" },
+  folders: { worklog: datedWorklog("records", "YYYY/MM/DD") },
 });
 
 // External-provider boundary cases include responses the Obsidian provider cannot produce.
@@ -580,7 +586,7 @@ describe("notes tool contract", () => {
     const { provider: store, vault } = await vaultFixture({
       [capabilitiesPath]: declaration({
         version: 1,
-        worklog: { folder: "worklog", format: "YYYY-MM-DD" },
+        folders: { worklog: datedWorklog("worklog", "YYYY-MM-DD") },
       }),
       "records/2026/09/12.md": "## Worklog\n\n- not in this layout\n",
     });
@@ -601,9 +607,9 @@ describe("notes tool contract", () => {
 
   it.each([
     [undefined, "Missing or invalid"],
-    [declaration({ version: 1 }), "does not declare Worklog"],
+    [declaration({ version: 1, folders: {} }), "does not declare folder worklog"],
     [
-      declaration({ version: 1, worklog: { folder: "../records", format: "YYYY/MM/DD" } }),
+      declaration({ version: 1, folders: { worklog: datedWorklog("../records", "YYYY/MM/DD") } }),
       "Missing or invalid",
     ],
   ])(
@@ -622,6 +628,117 @@ describe("notes tool contract", () => {
       await expect(stat(path.join(vault, "records"))).rejects.toMatchObject({ code: "ENOENT" });
     },
   );
+
+  it("discovers and filters vault-declared shortcuts without exposing other folders", async () => {
+    const notes = await shortcutFixture();
+    expect((await notes.execute({ action: "capabilities" })).content).toEqual([
+      { type: "text", text: '{"folders":["worklog","projects"]}' },
+    ]);
+    const filtered = await notes.execute({ action: "capabilities", folder: "projects" });
+    const [entry] = filtered.content;
+    if (entry.type !== "text") throw new Error("Expected capability discovery text");
+    expect(JSON.parse(entry.text)).toEqual({
+      folder: "projects",
+      shortcuts: [
+        { shortcut: "overview", actions: ["read"], requiresKey: true },
+        { shortcut: "docs", actions: ["list"], requiresKey: true },
+      ],
+    });
+    expect(
+      (
+        await notes.execute({
+          action: "read",
+          folder: "projects",
+          shortcut: "overview",
+          key: "sample",
+        })
+      ).details.path,
+    ).toBe("active/sample/overview.md");
+    expect(
+      (await notes.execute({ action: "list", folder: "projects", shortcut: "docs", key: "sample" }))
+        .details.notes,
+    ).toEqual([expect.objectContaining({ path: "active/sample/docs/guide.md" })]);
+    await expect(
+      notes.execute({ action: "read", folder: "projects", shortcut: "overview", key: "../sample" }),
+    ).rejects.toThrow("single path segment");
+    await expect(
+      notes.execute({
+        action: "edit",
+        folder: "projects",
+        shortcut: "overview",
+        key: "sample",
+        revision: "any",
+        append: "no",
+      }),
+    ).rejects.toThrow("does not declare edit");
+  });
+
+  it("resolves date shortcuts across a month boundary and uses templates only for explicit creation", async () => {
+    const notes = await shortcutFixture();
+    const today = { folder: "worklog", shortcut: "today" } as const;
+    const yesterday = { folder: "worklog", shortcut: "yesterday" } as const;
+    await expect(notes.execute({ action: "read", ...today })).rejects.toThrow();
+    const current = await notes.execute({ action: "write", ...today, revision: null });
+    const prior = await notes.execute({ action: "write", ...yesterday, revision: null });
+    expect(current.details.path).toBe("records/2026/09/01.md");
+    expect(prior.details.path).toBe("records/2026/08/31.md");
+    for (const target of [today, yesterday]) {
+      expect((await notes.execute({ action: "read", ...target })).content).toEqual([
+        { type: "text", text: expect.stringContaining("## Worklog\n\nTemplate") },
+      ]);
+    }
+    await notes.execute({
+      action: "edit",
+      ...today,
+      revision: current.details.revision,
+      edits: [{ oldText: "Template", newText: "Shipped" }],
+    });
+    await expect(
+      notes.execute({
+        action: "edit",
+        ...today,
+        revision: current.details.revision,
+        append: "stale",
+      }),
+    ).rejects.toThrow(/conflict|changed/i);
+    expect((await notes.execute({ action: "read", ...today })).content).toEqual([
+      { type: "text", text: expect.stringContaining("## Worklog\n\nShipped") },
+    ]);
+    await expect(
+      notes.execute({ action: "read", folder: "worklog", shortcut: "tomorrow" }),
+    ).rejects.toThrow("does not declare read");
+  });
+
+  async function shortcutFixture() {
+    const { provider: store } = await vaultFixture({
+      [capabilitiesPath]: declaration({
+        version: 1,
+        folders: {
+          worklog: {
+            ...datedWorklog("records", "YYYY/MM/DD"),
+            template: "_meta/templates/daily.md",
+          },
+          projects: {
+            root: "active",
+            actions: ["read", "list"],
+            shortcuts: {
+              overview: { kind: "file", path: "{key}/overview.md" },
+              docs: { kind: "directory", path: "{key}/docs" },
+            },
+          },
+        },
+      }),
+      "_meta/templates/daily.md": "## Worklog\n\nTemplate\n",
+      "active/sample/overview.md": "# Sample",
+      "active/sample/docs/guide.md": "# Guide",
+      "active/sample/docs-archive/unrelated.md": "# Outside the declared directory",
+    });
+    const contract = createNotesContract(store, { now: () => new Date(2026, 8, 1, 12) });
+    return {
+      execute: (params: Parameters<typeof contract.execute>[0]) =>
+        contract.execute(params, { cwd: "/repo" }),
+    };
+  }
 
   it("rejects a collection append that would exceed the note byte limit", async () => {
     const notePath = "inbox/20260912.md";

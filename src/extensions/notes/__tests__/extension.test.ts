@@ -171,7 +171,9 @@ describe("notes extension", () => {
       async read(notePath) {
         reads.push(notePath);
         const content =
-          notePath === "_meta/capabilities.md" ? '```json\n{"version":1}\n```' : "Note";
+          notePath === "_meta/capabilities.md"
+            ? '```json\n{"version":1,"folders":{}}\n```'
+            : "Note";
         return { path: notePath, content, revision: "revision" };
       },
     };
@@ -193,10 +195,10 @@ describe("notes extension", () => {
     expect(reads).toEqual(["identity.md"]);
 
     await expect(
-      tool.execute("call", { collection: "worklog", action: "read" }, undefined, undefined, {
+      tool.execute("call", { action: "capabilities", folder: "worklog" }, undefined, undefined, {
         cwd: "/repo",
       }),
-    ).rejects.toThrow("does not declare Worklog");
+    ).rejects.toThrow("does not declare folder worklog");
     expect(reads).toEqual(["identity.md", "_meta/capabilities.md"]);
   });
 

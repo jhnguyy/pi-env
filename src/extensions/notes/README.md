@@ -52,17 +52,43 @@ Wiki targets are relative to `wiki/`. A read without a target lists immediate ro
 
 ### Worklog
 
-Worklog items are brief completed-work bullets under `## Worklog` in a dated note. Worklog requires `_meta/capabilities.md` with one `json` fenced block, for example:
-
-```json
-{ "version": 1, "worklog": { "folder": "records", "format": "YYYY/MM/DD" } }
-```
-
-Set `format` to `YYYY/MM/DD` or `YYYY-MM-DD`. `folder` is vault-relative, with letters, digits, underscores, or hyphens in each slash-separated segment; it cannot be under `_meta`. To declare a vault without Worklog, omit `worklog`. A missing, unreadable, or invalid declaration does not fall back to a default layout.
-
-Recording uses the Pi process system-local date. Reads support today, an exact ISO date, an inclusive `start..end` range, or `all`. They default to newest-date-first order and can request chronological order.
+Worklog items are brief completed-work bullets under `## Worklog` in a dated note. The Worklog collection uses the `worklog` folder and zero-offset `today` shortcut declared by the vault. There is no default layout. Recording uses the Pi process system-local date. Reads support today, an exact ISO date, an inclusive `start..end` range, or `all`. They default to newest-date-first order and can request chronological order.
 
 All collection list results are bounded. A returned opaque cursor continues the same selection. Do not reuse a cursor with a different collection, selector, target, or order.
+
+## Vault shortcuts
+
+Use `capabilities` to list declared folder names or pass `folder` to see its shortcuts, supported actions, and whether each shortcut requires a `key`. Call `list`, `read`, `write`, or `edit` with `folder` and `shortcut` instead of a path or prefix. Directory shortcuts support list; file and date shortcuts support their folder's declared document actions. These declarations govern named operations, not ordinary path access.
+
+Declare shortcuts in one `json` fenced block in `_meta/capabilities.md`. The tool reads it on demand, not at startup or for an ordinary path operation. Missing or invalid declarations and undeclared shortcuts never trigger a fallback.
+
+```json
+{
+  "version": 1,
+  "folders": {
+    "worklog": {
+      "root": "records",
+      "actions": ["read", "write", "edit"],
+      "dateFormat": "YYYY/MM/DD",
+      "template": "_meta/templates/daily.md",
+      "shortcuts": {
+        "today": { "kind": "date", "offset": 0 },
+        "yesterday": { "kind": "date", "offset": -1 }
+      }
+    },
+    "projects": {
+      "root": "projects",
+      "actions": ["list", "read"],
+      "shortcuts": {
+        "overview": { "kind": "file", "path": "{key}/overview.md" },
+        "docs": { "kind": "directory", "path": "{key}/docs" }
+      }
+    }
+  }
+}
+```
+
+Date shortcuts use local calendar-day offsets and `YYYY/MM/DD` or `YYYY-MM-DD`. Paths use letters, digits, underscores, or hyphens in each segment, with `.md` for files. `{key}` substitutes one segment, not a path. An explicit shortcut `write` with `revision: null` and no `content` copies the configured template verbatim. Reads never create notes; edits and replacement writes still require the destination revision.
 
 ## Store compatibility
 
