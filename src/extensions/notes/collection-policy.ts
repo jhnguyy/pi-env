@@ -53,7 +53,6 @@ export interface CursorPosition {
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const INBOX_PATH = /^inbox\/(\d{4})(\d{2})(\d{2})\.md$/;
-const RECORD_PATH = /^records\/(\d{4})\/(\d{2})\/(\d{2})\.md$/;
 
 export function localDate(now: Date): string {
   const year = String(now.getFullYear()).padStart(4, "0");
@@ -81,17 +80,8 @@ export function inboxPath(date: string): string {
   return `inbox/${year}${month}${day}.md`;
 }
 
-export function recordPath(date: string): string {
-  const [year, month, day] = requireIsoDate(date).split("-");
-  return `records/${year}/${month}/${day}.md`;
-}
-
 export function inboxDateFromPath(path: string): string | undefined {
   return dateFromPath(path, INBOX_PATH);
-}
-
-export function recordDateFromPath(path: string): string | undefined {
-  return dateFromPath(path, RECORD_PATH);
 }
 
 function dateFromPath(path: string, pattern: RegExp): string | undefined {

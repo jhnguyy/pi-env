@@ -22,8 +22,6 @@ import {
   page,
   projectItems,
   projectTarget,
-  recordDateFromPath,
-  recordPath,
   requireIsoDate,
   wikiChildren,
   wikiTarget,
@@ -53,12 +51,20 @@ import {
   type NotesMutationResult,
   type NotesProvider,
 } from "./domain";
+import {
+  CAPABILITY_DECLARATION_PATH,
+  describeCapabilities,
+  parseCapabilityDeclaration,
+  requireDateLayout,
+  resolveCapability,
+} from "./capability-declaration";
 
 export const MAX_DETAIL_ITEMS = 200;
 const MAX_COLLECTION_DOCUMENTS_PER_READ = 32;
 const MAX_PROVIDER_LIST_PAGES = 100;
 export const NOTES_ACTIONS = [
   "index",
+  "capabilities",
   "list",
   "read",
   "search",
@@ -115,13 +121,32 @@ export const NOTES_VARIANTS = Type.Union([
       action: Type.Enum(NOTES_STORE_ACTIONS, {
         type: "string",
         description:
-          "Store actions: index for orientation; list for inventory; read by path; search by query across notes; resolve a provider reference (if supported); write full content; edit exact text or append; delete by path. Prefer collection actions for new writes.",
+          "Store actions: capabilities discovers vault folders and shortcuts; index orients; list inventories; read, write and edit accept a path or a declared shortcut; search by query; resolve a provider reference; delete by path.",
       }),
       path: Type.Optional(
         Type.String({
           maxLength: 1_024,
           description:
             "Store-relative Markdown path for read, write, edit, or delete. Use a path from list or search.",
+        }),
+      ),
+      folder: Type.Optional(
+        Type.String({
+          maxLength: 80,
+          description: "Declared folder for capabilities or a named shortcut.",
+        }),
+      ),
+      shortcut: Type.Optional(
+        Type.String({
+          maxLength: 80,
+          description:
+            "Declared shortcut for list, read, write, or edit; requires folder instead of path or prefix.",
+        }),
+      ),
+      key: Type.Optional(
+        Type.String({
+          maxLength: 80,
+          description: "Single path segment for a shortcut that requires a key.",
         }),
       ),
       prefix: Type.Optional(
@@ -159,7 +184,8 @@ export const NOTES_VARIANTS = Type.Union([
       content: Type.Optional(
         Type.String({
           maxLength: MAX_NOTE_BYTES,
-          description: "Full Markdown content for Store write; replaces the document.",
+          description:
+            "Full Markdown content for Store write. Omit only when explicitly creating a named target from its declared template.",
         }),
       ),
       revision: Type.Optional(
@@ -520,6 +546,9 @@ export interface NotesParams {
   readonly target?: string;
   readonly text?: string;
   readonly path?: string;
+  readonly folder?: string;
+  readonly shortcut?: string;
+  readonly key?: string;
   readonly prefix?: string;
   readonly query?: string;
   readonly limit?: number;
@@ -561,7 +590,7 @@ export const NOTES_DESCRIPTION = [
   "Inbox holds unclassified captures. Projects hold active plans, owners, status, next actions, and linked tickets.",
   "Wiki holds maintained knowledge. Worklog holds completed outcomes.",
   "Choose collection and action: inbox read/write; projects list/read/write; wiki read/write; worklog read/record.",
-  "Omit collection for Store index/list/read/search/resolve/write/edit/delete, used for catchall access, orientation, search, and maintenance.",
+  "Omit collection for Store operations. Use capabilities with an optional folder to discover shortcuts for list, read, write, and edit.",
   "Reads are bounded and non-destructive. Mutations preserve unrelated content and use revision preconditions.",
 ].join(" ");
 
@@ -612,16 +641,25 @@ async function executeNotesAction(
         : wikiWriteAction(provider, params, signal);
     case "store":
     case undefined:
-      return executeStoreAction(provider, params, signal);
+      return executeStoreAction(provider, params, signal, now);
   }
 }
 
-function executeStoreAction(
+type StoreParams = Extract<ParsedNotesParams, { collection?: "store" }>;
+
+async function executeStoreAction(
   provider: NotesProvider,
-  params: Extract<ParsedNotesParams, { collection?: "store" }>,
-  signal?: AbortSignal,
+  input: StoreParams,
+  signal: AbortSignal | undefined,
+  now: () => Date,
 ): Promise<DomainToolResult<NotesToolDetails>> {
+  const params =
+    hasShortcut(input) && input.action !== "capabilities"
+      ? await resolveShortcutParams(provider, input, signal, now)
+      : input;
   switch (params.action) {
+    case "capabilities":
+      return capabilitiesAction(provider, params, signal);
     case "index":
       return indexAction(provider, params, signal);
     case "list":
@@ -639,6 +677,70 @@ function executeStoreAction(
     case "delete":
       return deleteAction(provider, params, signal);
   }
+}
+
+function hasShortcut({ folder, shortcut, key }: StoreParams): boolean {
+  return folder !== undefined || shortcut !== undefined || key !== undefined;
+}
+
+async function capabilitiesAction(
+  provider: NotesProvider,
+  params: StoreParams,
+  signal?: AbortSignal,
+) {
+  if (Object.keys(params).some((key) => !["collection", "action", "folder"].includes(key))) {
+    throw new Error("notes capabilities accepts only an optional folder filter");
+  }
+  const details = describeCapabilities(await loadCapabilities(provider, signal), params.folder);
+  return result(JSON.stringify(details), { action: "capabilities" });
+}
+
+async function resolveShortcutParams(
+  provider: NotesProvider,
+  params: StoreParams,
+  signal: AbortSignal | undefined,
+  now: () => Date,
+): Promise<StoreParams> {
+  const { action, folder, shortcut, key, path, prefix } = params;
+  if (
+    folder === undefined ||
+    shortcut === undefined ||
+    path !== undefined ||
+    prefix !== undefined
+  ) {
+    throw new Error("notes shortcuts require folder and shortcut instead of path or prefix");
+  }
+  if (action !== "list" && action !== "read" && action !== "write" && action !== "edit") {
+    throw new Error(`notes ${action} does not accept a shortcut`);
+  }
+  const target = resolveCapability(
+    await loadCapabilities(provider, signal),
+    folder,
+    shortcut,
+    action,
+    key,
+    now(),
+  );
+  if (action === "list") return { ...params, prefix: `${target.path}/` };
+  const content = await shortcutContent(provider, params, target.template, signal);
+  return { ...params, path: target.path, content };
+}
+
+async function shortcutContent(
+  provider: NotesProvider,
+  params: StoreParams,
+  template: string | undefined,
+  signal?: AbortSignal,
+) {
+  if (
+    params.action !== "write" ||
+    params.content !== undefined ||
+    params.revision !== null ||
+    template === undefined
+  ) {
+    return params.content;
+  }
+  return validateDocument(await provider.read(template, signal), template).content;
 }
 
 async function inboxReadAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
@@ -806,20 +908,26 @@ async function worklogReadAction(
 ) {
   const today = localDate(now());
   const selection = worklogSelection(params.selector, today);
+  const layout = requireDateLayout(
+    await loadCapabilities(provider, signal),
+    "worklog",
+    "today",
+    "read",
+  );
   const order = params.order ?? "newest";
-  const paths =
-    selection.scope === today || /^\d{4}-\d{2}-\d{2}$/.test(selection.scope)
-      ? [recordPath(selection.scope)]
-      : await canonicalPaths(provider, "records/", recordDateFromPath, order, signal);
+  const paths = /^\d{4}-\d{2}-\d{2}$/.test(selection.scope)
+    ? [layout.pathForDate(selection.scope)]
+    : await canonicalPaths(provider, layout.prefix, layout.dateFromPath, order, signal);
   const selectedPaths = paths.filter((path) => {
-    const date = recordDateFromPath(path);
+    const date = layout.dateFromPath(path);
     return date !== undefined && selection.matches(date);
   });
-  const scope = `${selection.scope}:${order}`;
+  const scope = `${selection.scope}:${order}:${layout.prefix}:${layout.format}`;
   const cursor = decodeCursor(params.cursor, "worklog", scope);
   const envelope = await collectWorklogPage(
     provider,
     selectedPaths,
+    layout.dateFromPath,
     cursor,
     scope,
     params.limit ?? DEFAULT_COLLECTION_LIMIT,
@@ -833,9 +941,15 @@ async function worklogReadAction(
   });
 }
 
+async function loadCapabilities(provider: NotesProvider, signal?: AbortSignal) {
+  const declaration = await readOptionalDocument(provider, CAPABILITY_DECLARATION_PATH, signal);
+  return parseCapabilityDeclaration(declaration?.content);
+}
+
 async function collectWorklogPage(
   provider: NotesProvider,
   paths: readonly string[],
+  dateFromPath: (path: string) => string | undefined,
   cursor: { readonly location?: string; readonly offset: number },
   scope: string,
   limit: number,
@@ -856,7 +970,10 @@ async function collectWorklogPage(
       break;
     }
     scanned += 1;
-    const pathItems = await worklogItemsFromPath(provider, path, signal);
+    const date = dateFromPath(path);
+    const note = await readOptionalDocument(provider, path, signal);
+    const pathItems =
+      note === undefined || date === undefined ? [] : extractWorklogItems(note.content, date, path);
     const start = path === cursor.location ? cursor.offset : 0;
     const batch = takeWorklogItems(
       pathItems,
@@ -873,17 +990,6 @@ async function collectWorklogPage(
   }
   if (!started && cursor.location !== undefined) throw invalidCollectionCursor();
   return { items, ...(nextCursor === undefined ? {} : { nextCursor }) };
-}
-
-async function worklogItemsFromPath(
-  provider: NotesProvider,
-  path: string,
-  signal?: AbortSignal,
-): Promise<WorklogItem[]> {
-  const date = recordDateFromPath(path);
-  if (date === undefined) return [];
-  const note = await readOptionalDocument(provider, path, signal);
-  return note === undefined ? [] : extractWorklogItems(note.content, date, path);
 }
 
 function takeWorklogItems(
@@ -919,7 +1025,13 @@ async function worklogRecordAction(
 ) {
   const text = requireItemText(params.text, "Worklog record");
   const date = localDate(now());
-  const path = recordPath(date);
+  const layout = requireDateLayout(
+    await loadCapabilities(provider, signal),
+    "worklog",
+    "today",
+    "write",
+  );
+  const path = layout.pathForDate(date);
   const current = await readOptionalDocument(provider, path, signal);
   const content = current
     ? appendSectionItem(current.content, "Worklog", text)
