@@ -52,7 +52,15 @@ Wiki targets are relative to `wiki/`. A read without a target lists immediate ro
 
 ### Worklog
 
-Worklog items are brief completed-work bullets under `## Worklog` in `records/YYYY/MM/DD.md`. Recording always uses the Pi process system-local date. Reads support today, an exact ISO date, an inclusive `start..end` range, or `all`. They default to newest-date-first order and can request chronological order.
+Worklog items are brief completed-work bullets under `## Worklog` in a dated note. Worklog requires `_meta/capabilities.md` with one `json` fenced block, for example:
+
+```json
+{ "version": 1, "worklog": { "folder": "records", "format": "YYYY/MM/DD" } }
+```
+
+Set `format` to `YYYY/MM/DD` or `YYYY-MM-DD`. `folder` is vault-relative, with letters, digits, underscores, or hyphens in each slash-separated segment; it cannot be under `_meta`. To declare a vault without Worklog, omit `worklog`. A missing, unreadable, or invalid declaration does not fall back to a default layout.
+
+Recording uses the Pi process system-local date. Reads support today, an exact ISO date, an inclusive `start..end` range, or `all`. They default to newest-date-first order and can request chronological order.
 
 All collection list results are bounded. A returned opaque cursor continues the same selection. Do not reuse a cursor with a different collection, selector, target, or order.
 

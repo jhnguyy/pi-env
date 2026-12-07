@@ -22,8 +22,6 @@ import {
   page,
   projectItems,
   projectTarget,
-  recordDateFromPath,
-  recordPath,
   requireIsoDate,
   wikiChildren,
   wikiTarget,
@@ -53,6 +51,7 @@ import {
   type NotesMutationResult,
   type NotesProvider,
 } from "./domain";
+import { parseWorklogDeclaration, WORKLOG_DECLARATION_PATH } from "./worklog-declaration";
 
 export const MAX_DETAIL_ITEMS = 200;
 const MAX_COLLECTION_DOCUMENTS_PER_READ = 32;
@@ -806,20 +805,21 @@ async function worklogReadAction(
 ) {
   const today = localDate(now());
   const selection = worklogSelection(params.selector, today);
+  const layout = await loadWorklogLayout(provider, signal);
   const order = params.order ?? "newest";
-  const paths =
-    selection.scope === today || /^\d{4}-\d{2}-\d{2}$/.test(selection.scope)
-      ? [recordPath(selection.scope)]
-      : await canonicalPaths(provider, "records/", recordDateFromPath, order, signal);
+  const paths = /^\d{4}-\d{2}-\d{2}$/.test(selection.scope)
+    ? [layout.pathForDate(selection.scope)]
+    : await canonicalPaths(provider, layout.prefix, layout.dateFromPath, order, signal);
   const selectedPaths = paths.filter((path) => {
-    const date = recordDateFromPath(path);
+    const date = layout.dateFromPath(path);
     return date !== undefined && selection.matches(date);
   });
-  const scope = `${selection.scope}:${order}`;
+  const scope = `${selection.scope}:${order}:${layout.prefix}:${layout.format}`;
   const cursor = decodeCursor(params.cursor, "worklog", scope);
   const envelope = await collectWorklogPage(
     provider,
     selectedPaths,
+    layout.dateFromPath,
     cursor,
     scope,
     params.limit ?? DEFAULT_COLLECTION_LIMIT,
@@ -833,9 +833,15 @@ async function worklogReadAction(
   });
 }
 
+async function loadWorklogLayout(provider: NotesProvider, signal?: AbortSignal) {
+  const declaration = await readOptionalDocument(provider, WORKLOG_DECLARATION_PATH, signal);
+  return parseWorklogDeclaration(declaration?.content);
+}
+
 async function collectWorklogPage(
   provider: NotesProvider,
   paths: readonly string[],
+  dateFromPath: (path: string) => string | undefined,
   cursor: { readonly location?: string; readonly offset: number },
   scope: string,
   limit: number,
@@ -856,7 +862,10 @@ async function collectWorklogPage(
       break;
     }
     scanned += 1;
-    const pathItems = await worklogItemsFromPath(provider, path, signal);
+    const date = dateFromPath(path);
+    const note = await readOptionalDocument(provider, path, signal);
+    const pathItems =
+      note === undefined || date === undefined ? [] : extractWorklogItems(note.content, date, path);
     const start = path === cursor.location ? cursor.offset : 0;
     const batch = takeWorklogItems(
       pathItems,
@@ -873,17 +882,6 @@ async function collectWorklogPage(
   }
   if (!started && cursor.location !== undefined) throw invalidCollectionCursor();
   return { items, ...(nextCursor === undefined ? {} : { nextCursor }) };
-}
-
-async function worklogItemsFromPath(
-  provider: NotesProvider,
-  path: string,
-  signal?: AbortSignal,
-): Promise<WorklogItem[]> {
-  const date = recordDateFromPath(path);
-  if (date === undefined) return [];
-  const note = await readOptionalDocument(provider, path, signal);
-  return note === undefined ? [] : extractWorklogItems(note.content, date, path);
 }
 
 function takeWorklogItems(
@@ -919,7 +917,8 @@ async function worklogRecordAction(
 ) {
   const text = requireItemText(params.text, "Worklog record");
   const date = localDate(now());
-  const path = recordPath(date);
+  const layout = await loadWorklogLayout(provider, signal);
+  const path = layout.pathForDate(date);
   const current = await readOptionalDocument(provider, path, signal);
   const content = current
     ? appendSectionItem(current.content, "Worklog", text)

@@ -20,6 +20,14 @@ import {
 import { vaultFixture } from "./vault-fixture";
 import * as CodingAgent from "../coding-agent";
 
+const capabilitiesPath = "_meta/capabilities.md";
+const declaration = (value: unknown) =>
+  `# Capabilities\n\n\`\`\`json\n${JSON.stringify(value)}\n\`\`\`\n`;
+const datedRecords = declaration({
+  version: 1,
+  worklog: { folder: "records", format: "YYYY/MM/DD" },
+});
+
 // External-provider boundary cases include responses the Obsidian provider cannot produce.
 function provider(): NotesProvider {
   return {
@@ -310,6 +318,7 @@ describe("notes tool contract", () => {
 
   it("reads bounded Worklog selections in the requested date order", async () => {
     const { provider: store } = await vaultFixture({
+      [capabilitiesPath]: datedRecords,
       "records/2026/09/01.md": "## Worklog\n\n- first\n- second\n",
       "records/2026/09/02.md": "## Notes\n\n- not work\n",
       "records/2026/09/03.md": "## Worklog\n\n- third\n",
@@ -442,7 +451,10 @@ describe("notes tool contract", () => {
       }),
     );
     records["records/2026/02/02.md"] = "## Worklog\n\n- found\n";
-    const { provider: store } = await vaultFixture(records);
+    const { provider: store } = await vaultFixture({
+      ...records,
+      [capabilitiesPath]: datedRecords,
+    });
     const contract = createNotesContract(store);
 
     const first = await contract.execute(
@@ -469,6 +481,7 @@ describe("notes tool contract", () => {
     const firstText = "a".repeat(20_000);
     const secondText = "b".repeat(20_000);
     const { provider: store } = await vaultFixture({
+      [capabilitiesPath]: datedRecords,
       "records/2026/09/01.md": `## Worklog\n\n- ${firstText}\n- ${secondText}\n`,
     });
     const contract = createNotesContract(store);
@@ -535,6 +548,7 @@ describe("notes tool contract", () => {
       "inbox/20260912.md":
         "# Context\r\n\r\n```md\r\n## Follow-ups\r\n- [ ]\r\n```\r\n\r\n## Follow-ups\r\n\r\n- [ ]\r\n\r\n## Notes\r\n\r\n- old\r\n\r\n## Other\r\n\r\nkeep\r\n",
       "inbox/2026/09/12.md": "## Notes\n\n- nested legacy\n",
+      [capabilitiesPath]: datedRecords,
       "records/2026/09/12.md": "---\ntype: record\n---\n# Record\n\n## Decisions\n\nkeep\n",
     });
     const contract = createNotesContract(store, { now: () => new Date(2026, 8, 12, 23, 59) });
@@ -561,6 +575,53 @@ describe("notes tool contract", () => {
       code: "ENOENT",
     });
   });
+
+  it("records and lists Worklog items in the declared flat layout", async () => {
+    const { provider: store, vault } = await vaultFixture({
+      [capabilitiesPath]: declaration({
+        version: 1,
+        worklog: { folder: "worklog", format: "YYYY-MM-DD" },
+      }),
+      "records/2026/09/12.md": "## Worklog\n\n- not in this layout\n",
+    });
+    const notes = createNotesContract(store, { now: () => new Date(2026, 8, 12) });
+    await notes.execute(
+      { collection: "worklog", action: "record", text: "Shipped" },
+      { cwd: "/repo" },
+    );
+    expect(await readFile(path.join(vault, "worklog/2026-09-12.md"), "utf8")).toContain(
+      "## Worklog\n\n- Shipped",
+    );
+    const result = await notes.execute(
+      { collection: "worklog", action: "read", selector: "all" },
+      { cwd: "/repo" },
+    );
+    expect(result.details.items).toEqual([expect.objectContaining({ text: "Shipped" })]);
+  });
+
+  it.each([
+    [undefined, "Missing or invalid"],
+    [declaration({ version: 1 }), "does not declare Worklog"],
+    [
+      declaration({ version: 1, worklog: { folder: "../records", format: "YYYY/MM/DD" } }),
+      "Missing or invalid",
+    ],
+  ])(
+    "does not write when the Worklog declaration is absent or invalid (%#)",
+    async (config, message) => {
+      const { provider: store, vault } = await vaultFixture(
+        config === undefined ? {} : { [capabilitiesPath]: config },
+      );
+      const notes = createNotesContract(store, { now: () => new Date(2026, 8, 12) });
+      await expect(
+        notes.execute(
+          { collection: "worklog", action: "record", text: "No fallback" },
+          { cwd: "/repo" },
+        ),
+      ).rejects.toThrow(message);
+      await expect(stat(path.join(vault, "records"))).rejects.toMatchObject({ code: "ENOENT" });
+    },
+  );
 
   it("rejects a collection append that would exceed the note byte limit", async () => {
     const notePath = "inbox/20260912.md";
