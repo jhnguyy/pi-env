@@ -163,6 +163,43 @@ describe("notes extension", () => {
       content: [{ text: "Remote store conventions" }],
     });
   });
+  it("reads vault declarations only when an operation needs one", async () => {
+    const testHarness = harness();
+    const reads: string[] = [];
+    const external: NotesProvider = {
+      ...externalProvider("notes-assistant", "Vault index"),
+      async read(notePath) {
+        reads.push(notePath);
+        const content =
+          notePath === "_meta/capabilities.md" ? '```json\n{"version":1}\n```' : "Note";
+        return { path: notePath, content, revision: "revision" };
+      },
+    };
+    testHarness.pi.events.on(NotesProviderEvent.Discover, () => {
+      testHarness.pi.events.emit(NotesProviderEvent.Register, { provider: external });
+    });
+    await activateNotesExtension(
+      testHarness.pi as any,
+      "/repo",
+      settingsEnv({ notes: { provider: "notes-assistant" } }),
+    );
+    testHarness.startSession();
+    expect(reads).toEqual([]);
+
+    const tool = testHarness.tools[0];
+    await tool.execute("call", { action: "read", path: "identity.md" }, undefined, undefined, {
+      cwd: "/repo",
+    });
+    expect(reads).toEqual(["identity.md"]);
+
+    await expect(
+      tool.execute("call", { collection: "worklog", action: "read" }, undefined, undefined, {
+        cwd: "/repo",
+      }),
+    ).rejects.toThrow("does not declare Worklog");
+    expect(reads).toEqual(["identity.md", "_meta/capabilities.md"]);
+  });
+
   it("replaces reloaded event providers and removes the bridge on shutdown", async () => {
     const testHarness = harness();
     await activateNotesExtension(
