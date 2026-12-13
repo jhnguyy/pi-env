@@ -17,7 +17,9 @@ Understand the request and the existing solution before choosing an approach. Ke
 
 ## Prefer reduction
 
-Prefer simplification over additional machinery. Favor cohesive abstractions that cover more of the workflow with less caller coordination.
+Before adding code, check whether removing an unnecessary step, reusing the code that already owns the behavior, or using a built-in capability solves the whole request. Trace affected callers and the contracts they rely on before choosing.
+
+Add an abstraction, option, or dependency only when it meets a current need that a simpler approach cannot meet cleanly. Favor cohesive abstractions that reduce caller coordination over changes that merely shorten the diff.
 
 ## Implement and verify
 
