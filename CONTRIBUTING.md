@@ -16,7 +16,7 @@ Global setup changes your personal environment and is not a worktree-initializat
 
 ## Develop
 
-Follow the [extension conventions](docs/conventions/extensions.md) for package registration, runtime boundaries, and shared services. Pi loads generated bundles, so build changes before exercising them in a Pi session:
+Follow the [extension conventions](docs/conventions/extensions.md) for package registration, runtime boundaries, and shared services. For Effect changes, follow the [Effect guardrails](docs/conventions/effect-guardrails.md). Pi loads generated bundles, so build changes before exercising them in a Pi session:
 
 ```bash
 nub run build

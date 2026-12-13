@@ -23,12 +23,12 @@ The pinned Effect declarations, repository typecheck, and runtime tests are auth
 
 ## Services, layers, and lifecycle
 
-- Add services and layers for meaningful substitution, shared acquisition, or lifecycle ownership—not to wrap every module. Keep required authority, credentials, persistence, and transports explicit.
+- Pass dependencies explicitly at plain TypeScript boundaries. In Effect workflows, use services and layers for meaningful substitution, shared acquisition, or lifecycle ownership, not to wrap every module. Do not use `AsyncLocalStorage` to supply dependencies or authority. Keep tracing or host callback context at the compatibility boundary when the host cannot pass it explicitly.
 - When a service is warranted, use the repository's established `Context.Service` style unless a compatibility boundary requires another tag representation.
 - Match layer construction to acquisition: already-built values use `Layer.succeed`, lazy synchronous construction uses `Layer.sync`, and effectful acquisition uses `Layer.effect`.
 - Acquire expensive clients and construct shared caches once in their owning layer or scope. A cache or client built per operation does not provide shared lifecycle or deduplication.
 - Long-lived listeners, workers, and stream consumers must fork into an owning scope with `Effect.forkScoped` or an equivalent scoped supervisor. Layer acquisition itself must complete.
-- Wire dependencies deliberately. Do not use broad layer merging or merged provisioning merely to silence an environment-type error.
+- Wire dependencies deliberately. Do not use broad layer merging or merged provisioning merely to silence an environment-type error. For a local example, see how [Analyze provides its process runner](../../src/packages/code-analysis/engine.ts) through [`ProcessService`](../../src/packages/code-analysis/process.ts).
 
 ## Time, repetition, streams, and caches
 
