@@ -59,7 +59,7 @@ function createCloseoutFixture() {
   return { repo, origin, featureWorktree, unrelatedWorktree, headOid, mergeOid };
 }
 
-type ExecCall = { command: string; args: string[]; cwd?: string };
+type ExecCall = { command: string; args: string[]; cwd?: string; timeout?: number };
 
 function createExec(
   fixture: ReturnType<typeof createCloseoutFixture>,
@@ -80,7 +80,7 @@ function createExec(
   };
 
   const exec: ExtensionAPI["exec"] = async (command, args, options) => {
-    const call = { command, args: [...args], cwd: options?.cwd };
+    const call = { command, args: [...args], cwd: options?.cwd, timeout: options?.timeout };
     calls.push(call);
     const intercepted = intercept?.(call);
     if (intercepted) return intercepted;
@@ -170,13 +170,16 @@ describe("/closeout command", () => {
       ),
     ).rejects.toThrow("PR number or GitHub PR URL");
 
+    const updates: string[] = [];
     const result = await tool!.execute(
       "closeout-call",
       { pr: "42", repo: fixture.repo },
       undefined,
-      undefined,
+      (update: { content: Array<{ text: string }> }) => updates.push(update.content[0]!.text),
       { cwd: "/home/agent" },
     );
+
+    expect(updates).toContain(`Removing worktree ${fixture.featureWorktree}…`);
 
     expect(result.content).toEqual([
       {
@@ -192,6 +195,29 @@ describe("/closeout command", () => {
       removedWorktree: fixture.featureWorktree,
       deletedBranch: true,
     });
+  });
+
+  it("reports partial cleanup and preserves the branch when worktree removal is interrupted", async () => {
+    const fixture = createCloseoutFixture();
+    const { exec, calls } = createExec(fixture, {}, ({ args }) => {
+      if (args[0] !== "worktree" || args[1] !== "remove") return;
+      // A killed Git can leave the checkout directory and its registration without a .git file.
+      rmSync(join(fixture.featureWorktree, ".git"));
+      return { ...ok(), killed: true };
+    });
+
+    await expect(closeoutPullRequest(exec, fixture.repo, request(fixture.repo))).rejects.toThrow(
+      `Synchronized main to ${fixture.mergeOid.slice(0, 12)}, but could not confirm removal of ${fixture.featureWorktree}. Closeout did not delete feat/closeout.`,
+    );
+    expect(calls.find(({ args }) => args[0] === "worktree" && args[1] === "remove")?.timeout).toBe(
+      120_000,
+    );
+    expect(git(fixture.repo, "rev-parse", "main")).toBe(fixture.mergeOid);
+    expect(git(fixture.repo, "rev-parse", "feat/closeout")).toBe(fixture.headOid);
+    expect(existsSync(join(fixture.featureWorktree, "feature.txt"))).toBe(true);
+    expect(git(fixture.repo, "worktree", "list", "--porcelain")).toContain(
+      fixture.unrelatedWorktree,
+    );
   });
 
   it("uses native session cwd and propagates cancellation", async () => {
@@ -273,11 +299,13 @@ describe("/closeout command", () => {
     expect(git(fixture.repo, "branch", "--list", "feat/closeout")).toBe("");
     expect(git(fixture.repo, "branch", "--list", "feat/unrelated")).toContain("feat/unrelated");
     expect(calls.some(({ args }) => args[0] === "checkout" || args[0] === "switch")).toBe(false);
-    expect(calls).toContainEqual({
-      command: "ssh",
-      args: ["-G", "--", "github-agent"],
-      cwd: fixture.repo,
-    });
+    expect(calls).toContainEqual(
+      expect.objectContaining({
+        command: "ssh",
+        args: ["-G", "--", "github-agent"],
+        cwd: fixture.repo,
+      }),
+    );
   });
 
   it("fetches GitHub into github refs without pruning or moving mirror origin refs", async () => {

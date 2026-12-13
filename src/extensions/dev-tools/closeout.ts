@@ -118,6 +118,7 @@ function run(
 }
 
 const LOCK_RETRY = { times: 480, schedule: Schedule.spaced("250 millis") };
+const WORKTREE_REMOVE_TIMEOUT_MS = 120_000;
 
 function isCloseoutLockBusy(error: CloseoutError): boolean {
   return (
@@ -428,8 +429,10 @@ function closeoutWorkflow(
   exec: Exec,
   cwd: string,
   request: CloseoutRequest,
+  progress: (message: string) => void = () => {},
 ): Effect.Effect<CloseoutResult, CloseoutError, Scope.Scope> {
   return Effect.gen(function* () {
+    progress("Verifying the merged pull request…");
     const lookupCwd = request.repoPath ? resolve(cwd, request.repoPath) : cwd;
     const { pr, parsedUrl, repoRoot, remote } = yield* resolvePullRequest(
       exec,
@@ -455,6 +458,7 @@ function closeoutWorkflow(
       "--path-format=absolute",
       "--git-common-dir",
     ]);
+    progress("Acquiring the repository closeout lock…");
     yield* acquireCloseoutLock(commonDir);
 
     const worktrees = parseWorktreePorcelain(
@@ -491,6 +495,7 @@ function closeoutWorkflow(
       yield* verifyLocalHead(exec, baseWorktree!.path, pr.headRefName, pr.headRefOid);
     }
 
+    progress(`Fetching from ${remote.name}…`);
     const remoteUrl = `https://github.com/${remote.repository}.git`;
     yield* run(
       exec,
@@ -542,6 +547,7 @@ function closeoutWorkflow(
     if (localHeadExists) {
       yield* verifyLocalHead(exec, baseWorktree!.path, pr.headRefName, pr.headRefOid);
     }
+    progress(`Synchronizing ${pr.baseRefName} (including Git hooks)…`);
     yield* Effect.gen(function* () {
       yield* verifyWorktree(exec, baseWorktree!, pr.baseRefName, "Base branch");
       yield* run(exec, "git", ["merge", "--ff-only", remoteBaseRef], {
@@ -562,14 +568,24 @@ function closeoutWorkflow(
     const baseOid = yield* gitText(exec, baseWorktree!.path, ["rev-parse", "HEAD"]);
 
     if (headWorktree) {
-      yield* run(exec, "git", ["worktree", "remove", headWorktree.path], {
+      const path = headWorktree.path;
+      progress(`Removing worktree ${path}…`);
+      yield* run(exec, "git", ["worktree", "remove", path], {
         cwd: baseWorktree!.path,
-        timeout: 30_000,
-      });
+        timeout: WORKTREE_REMOVE_TIMEOUT_MS,
+      }).pipe(
+        Effect.mapError((error) =>
+          closeoutFailure(
+            `Synchronized ${pr.baseRefName} to ${baseOid.slice(0, 12)}, but could not confirm removal of ${path}. Closeout did not delete ${pr.headRefName}. Inspect the worktree and its Git registration before retrying.\n${error.message}`,
+            error,
+          ),
+        ),
+      );
     }
 
     let deletedBranch = false;
     if (localHeadExists) {
+      progress(`Deleting local branch ${pr.headRefName}…`);
       yield* run(exec, "git", ["update-ref", "-d", localHeadRef, pr.headRefOid], {
         cwd: baseWorktree!.path,
         timeout: 30_000,
@@ -594,8 +610,9 @@ export function closeoutPullRequest(
   cwd: string,
   request: CloseoutRequest,
   signal?: AbortSignal,
+  progress?: (message: string) => void,
 ): Promise<CloseoutResult> {
-  const workflow = Effect.scoped(closeoutWorkflow(exec, cwd, request));
+  const workflow = Effect.scoped(closeoutWorkflow(exec, cwd, request, progress));
   return signal ? Effect.runPromise(workflow, { signal }) : Effect.runPromise(workflow);
 }
 
@@ -631,6 +648,7 @@ export function createCloseoutToolContract(
           repoPath: params.repo,
         },
         context.signal,
+        context.progress,
       );
       return { content: [txt(formatCloseoutResult(result))], details: result };
     },
@@ -666,11 +684,15 @@ export function registerCloseout(pi: CloseoutRegistrationApi): void {
           pi.exec.bind(pi),
           ctx.cwd,
           parseCloseoutArgs(args),
+          undefined,
+          (message) => ctx.ui.setStatus("closeout", message),
         );
         ctx.ui.notify(formatCloseoutResult(result), "info");
       } catch (error) {
         const message = error instanceof Error ? error.message : String(error);
         ctx.ui.notify(`Closeout failed: ${message}`, "error");
+      } finally {
+        ctx.ui.setStatus("closeout", undefined);
       }
     },
   });
