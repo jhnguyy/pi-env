@@ -175,7 +175,7 @@ describe("/closeout command", () => {
       "closeout-call",
       { pr: "42", repo: fixture.repo },
       undefined,
-      (update: { content: Array<{ text: string }> }) => updates.push(update.content[0]!.text),
+      (update: { content: Array<{ text: string }> }) => updates.push(update.content[0].text),
       { cwd: "/home/agent" },
     );
 
