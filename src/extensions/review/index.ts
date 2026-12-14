@@ -1,12 +1,7 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import * as ChildContext from "../../packages/pi/child-context/child-context";
 import { registerContractTool } from "../../packages/pi/tool-adapter/register-contract-tool";
-import {
-  createReviewContract,
-  reviewFailure,
-  REVIEW_UNTRUSTED_GUIDANCE,
-  type PrReviewParams,
-} from "./contract";
+import { createReviewContract, reviewFailure, type PrReviewParams } from "./contract";
 import { createNativeReviewBackend } from "./native-backend";
 import { renderReviewCall, renderReviewResult } from "./render";
 
@@ -17,8 +12,6 @@ export default function reviewExtension(pi: ExtensionAPI) {
     contract,
     onError: reviewFailure,
     piOptions: {
-      promptSnippet: "Read pull request context and feedback",
-      promptGuidelines: [REVIEW_UNTRUSTED_GUIDANCE],
       renderCall: renderReviewCall,
       renderResult: renderReviewResult,
     },

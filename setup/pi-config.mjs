@@ -5,10 +5,14 @@ import { changed, displayPath, ok, section } from "./report.mjs";
 
 const ManagedFiles = Object.freeze([
   {
+    path: "SYSTEM.md",
+    blocks: [{ name: "system", source: "setup/templates/SYSTEM.md" }],
+  },
+  {
     path: "APPEND_SYSTEM.md",
     blocks: [
       { name: "append-system", source: "setup/templates/APPEND_SYSTEM.md" },
-      { name: "correspondence", source: "setup/templates/correspondence.md" },
+      { name: "correspondence", enabled: false },
     ],
   },
   {

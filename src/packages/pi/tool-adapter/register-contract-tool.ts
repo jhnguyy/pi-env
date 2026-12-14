@@ -11,7 +11,7 @@ interface PiRegistrationHost {
 
 type PiOnlyOptions<Schema extends TSchema, Details> = Pick<
   ToolRender.PublicPiToolDefinition<Schema, Details>,
-  "renderCall" | "renderResult" | "promptSnippet" | "promptGuidelines" | "exposure" | "namespace"
+  "renderCall" | "renderResult" | "exposure" | "namespace"
 >;
 
 export function registerContractTool<Params, Details = unknown, Schema extends TSchema = TSchema>(

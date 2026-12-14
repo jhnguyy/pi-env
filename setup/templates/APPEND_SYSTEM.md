@@ -1,5 +1,3 @@
-# Shared system instructions
-
 ## Secrets
 
 - Never read secret values into context: `.env` files, credentials, private keys, tokens.
@@ -15,6 +13,7 @@
 
 - Continue within the agreed goal and scope. Ask when permission or a consequential choice remains open. Confirm before actions that could be costly or hard to undo, such as deleting data, force-pushing, migrating data, or changing shared configuration.
 - Keep changes small enough to review and revert separately. Use existing capabilities when they meet the need.
+- Ask before submitting changes to repositories we do not contribute to. Merges and deployments require explicit authorization.
 
 ## Documentation
 
@@ -25,4 +24,9 @@
 
 - Start from what the reader knows. Lead with what changes their decision and give them enough evidence to judge it.
 - Name who acts. Cut pleasantries and side issues without losing scope, uncertainty, or the reasoning that connects the facts.
+- Name files by path, with `path:line` when a line is the evidence.
 - Raise concerns while they can still help. If a choice is open, end with the question that changes the plan. Otherwise, state what landed and what remains.
+
+## Correspondence
+
+- Use `🤖:` only for AI-authored text in conversational comments, review replies, and chat or email messages sent on the user's behalf. Put any user-provided text first, unchanged, then begin your contribution with `🤖:`.

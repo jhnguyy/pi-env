@@ -30,13 +30,12 @@ export function registerDevTools(pi: DevToolsRegistrationApi, client = new LspCl
   // ─── dev-tools tool ───────────────────────────────────────────────────────
 
   const description =
-    "TypeScript and Bash language intelligence — diagnostics, hover, go-to-definition, " +
-    "go-to-implementation, find-references, symbol rename, incoming/outgoing call hierarchy, " +
-    "document/workspace symbols. Rename applies language-server workspace edits to disk. " +
-    "Communicates with a shared daemon that " +
-    "manages typescript-language-server (for .ts/.tsx/.js), bash-language-server " +
-    "(for .sh/.bash/.zsh/.ksh), and nil (for .nix files), spawning each on first use. " +
-    "Diagnostics supports bulk checks: pass multiple paths to check all files in one call.";
+    "Language-server code intelligence for TypeScript/JavaScript, Bash, and Nix: diagnostics, hover, " +
+    "definitions, implementations, references, symbol rename, call hierarchy, and document/workspace symbols. " +
+    "Prefer it over text search for symbol orientation, definitions, references, and caller impact in those " +
+    "languages; use rg for text patterns. Rename applies workspace edits to disk; use edit for non-symbol text. " +
+    "Diagnostics accepts multiple paths in one call. A shared daemon starts typescript-language-server, " +
+    "bash-language-server, and nil on first use.";
 
   type DevToolsToolParameters = typeof devToolsParameters;
 
@@ -56,17 +55,6 @@ export function registerDevTools(pi: DevToolsRegistrationApi, client = new LspCl
     exposure: "deferred",
     namespace: { name: "pi-env", description: "Local analysis, session, web, and issue tools" },
     description: description,
-    promptSnippet:
-      "Language-server-backed code intelligence — diagnostics, hover, definitions, " +
-      "implementations, references, symbol rename, call hierarchy, and symbols for supported coding languages.",
-    promptGuidelines: [
-      "Prefer dev-tools symbols for file orientation and workspace symbol searches in supported languages.",
-      "Use definition, implementation, references, and hover when semantic results can answer the code question efficiently.",
-      "Use dev-tools rename for semantic symbol renames across supported files. Use edit for non-symbol text changes.",
-      "Use call hierarchy when a signature change or refactor has caller or dependency impact that is not already clear.",
-      "Use diagnostics for supported changed code when they add relevant validation evidence.",
-      "Use rg for text and pattern searches, or when semantic tools do not cover or answer the question.",
-    ],
     parameters: devToolsParameters,
     async execute(toolCallId, params, _signal) {
       return executeDevTools(toolCallId, params);

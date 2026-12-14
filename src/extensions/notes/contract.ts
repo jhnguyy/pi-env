@@ -550,19 +550,15 @@ export interface NotesContractOptions {
   readonly now?: () => Date;
 }
 
-export const NOTES_PROMPT_GUIDELINES = [
-  "Use Store index before the first general Store interaction in a task.",
-  "Use collection actions for Inbox, Projects, Wiki, and Worklog content. Use Store mutation only for bounded maintenance and migration work.",
-  "Never store secrets, credentials, private keys, tokens, or raw sensitive dumps in notes.",
-];
-
 export const NOTES_DESCRIPTION = [
   "Read and maintain four note collections through the configured provider.",
   "Inbox holds unclassified captures. Projects hold active plans, owners, status, next actions, and linked tickets.",
   "Wiki holds maintained knowledge. Worklog holds completed outcomes.",
   "Choose collection and action: inbox read/write; projects list/read/write; wiki read/write; worklog read/record.",
   "Omit collection for Store index/list/read/search/resolve/write/edit/delete, used for catchall access, orientation, search, and maintenance.",
+  "Run Store index before the first Store action in a task, and use Store mutations only for bounded maintenance and migration.",
   "Reads are bounded and non-destructive. Mutations preserve unrelated content and use revision preconditions.",
+  "Never store secrets, credentials, private keys, tokens, or raw sensitive dumps.",
 ].join(" ");
 
 export function createNotesContract(

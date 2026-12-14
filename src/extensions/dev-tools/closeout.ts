@@ -63,12 +63,7 @@ export const CLOSEOUT_TOOL_PARAMETERS = Type.Object({
 export type CloseoutToolInput = Static<typeof CLOSEOUT_TOOL_PARAMETERS>;
 
 const CLOSEOUT_DESCRIPTION =
-  "Verify and close out one merged GitHub pull request. Synchronizes its base branch, removes only its head worktree, and deletes its matching local branch. Waits up to two minutes for another closeout or a busy Git index lock. Invoke only after explicit user authorization for cleanup.";
-const CLOSEOUT_PROMPT_SNIPPET =
-  "Close out a verified merged GitHub pull request and clean up its local worktree and branch";
-const CLOSEOUT_PROMPT_GUIDELINES = [
-  "Use closeout only after the user explicitly confirms that the pull request is merged and requests cleanup.",
-];
+  "Verify and close out one merged GitHub pull request. Synchronizes its base branch, removes only its head worktree, and deletes its matching local branch. Waits up to two minutes for another closeout or a busy Git index lock. Invoke only after the user confirms the pull request is merged and asks for cleanup.";
 
 export function parseCloseoutArgs(args: string | undefined): CloseoutRequest {
   const tokens = (args ?? "").trim().split(/\s+/).filter(Boolean);
@@ -665,8 +660,6 @@ export function registerCloseout(pi: CloseoutRegistrationApi): void {
     contract,
     piOptions: {
       exposure: "model-only",
-      promptSnippet: CLOSEOUT_PROMPT_SNIPPET,
-      promptGuidelines: CLOSEOUT_PROMPT_GUIDELINES,
       renderCall: (args, theme) =>
         renderCompactToolCall("closeout", args.pr ?? args.repo ?? "current pull request", theme),
       renderResult: (result, options, theme, context) =>

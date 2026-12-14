@@ -63,8 +63,6 @@ export async function activateNotesExtension(
   RegisterContractTool.registerContractTool(pi, {
     contract,
     piOptions: {
-      promptSnippet: "Maintain Inbox, Projects, Wiki, Worklog, and other Markdown notes",
-      promptGuidelines: Contract.NOTES_PROMPT_GUIDELINES,
       renderCall(args, theme) {
         let text = theme.fg("toolTitle", theme.bold("notes"));
         if (args.collection) text += ` ${theme.fg("accent", String(args.collection))}`;
