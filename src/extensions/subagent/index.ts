@@ -49,7 +49,8 @@ const SUBAGENT_PARAMETERS = Type.Object(
     ),
     model: Type.Optional(
       Type.String({
-        description: "provider/model-id for run/start. Omit for the child default.",
+        description:
+          "provider/model-id for run/start. Omit to use the child's configured default model, which may be high-cost.",
       }),
     ),
     system_prompt: Type.Optional(
