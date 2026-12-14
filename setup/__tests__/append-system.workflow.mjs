@@ -71,9 +71,18 @@ function verifyStaleBlockRepair(fixture, installed) {
   assert.match(rerun.report, /\(managed blocks current\)$/);
 }
 
+function verifyRetiredBlockRemoval(fixture) {
+  const retired = "<!-- pi-env:correspondence:start -->\nold\n<!-- pi-env:correspondence:end -->";
+  writeFileSync(fixture.appendFile, `${retired}\n\n${fixture.expectedBlock}\n`);
+  assert.equal(configurePi(fixture).text, `${fixture.expectedBlock}\n`);
+  writeFileSync(fixture.appendFile, `Personal.\n\n${retired}\n\n${fixture.expectedBlock}\n`);
+  assert.equal(configurePi(fixture).text, `Personal.\n\n${fixture.expectedBlock}\n`);
+}
+
 using home = mkdtempDisposableSync(join(tmpdir(), "pi-env-append-system-"));
 const fixture = createFixture(home.path);
 verifyStaleBlockRepair(fixture, verifyPersonalTextPreserved(fixture));
+verifyRetiredBlockRemoval(fixture);
 const rootGuidance = readFileSync(
   join(root, "setup/templates/APPEND_SYSTEM_ROOT.md"),
   "utf8",

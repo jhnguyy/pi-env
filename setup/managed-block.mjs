@@ -19,7 +19,17 @@ export function reconcileManagedBlock(current, managed, startMarker, endMarker) 
     throw new Error(`duplicate managed block marker: ${endMarker}`);
   }
 
+  if (managed === null)
+    return removeBlock(current.slice(0, start), current.slice(end + endMarker.length));
   return `${current.slice(0, start)}${block}${current.slice(end + endMarker.length)}`;
+}
+
+// Drop the removed block's own line break and one blank separator so no gap remains.
+function removeBlock(before, rest) {
+  let after = rest.replace(/^\n/, "");
+  if (after === "") return before.replace(/\n+$/, "\n").replace(/^\n$/, "");
+  if (before === "" || before.endsWith("\n\n")) after = after.replace(/^\n/, "");
+  return `${before}${after}`;
 }
 
 export function reconcileNamedBlocks(current, blocks) {
