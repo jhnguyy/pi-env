@@ -127,7 +127,7 @@
   "engines": {
     "node": ">=24.19.0"
   },
-  "packageManager": "nub@0.11.1",
+  "packageManager": "nub@0.11.4",
   "allowScripts": {
     "@google/genai": true,
     "esbuild": true

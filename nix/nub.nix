@@ -1,19 +1,19 @@
 { pkgs, node }:
 let
   release = {
-    version = "0.11.1";
+    version = "0.11.4";
     artifacts = {
       aarch64-darwin = {
         target = "darwin-arm64";
-        sha256 = "14ecb987300fdc4ad8e9cd8db59c9fea4d31973922b0a920507887bfe1f570cb";
+        sha256 = "759c110a620583c6146ab4e04debabe0c9bde44a2e0a510a834389465f71a1e6";
       };
       aarch64-linux = {
         target = "linux-arm64";
-        sha256 = "9a27560a48d3cc8eed07e6aaae8506e16271727f31ea5d810c77db613da2ceaf";
+        sha256 = "12e61998e62a8b3594478daa6c0de791bf4027d8dda9400558a612834533bf4c";
       };
       x86_64-linux = {
         target = "linux-x64";
-        sha256 = "312dcb5b4da9f274bc3ae8e2a8a6eb5ab2302176083dacd6bf3d819d72011567";
+        sha256 = "7a19953c7631db702fc18cadd36678a1aa426f192e8a4e5a5a03777f65faf373";
       };
     };
   };
@@ -22,11 +22,11 @@ let
   # provide conservative scan inventories, not proof of compiled dependencies.
   workspaceLock = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/nubjs/nub/v${release.version}/Cargo.lock";
-    sha256 = "ea11e3595b995a503b6d536d7045f1ca8d251cec6ad63fc88f8b23185ae5dc4b";
+    sha256 = "b6bca8d7fb0ea45ceaabbbb10aaa2187e7af8fce9c2f4cb0598e3efd029f6e0c";
   };
   nativeLock = pkgs.fetchurl {
     url = "https://raw.githubusercontent.com/nubjs/nub/v${release.version}/crates/nub-native/Cargo.lock";
-    sha256 = "c6c468d50b40da0c8ebd814a18823d7ae0deff0c32cc6ab2a37d4dca6fa2643b";
+    sha256 = "3470663049f31cb0a2f532b675e1ccf5085becc4e83f7735473fe48bb6914afb";
   };
 in
 pkgs.stdenvNoCC.mkDerivation {
