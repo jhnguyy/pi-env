@@ -600,7 +600,7 @@ function datedAppend(
       const existing = section.items(before).map(itemKey);
       if (item === undefined || others.join("\n") !== existing.join("\n")) {
         throw new NotesProviderError({
-          code: "invalid-path",
+          code: "unreadable-item",
           message: `Appending this text would change what read ${target} shows, for example because ${path} or the text has an unclosed code fence, or the text starts like a checkbox. Fix the note or the text, then append again.`,
         });
       }

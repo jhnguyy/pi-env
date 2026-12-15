@@ -93,6 +93,7 @@ export type NotesProviderErrorCode =
   | "duplicate-provider"
   | "provider-unavailable"
   | "resource-limit"
+  | "unreadable-item"
   | "io";
 
 export class NotesProviderError extends Data.TaggedError("NotesProviderError")<{
