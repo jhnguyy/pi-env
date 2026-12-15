@@ -65,7 +65,8 @@ function isArrayAnnotation(type: ESTree.TSType): boolean {
   }
 
   return (
-    type.type === "TSTypeReference" && type.typeName.type === "Identifier" &&
+    type.type === "TSTypeReference" &&
+    type.typeName.type === "Identifier" &&
     (type.typeName.name === "Array" || type.typeName.name === "ReadonlyArray")
   );
 }
@@ -85,7 +86,16 @@ export function isKnownArrayExpression(
 
     return (
       method !== null &&
-      ["map", "filter", "flatMap", "slice", "concat", "toSorted", "toReversed", "toSpliced"].includes(method.name) &&
+      [
+        "map",
+        "filter",
+        "flatMap",
+        "slice",
+        "concat",
+        "toSorted",
+        "toReversed",
+        "toSpliced",
+      ].includes(method.name) &&
       isKnownArrayExpression(sourceCode, method.object, visited)
     );
   }
@@ -96,7 +106,7 @@ export function isKnownArrayExpression(
   if (variable === null || visited.has(variable)) return false;
   visited.add(variable);
 
-  if (variable.references.some(reference => reference.isWrite() && !reference.init)) return false;
+  if (variable.references.some((reference) => reference.isWrite() && !reference.init)) return false;
 
   for (const identifier of variable.identifiers) {
     const annotation = identifier.typeAnnotation?.typeAnnotation;
@@ -106,9 +116,12 @@ export function isKnownArrayExpression(
 
   for (const definition of variable.defs) {
     if (
-      definition.type === "Variable" && definition.node.type === "VariableDeclarator" &&
-      definition.node.id.type === "Identifier" && definition.node.init !== null &&
-      definition.node.parent.type === "VariableDeclaration" && definition.node.parent.kind === "const"
+      definition.type === "Variable" &&
+      definition.node.type === "VariableDeclarator" &&
+      definition.node.id.type === "Identifier" &&
+      definition.node.init !== null &&
+      definition.node.parent.type === "VariableDeclaration" &&
+      definition.node.parent.kind === "const"
     ) {
       return isKnownArrayExpression(sourceCode, definition.node.init, visited);
     }

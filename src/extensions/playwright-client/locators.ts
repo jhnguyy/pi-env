@@ -4,14 +4,14 @@ export const LocatorWaitState = {
   Visible: "visible",
   Hidden: "hidden",
 } as const;
-export type LocatorWaitState = typeof LocatorWaitState[keyof typeof LocatorWaitState];
+export type LocatorWaitState = (typeof LocatorWaitState)[keyof typeof LocatorWaitState];
 
 export const LoadState = {
   DomContentLoaded: "domcontentloaded",
   Load: "load",
   NetworkIdle: "networkidle",
 } as const;
-export type LoadState = typeof LoadState[keyof typeof LoadState];
+export type LoadState = (typeof LoadState)[keyof typeof LoadState];
 
 export type LocatorLike = {
   click(options?: { timeout?: number }): Promise<unknown>;
@@ -31,7 +31,13 @@ export type DownloadLike = {
 export type PageLike = {
   title(): Promise<string>;
   url(): string;
-  goto(url: string, options?: { waitUntil?: typeof LoadState.DomContentLoaded | typeof LoadState.Load; timeout?: number }): Promise<unknown>;
+  goto(
+    url: string,
+    options?: {
+      waitUntil?: typeof LoadState.DomContentLoaded | typeof LoadState.Load;
+      timeout?: number;
+    },
+  ): Promise<unknown>;
   goBack(options?: { waitUntil?: LoadState; timeout?: number }): Promise<unknown>;
   goForward(options?: { waitUntil?: LoadState; timeout?: number }): Promise<unknown>;
   reload(options?: { waitUntil?: LoadState; timeout?: number }): Promise<unknown>;
@@ -67,42 +73,73 @@ export interface WaitParams extends LocatorParams {
 }
 
 export function hasLocatorParams(params: LocatorParams): boolean {
-  return Boolean(params.role || params.text || params.label || params.placeholder || params.testId || params.selector);
+  return Boolean(
+    params.role ||
+    params.text ||
+    params.label ||
+    params.placeholder ||
+    params.testId ||
+    params.selector,
+  );
 }
 
-export function downloadTrigger(page: PageLike, params: LocatorParams & { url?: string }): { kind: "click" | "navigate" | "wait"; label: string; run(): Promise<unknown> } {
+export function downloadTrigger(
+  page: PageLike,
+  params: LocatorParams & { url?: string },
+): { kind: "click" | "navigate" | "wait"; label: string; run(): Promise<unknown> } {
   if (hasLocatorParams(params)) {
     const { locator, target } = locate(page, params);
     return { kind: "click", label: target, run: () => locator.click({ timeout: 10_000 }) };
   }
   if (params.url) {
-    return { kind: "navigate", label: `url=${params.url}`, run: () => page.goto(params.url!, { waitUntil: LoadState.DomContentLoaded, timeout: 30_000 }) };
+    return {
+      kind: "navigate",
+      label: `url=${params.url}`,
+      run: () => page.goto(params.url!, { waitUntil: LoadState.DomContentLoaded, timeout: 30_000 }),
+    };
   }
   return { kind: "wait", label: "next download", run: async () => undefined };
 }
 
-export function locate(page: PageLike, params: LocatorParams): { locator: LocatorLike; target: string } {
+export function locate(
+  page: PageLike,
+  params: LocatorParams,
+): { locator: LocatorLike; target: string } {
   const exact = params.exact;
   if (params.role) {
-    if (!page.getByRole) throw new Error("Current Playwright page object does not support getByRole");
-    return { locator: page.getByRole(params.role, { name: params.name, exact }), target: `role=${params.role}${params.name ? ` name=${params.name}` : ""}` };
+    if (!page.getByRole)
+      throw new Error("Current Playwright page object does not support getByRole");
+    return {
+      locator: page.getByRole(params.role, { name: params.name, exact }),
+      target: `role=${params.role}${params.name ? ` name=${params.name}` : ""}`,
+    };
   }
   if (params.label) {
-    if (!page.getByLabel) throw new Error("Current Playwright page object does not support getByLabel");
+    if (!page.getByLabel)
+      throw new Error("Current Playwright page object does not support getByLabel");
     return { locator: page.getByLabel(params.label, { exact }), target: `label=${params.label}` };
   }
   if (params.placeholder) {
-    if (!page.getByPlaceholder) throw new Error("Current Playwright page object does not support getByPlaceholder");
-    return { locator: page.getByPlaceholder(params.placeholder, { exact }), target: `placeholder=${params.placeholder}` };
+    if (!page.getByPlaceholder)
+      throw new Error("Current Playwright page object does not support getByPlaceholder");
+    return {
+      locator: page.getByPlaceholder(params.placeholder, { exact }),
+      target: `placeholder=${params.placeholder}`,
+    };
   }
   if (params.text) {
-    if (!page.getByText) throw new Error("Current Playwright page object does not support getByText");
+    if (!page.getByText)
+      throw new Error("Current Playwright page object does not support getByText");
     return { locator: page.getByText(params.text, { exact }), target: `text=${params.text}` };
   }
   if (params.testId) {
-    if (!page.getByTestId) throw new Error("Current Playwright page object does not support getByTestId");
+    if (!page.getByTestId)
+      throw new Error("Current Playwright page object does not support getByTestId");
     return { locator: page.getByTestId(params.testId), target: `testId=${params.testId}` };
   }
-  if (params.selector) return { locator: page.locator(params.selector), target: `selector=${params.selector}` };
-  throw new Error("A locator is required: role/name, text, label, placeholder, testId, or selector");
+  if (params.selector)
+    return { locator: page.locator(params.selector), target: `selector=${params.selector}` };
+  throw new Error(
+    "A locator is required: role/name, text, label, placeholder, testId, or selector",
+  );
 }

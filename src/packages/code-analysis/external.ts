@@ -3,10 +3,7 @@ export {
   eslintAnalyzerEffect,
   knipAnalyzerEffect,
 } from "./external/analyzers.js";
-export {
-  bundleAnalyzerEffect,
-  discoverExtensionEntrypointsEffect,
-} from "./external/bundle.js";
+export { bundleAnalyzerEffect, discoverExtensionEntrypointsEffect } from "./external/bundle.js";
 export {
   normalizeBundleMetafile,
   parseDependencyCruiserJson,

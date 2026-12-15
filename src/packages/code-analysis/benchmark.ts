@@ -19,13 +19,18 @@ const BENCHMARK_LIMITS = {
 } as const;
 
 function benchmarkRecord(value: unknown): Record<string, unknown> {
-  if (typeof value !== "object" || value === null) throw new BenchmarkError({ message: "Benchmark must be an object" });
+  if (typeof value !== "object" || value === null)
+    throw new BenchmarkError({ message: "Benchmark must be an object" });
   return value as Record<string, unknown>;
 }
 function validateCommand(
   value: Record<string, unknown>,
 ): asserts value is Record<string, unknown> & Pick<BenchmarkConfig, "command" | "args"> {
-  if (typeof value.command !== "string" || !Array.isArray(value.args) || !value.args.every((item) => typeof item === "string")) {
+  if (
+    typeof value.command !== "string" ||
+    !Array.isArray(value.args) ||
+    !value.args.every((item) => typeof item === "string")
+  ) {
     throw new BenchmarkError({ message: "Benchmark requires command and string args" });
   }
 }
@@ -43,27 +48,51 @@ function validateIntegerOption<Key extends "timeoutMs" | "warmups" | "runs">(
   maximum: number,
 ): asserts value is Record<string, unknown> & { [Option in Key]?: number } {
   const option = value[key];
-  if (option !== undefined && (typeof option !== "number" || !Number.isInteger(option) || option < minimum || option > maximum)) {
-    throw new BenchmarkError({ message: `${key} must be an integer between ${minimum} and ${maximum}` });
+  if (
+    option !== undefined &&
+    (typeof option !== "number" ||
+      !Number.isInteger(option) ||
+      option < minimum ||
+      option > maximum)
+  ) {
+    throw new BenchmarkError({
+      message: `${key} must be an integer between ${minimum} and ${maximum}`,
+    });
   }
 }
 function validateBenchmark(value: unknown): BenchmarkConfig {
   const record = benchmarkRecord(value);
   validateCommand(record);
   validateCwd(record);
-  validateIntegerOption(record, "timeoutMs", BENCHMARK_LIMITS.timeoutMs.min, BENCHMARK_LIMITS.timeoutMs.max);
-  validateIntegerOption(record, "warmups", BENCHMARK_LIMITS.warmups.min, BENCHMARK_LIMITS.warmups.max);
+  validateIntegerOption(
+    record,
+    "timeoutMs",
+    BENCHMARK_LIMITS.timeoutMs.min,
+    BENCHMARK_LIMITS.timeoutMs.max,
+  );
+  validateIntegerOption(
+    record,
+    "warmups",
+    BENCHMARK_LIMITS.warmups.min,
+    BENCHMARK_LIMITS.warmups.max,
+  );
   validateIntegerOption(record, "runs", BENCHMARK_LIMITS.runs.min, BENCHMARK_LIMITS.runs.max);
   return record;
 }
 
-const commandLabel = (config: BenchmarkConfig): string => [config.command, ...config.args].join(" ");
-const execute = (config: BenchmarkConfig) => Effect.flatMap(ProcessService, ({ run }) => run(config.command, config.args, {
-  cwd: config.cwd,
-  timeoutMs: config.timeoutMs ?? DEFAULT_BENCHMARK_TIMEOUT_MS,
-}));
+const commandLabel = (config: BenchmarkConfig): string =>
+  [config.command, ...config.args].join(" ");
+const execute = (config: BenchmarkConfig) =>
+  Effect.flatMap(ProcessService, ({ run }) =>
+    run(config.command, config.args, {
+      cwd: config.cwd,
+      timeoutMs: config.timeoutMs ?? DEFAULT_BENCHMARK_TIMEOUT_MS,
+    }),
+  );
 
-export function runBenchmarkEffect(config: BenchmarkConfig): Effect.Effect<BenchmarkResult, BenchmarkError, ProcessService> {
+export function runBenchmarkEffect(
+  config: BenchmarkConfig,
+): Effect.Effect<BenchmarkResult, BenchmarkError, ProcessService> {
   return Effect.suspend(() => {
     try {
       config = validateBenchmark(config);
@@ -83,7 +112,13 @@ export function runBenchmarkEffect(config: BenchmarkConfig): Effect.Effect<Bench
         yield* execute(config);
         runs.push(performance.now() - start);
       }
-      return { command: commandLabel(config), runs, meanMs: runs.reduce((sum, value) => sum + value, 0) / runs.length };
-    }).pipe(Effect.mapError((cause) => new BenchmarkError({ message: cause.message, runs: [...runs] })));
+      return {
+        command: commandLabel(config),
+        runs,
+        meanMs: runs.reduce((sum, value) => sum + value, 0) / runs.length,
+      };
+    }).pipe(
+      Effect.mapError((cause) => new BenchmarkError({ message: cause.message, runs: [...runs] })),
+    );
   });
 }

@@ -69,9 +69,7 @@ const REJECTED_TOOLING_ATTRIBUTE_KEYS = new Set([
   "secrets",
 ]);
 
-function sanitizeToolingAttributes(
-  input: Readonly<Record<string, unknown>>,
-): ToolingAttributes {
+function sanitizeToolingAttributes(input: Readonly<Record<string, unknown>>): ToolingAttributes {
   const output: Record<string, ToolingAttribute> = {};
   for (const [key, value] of Object.entries(input)) {
     if (Object.keys(output).length >= MAX_TOOLING_ATTRIBUTES) break;

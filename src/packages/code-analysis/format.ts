@@ -17,8 +17,18 @@ export function formatResult(result: AnalysisResult, mode: OutputMode): string {
     ].join("\n");
   }
   return [
-    ...result.findings.map((finding) => [finding.severity, finding.analyzer, prettyLocation(finding.location), finding.id, clean(finding.message)].join("\t")),
-    ...result.analyzerFailures.map((failure) => ["failure", failure.analyzer, "-", "-", clean(failure.message)].join("\t")),
+    ...result.findings.map((finding) =>
+      [
+        finding.severity,
+        finding.analyzer,
+        prettyLocation(finding.location),
+        finding.id,
+        clean(finding.message),
+      ].join("\t"),
+    ),
+    ...result.analyzerFailures.map((failure) =>
+      ["failure", failure.analyzer, "-", "-", clean(failure.message)].join("\t"),
+    ),
   ].join("\n");
 }
 
