@@ -4,7 +4,6 @@ export const DEFAULT_COLLECTION_LIMIT = 20;
 export const MAX_COLLECTION_LIMIT = 200;
 export const MAX_COLLECTION_RESULT_BYTES = 32_768;
 
-export type CollectionOrder = "newest" | "chronological";
 export type InboxItemKind = "note" | "followup";
 
 export interface InboxItem {
@@ -25,14 +24,10 @@ export interface WorklogItem {
   readonly position: number;
 }
 
-export interface ProjectItem extends NoteEntry {
-  readonly target: string;
-}
-
-export interface WikiChild {
+export interface FolderChild {
   readonly kind: "folder" | "file";
-  readonly target: string;
   readonly path: string;
+  readonly notes?: number;
   readonly revision?: string;
   readonly size?: number;
   readonly modifiedAt?: number;
@@ -40,7 +35,7 @@ export interface WikiChild {
 
 interface CursorPayload {
   readonly v: 1;
-  readonly collection: "inbox" | "projects" | "worklog" | "wiki";
+  readonly collection: "inbox" | "records" | "folder";
   readonly scope: string;
   readonly offset: number;
   readonly location?: string;
@@ -62,7 +57,7 @@ export function localDate(now: Date): string {
   return `${year}-${month}-${day}`;
 }
 
-export function requireIsoDate(value: string): string {
+function requireIsoDate(value: string): string {
   const match = ISO_DATE.exec(value);
   if (!match) throw invalidSelector(`Invalid ISO date: ${value}`);
   const year = Number(match[1]);
@@ -103,28 +98,6 @@ function dateFromPath(path: string, pattern: RegExp): string | undefined {
   } catch {
     return undefined;
   }
-}
-
-export interface WorklogSelection {
-  readonly scope: string;
-  readonly matches: (date: string) => boolean;
-}
-
-export function worklogSelection(selector: string | undefined, today: string): WorklogSelection {
-  const selected = selector?.trim() || today;
-  if (selected === "all") return { scope: "all", matches: () => true };
-  const separator = selected.indexOf("..");
-  if (separator >= 0) {
-    const start = requireIsoDate(selected.slice(0, separator));
-    const end = requireIsoDate(selected.slice(separator + 2));
-    if (start > end) throw invalidSelector("Worklog range start must not be after its end.");
-    return {
-      scope: `${start}..${end}`,
-      matches: (date) => date >= start && date <= end,
-    };
-  }
-  const exact = requireIsoDate(selected);
-  return { scope: exact, matches: (date) => date === exact };
 }
 
 export function extractInboxItems(content: string, date: string, sourcePath: string): InboxItem[] {
@@ -304,124 +277,28 @@ function isClosingFence(
   );
 }
 
-export function projectTarget(target: string | undefined): {
-  readonly target: string;
-  readonly path: string;
-} {
-  const normalized = normalizeCollectionTarget(target, "Project", false);
-  if (!normalized.toLowerCase().endsWith(".md")) {
-    throw invalidCollectionTarget("Project", target);
-  }
-  return {
-    target: normalized,
-    path: requireCollectionPathLength("Project", `projects/${normalized}`),
-  };
-}
-
-export function projectItems(entries: readonly NoteEntry[]): ProjectItem[] {
-  const prefix = "projects/";
-  return entries
-    .flatMap((entry) =>
-      entry.path.startsWith(prefix) && entry.path.length > prefix.length
-        ? [targetedNoteEntry(entry, entry.path.slice(prefix.length))]
-        : [],
-    )
-    .sort((left, right) => left.target.localeCompare(right.target));
-}
-
-export function wikiTarget(target: string | undefined): {
-  readonly target: string;
-  readonly path: string;
-  readonly kind: "file" | "folder";
-} {
-  const normalized = normalizeCollectionTarget(target, "Wiki", true);
-  const kind = normalized.toLowerCase().endsWith(".md") ? "file" : "folder";
-  const relative = normalized ? `${normalized}${kind === "folder" ? "/" : ""}` : "";
-  return {
-    target: normalized,
-    path: requireCollectionPathLength("Wiki", `wiki/${relative}`),
-    kind,
-  };
-}
-
-function normalizeCollectionTarget(
-  target: string | undefined,
-  label: "Project" | "Wiki",
-  allowEmpty: boolean,
-): string {
-  const normalized = (target ?? "").replaceAll("\\", "/");
-  if (
-    (!allowEmpty && normalized === "") ||
-    /^\//.test(normalized) ||
-    (normalized.length > 0 && normalized.endsWith("/"))
-  ) {
-    throw invalidCollectionTarget(label, target);
-  }
-  const segments = normalized === "" ? [] : normalized.split("/");
-  if (segments.some((segment) => segment === "" || segment === ".." || segment.startsWith("."))) {
-    const root = label === "Project" ? "projects/" : "wiki/";
-    throw new NotesProviderError({
-      code: "path-escape",
-      message: `${label} target escapes ${root}: ${target}`,
-    });
-  }
-  if (normalized.includes(":") || /[\x00-\x1f\x7f]/.test(normalized)) {
-    throw invalidCollectionTarget(label, target);
-  }
-  return normalized;
-}
-
-function invalidCollectionTarget(label: "Project" | "Wiki", target: string | undefined) {
-  return new NotesProviderError({
-    code: "invalid-path",
-    message: `Invalid ${label} target: ${target}`,
-  });
-}
-
-function requireCollectionPathLength(label: "Project" | "Wiki", path: string): string {
-  if (path.length > 1_024) {
-    throw new NotesProviderError({
-      code: "invalid-path",
-      message: `${label} target is too long.`,
-    });
-  }
-  return path;
-}
-
-function targetedNoteEntry(
-  entry: NoteEntry,
-  target: string,
-): NoteEntry & { readonly target: string } {
-  return { target, ...entry };
-}
-
-export function wikiChildren(entries: readonly NoteEntry[], folderTarget: string): WikiChild[] {
-  const prefix = folderTarget ? `wiki/${folderTarget}/` : "wiki/";
-  const children = new Map<string, WikiChild>();
+export function folderChildren(entries: readonly NoteEntry[], folder: string): FolderChild[] {
+  const prefix = folder ? `${folder}/` : "";
+  const folders = new Map<string, number>();
+  const files: FolderChild[] = [];
   for (const entry of entries) {
     if (!entry.path.startsWith(prefix)) continue;
     const relative = entry.path.slice(prefix.length);
-    if (!relative) continue;
     const slash = relative.indexOf("/");
-    if (slash >= 0) {
-      const name = relative.slice(0, slash);
-      const target = folderTarget ? `${folderTarget}/${name}` : name;
-      children.set(`folder:${target}`, { kind: "folder", target, path: `wiki/${target}/` });
+    if (slash < 0) {
+      files.push({ kind: "file", ...entry });
       continue;
     }
-    const target = folderTarget ? `${folderTarget}/${relative}` : relative;
-    children.set(`file:${target}`, {
-      kind: "file",
-      ...targetedNoteEntry(entry, target),
-    });
+    const child = `${prefix}${relative.slice(0, slash)}/`;
+    folders.set(child, (folders.get(child) ?? 0) + 1);
   }
-  return [...children.values()].sort((left, right) =>
-    left.kind === right.kind
-      ? left.target.localeCompare(right.target)
-      : left.kind === "folder"
-        ? -1
-        : 1,
-  );
+  const byPath = (left: FolderChild, right: FolderChild) => left.path.localeCompare(right.path);
+  return [
+    ...[...folders]
+      .map(([path, notes]): FolderChild => ({ kind: "folder", path, notes }))
+      .sort(byPath),
+    ...files.sort(byPath),
+  ];
 }
 
 export function encodeCursor(

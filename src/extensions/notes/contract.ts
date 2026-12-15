@@ -1,5 +1,4 @@
-import { Type, type Static, type TSchema } from "typebox";
-import { Check, Errors } from "typebox/value";
+import { Type } from "typebox";
 import {
   defineToolContract,
   type DomainToolContext,
@@ -14,29 +13,21 @@ import {
   encodeCursor,
   extractInboxItems,
   extractWorklogItems,
+  folderChildren,
   inboxDateFromPath,
   inboxPath,
   localDate,
   newInboxNote,
   newWorklogRecord,
   page,
-  projectItems,
-  projectTarget,
   recordDateFromPath,
   recordPath,
-  requireIsoDate,
-  wikiChildren,
-  wikiTarget,
-  worklogSelection,
   type InboxItemKind,
-  type WorklogItem,
 } from "./collection-policy";
 import {
   MAX_APPEND_LENGTH,
   MAX_EDIT_ITEMS,
   MAX_EDIT_TEXT_LENGTH,
-  MAX_INDEX_BYTES,
-  MAX_INDEX_ENTRIES,
   MAX_LIST_CURSOR_LENGTH,
   MAX_NOTE_BYTES,
   MAX_NOTE_COUNT,
@@ -48,517 +39,105 @@ import {
   type NoteDocument,
   type NoteEntry,
   type NoteSearchResult,
-  type NotesIndex,
   type NotesListResult,
   type NotesMutationResult,
   type NotesProvider,
 } from "./domain";
 
-export const MAX_DETAIL_ITEMS = 200;
 const MAX_COLLECTION_DOCUMENTS_PER_READ = 32;
 const MAX_PROVIDER_LIST_PAGES = 100;
-export const NOTES_ACTIONS = [
-  "index",
-  "list",
-  "read",
-  "search",
-  "resolve",
-  "write",
-  "edit",
-  "delete",
-  "record",
-] as const;
+export const NOTES_ACTIONS = ["read", "write", "edit", "append", "delete", "search"] as const;
+type NotesAction = (typeof NOTES_ACTIONS)[number];
 
-export const NOTES_COLLECTIONS = ["store", "inbox", "projects", "worklog", "wiki"] as const;
-const NOTES_COLLECTION_DESCRIPTIONS = {
-  store:
-    "Catchall provider store for notes outside the core collections, orientation, global search, and bounded maintenance. Omit collection for Store.",
-  inbox:
-    "Unclassified captures. Read the earliest item or a date; write a Note or unchecked Follow-up for today.",
-  projects:
-    "Active plans, owners, status, next actions, and linked tickets. List, read, or revision-guard a document write.",
-  wiki: "Maintained current knowledge. Read a folder listing or Markdown file; revision-guard document writes.",
-  worklog:
-    "Brief completed-work outcomes. Read by date or range; record a bullet for today, not plans or session narrative.",
-} as const;
-const NOTES_STORE_ACTIONS = NOTES_ACTIONS.filter((action) => action !== "record");
-
-const collectionParameter = <Name extends keyof typeof NOTES_COLLECTION_DESCRIPTIONS>(name: Name) =>
-  Type.Literal(name, { description: NOTES_COLLECTION_DESCRIPTIONS[name] });
-const collectionLimitParameter = () =>
-  Type.Optional(
-    Type.Integer({
-      minimum: 1,
-      maximum: MAX_COLLECTION_LIMIT,
-      description: `Maximum items returned per page (default ${DEFAULT_COLLECTION_LIMIT}, maximum ${MAX_COLLECTION_LIMIT}).`,
-    }),
-  );
-const continuationCursor = () =>
-  Type.Optional(
-    Type.String({
-      maxLength: MAX_LIST_CURSOR_LENGTH,
-      description:
-        "Use nextCursor from a prior page with the same collection, selector, target, and order.",
-    }),
-  );
-const revisionPrecondition = () =>
-  Type.Union([Type.String({ maxLength: MAX_REVISION_LENGTH }), Type.Null()], {
-    description:
-      "Use null only to create a new document. For an update, use the revision from a prior read; stale revisions fail.",
-  });
-
-/** Strict argument contract: one object per supported collection and action. */
-export const NOTES_VARIANTS = Type.Union([
-  Type.Object(
-    {
-      collection: Type.Optional(collectionParameter("store")),
-      action: Type.Enum(NOTES_STORE_ACTIONS, {
+export const NOTES_PARAMETERS = Type.Object(
+  {
+    action: Type.Enum(NOTES_ACTIONS, { type: "string" }),
+    path: Type.Optional(
+      Type.String({
+        maxLength: 1_024,
+        description: "A file such as wiki/topic.md, or a folder such as projects.",
+      }),
+    ),
+    text: Type.Optional(Type.String({ maxLength: MAX_APPEND_LENGTH })),
+    kind: Type.Optional(
+      Type.Enum(["note", "followup"], {
         type: "string",
-        description:
-          "Store actions: index for orientation; list for inventory; read by path; search by query across notes; resolve a provider reference (if supported); write full content; edit exact text or append; delete by path. Prefer collection actions for new writes.",
+        description: "Inbox item kind; defaults to note.",
       }),
-      path: Type.Optional(
-        Type.String({
-          maxLength: 1_024,
-          description:
-            "Store-relative Markdown path for read, write, edit, or delete. Use a path from list or search.",
+    ),
+    content: Type.Optional(Type.String({ maxLength: MAX_NOTE_BYTES })),
+    revision: Type.Optional(
+      Type.Union([Type.String({ maxLength: MAX_REVISION_LENGTH }), Type.Null()], {
+        description: "From the latest read; null creates a new file.",
+      }),
+    ),
+    edits: Type.Optional(
+      Type.Array(
+        Type.Object({
+          oldText: Type.String({ maxLength: MAX_EDIT_TEXT_LENGTH }),
+          newText: Type.String({ maxLength: MAX_EDIT_TEXT_LENGTH }),
         }),
+        { maxItems: MAX_EDIT_ITEMS, description: "Each oldText must match exactly once." },
       ),
-      prefix: Type.Optional(
-        Type.String({
-          maxLength: 1_024,
-          description: "Optional Store list path prefix. Omit to list the full provider inventory.",
-        }),
-      ),
-      query: Type.Optional(
-        Type.String({
-          maxLength: MAX_SEARCH_QUERY_LENGTH,
-          description: "Store search text across notes. Required for search.",
-        }),
-      ),
-      limit: Type.Optional(
-        Type.Integer({
-          minimum: 1,
-          maximum: MAX_DETAIL_ITEMS,
-          description: `Maximum Store list or search results. Search is capped at ${MAX_SEARCH_RESULTS}.`,
-        }),
-      ),
-      cursor: Type.Optional(
-        Type.String({
-          maxLength: MAX_LIST_CURSOR_LENGTH,
-          description:
-            "Continue a Store list with its returned nextCursor and the same prefix and limit.",
-        }),
-      ),
-      reference: Type.Optional(
-        Type.String({
-          maxLength: 256,
-          description: "Provider-owned reference for resolve; obtain it from provider results.",
-        }),
-      ),
-      content: Type.Optional(
-        Type.String({
-          maxLength: MAX_NOTE_BYTES,
-          description: "Full Markdown content for Store write; replaces the document.",
-        }),
-      ),
-      revision: Type.Optional(
-        Type.Union([Type.String({ maxLength: MAX_REVISION_LENGTH }), Type.Null()], {
-          description:
-            "Required for Store write, edit, or delete. Use null only to create; for changes use the revision from a prior read.",
-        }),
-      ),
-      edits: Type.Optional(
-        Type.Array(
-          Type.Object({
-            oldText: Type.String({
-              maxLength: MAX_EDIT_TEXT_LENGTH,
-              description: "Text that must occur exactly once in the document.",
-            }),
-            newText: Type.String({
-              maxLength: MAX_EDIT_TEXT_LENGTH,
-              description: "Replacement text for that exact occurrence.",
-            }),
-          }),
-          {
-            maxItems: MAX_EDIT_ITEMS,
-            description:
-              "Exact replacements for Store edit. All must match uniquely or no change is written.",
-          },
-        ),
-      ),
-      append: Type.Optional(
-        Type.String({
-          maxLength: MAX_APPEND_LENGTH,
-          description:
-            "Text to append in a Store edit; use collection actions for new captures or outcomes.",
-        }),
-      ),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("inbox"),
-      action: Type.Literal("read", {
-        description:
-          "Without date, return the earliest nonblank Inbox item. With date, page through Notes and Follow-ups without changing them.",
-      }),
-      date: Type.Optional(
-        Type.String({
-          maxLength: 10,
-          description:
-            "Exact date YYYY-MM-DD for an Inbox daily note. Omit to get the earliest item.",
-        }),
-      ),
-      limit: collectionLimitParameter(),
-      cursor: continuationCursor(),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("inbox"),
-      action: Type.Literal("write", {
-        description:
-          "Capture a Note or unchecked Follow-up in today's Inbox; do not classify or move it.",
-      }),
-      kind: Type.Enum(["note", "followup"], {
-        type: "string",
-        description: "note adds a Note bullet; followup adds an unchecked Follow-up checkbox.",
-      }),
-      text: Type.String({
-        maxLength: MAX_APPEND_LENGTH,
-        description:
-          "Nonblank capture text for today's system-local date. No date parameter is accepted.",
-      }),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("projects"),
-      action: Type.Literal("list", {
-        description:
-          "List canonical Projects Markdown documents with relative targets for later reads.",
-      }),
-      limit: collectionLimitParameter(),
-      cursor: continuationCursor(),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("projects"),
-      action: Type.Literal("read", {
-        description: "Read one active Project document and its revision before an update.",
-      }),
-      target: Type.String({
-        maxLength: 1_015,
-        description: "Markdown file path relative to projects/, such as platform/roadmap.md.",
-      }),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("projects"),
-      action: Type.Literal("write", {
-        description:
-          "Create or replace one active Project document. Keep completed outcomes in Worklog.",
-      }),
-      target: Type.String({
-        maxLength: 1_015,
-        description: "Markdown file path relative to projects/, such as platform/roadmap.md.",
-      }),
-      content: Type.String({
-        maxLength: MAX_NOTE_BYTES,
-        description: "Full Project Markdown content; replaces the document on update.",
-      }),
-      revision: revisionPrecondition(),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("worklog"),
-      action: Type.Literal("read", {
-        description: "Read completed-work bullets from Worklog records; defaults to today.",
-      }),
-      selector: Type.Optional(
-        Type.String({
-          maxLength: 32,
-          description:
-            "YYYY-MM-DD, inclusive YYYY-MM-DD..YYYY-MM-DD range, or all. Omit for today's system-local date.",
-        }),
-      ),
-      order: Type.Optional(
-        Type.Enum(["newest", "chronological"], {
-          type: "string",
-          description:
-            "Date order for range or all: newest first by default, or chronological (oldest first).",
-        }),
-      ),
-      limit: collectionLimitParameter(),
-      cursor: continuationCursor(),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("worklog"),
-      action: Type.Literal("record", {
-        description:
-          "Append one brief completed-work outcome to today's Worklog record; not a plan or session narrative.",
-      }),
-      text: Type.String({
-        maxLength: MAX_APPEND_LENGTH,
-        description:
-          "Nonblank completed-work bullet for the system-local date. No date or selector is accepted.",
-      }),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("wiki"),
-      action: Type.Literal("read", {
-        description:
-          "List immediate Wiki children at the root or a folder, or read one Markdown file and its revision.",
-      }),
-      target: Type.Optional(
-        Type.String({
-          maxLength: 1_018,
-          description:
-            "Path relative to wiki/: omit for root, use a folder to list children, or a .md file to read content.",
-        }),
-      ),
-      limit: collectionLimitParameter(),
-      cursor: continuationCursor(),
-    },
-    { additionalProperties: false },
-  ),
-  Type.Object(
-    {
-      collection: collectionParameter("wiki"),
-      action: Type.Literal("write", {
-        description:
-          "Create or replace a maintained Wiki Markdown file; integrate updates instead of appending a session log.",
-      }),
-      target: Type.String({
-        maxLength: 1_018,
-        description:
-          "Markdown file path relative to wiki/, such as guides/setup.md. Folder targets cannot be written.",
-      }),
-      content: Type.String({
-        maxLength: MAX_NOTE_BYTES,
-        description: "Full Wiki Markdown content; replaces the document on update.",
-      }),
-      revision: revisionPrecondition(),
-    },
-    { additionalProperties: false },
-  ),
-]);
+    ),
+    query: Type.Optional(Type.String({ maxLength: MAX_SEARCH_QUERY_LENGTH })),
+    cursor: Type.Optional(Type.String({ maxLength: MAX_LIST_CURSOR_LENGTH })),
+    limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_COLLECTION_LIMIT })),
+  },
+  { additionalProperties: false },
+);
 
-type SchemaNode = Record<string, unknown> & { description?: string };
-type VariantSchema = (typeof NOTES_VARIANTS.anyOf)[number];
-type Variant = {
-  readonly label: string;
-  readonly collection: string;
-  readonly actions: readonly string[];
-  readonly schema: VariantSchema;
+export const NOTES_DESCRIPTION = [
+  "Your notes, as Markdown files addressed by path: inbox/ unsorted captures, projects/ active plans, wiki/ maintained knowledge, records/ the worklog of completed outcomes.",
+  "read: omit path for the top level; a folder lists its contents; a file returns its content and revision.",
+  "Reading inbox returns captured items oldest first; reading records, records/YYYY, or records/YYYY/MM returns worklog items newest first.",
+  "append: add text to the end of a file. Appending to inbox (kind note or followup) or records adds a dated item for today.",
+  "write, edit, delete: pass the revision from read, or null to create a file with write.",
+  "search: find notes by query.",
+].join("\n");
+
+const ACTION_FIELDS: Readonly<
+  Record<
+    NotesAction,
+    { readonly required: readonly string[]; readonly optional: readonly string[] }
+  >
+> = {
+  read: { required: [], optional: ["path", "cursor", "limit"] },
+  write: { required: ["path", "content", "revision"], optional: [] },
+  edit: { required: ["path", "revision", "edits"], optional: [] },
+  append: { required: ["path", "text"], optional: ["kind"] },
+  delete: { required: ["path", "revision"], optional: [] },
+  search: { required: ["query"], optional: ["limit"] },
 };
-
-function variantProperties(schema: VariantSchema): Record<string, SchemaNode> {
-  return Object.fromEntries(
-    Object.entries(schema.properties).map(([name, field]: [string, TSchema]) => [
-      name,
-      { ...field },
-    ]),
-  );
-}
-
-const NOTES_VARIANT_LIST: readonly Variant[] = NOTES_VARIANTS.anyOf.map((schema) => {
-  const { action, collection: collectionField } = schema.properties;
-  const collection = collectionField.const;
-  const actions = "enum" in action ? action.enum : [action.const];
-  return {
-    label: actions.length === 1 ? `${collection} ${actions[0]}` : collection,
-    collection,
-    actions,
-    schema,
-  };
-});
-
-const LOOSEST_BOUND: Readonly<Record<string, (a: number, b: number) => number>> = {
-  maxLength: Math.max,
-  maximum: Math.max,
-  maxItems: Math.max,
-  minimum: Math.min,
-};
-
-function withoutAnnotations({
-  description: _description,
-  "~optional": _optional,
-  ...rest
-}: SchemaNode): SchemaNode {
-  return rest;
-}
-
-function mergedField(
-  uses: ReadonlyArray<{ readonly label: string; readonly schema: SchemaNode }>,
-): SchemaNode {
-  const merged = { ...withoutAnnotations(uses[0].schema) };
-  for (const { schema } of uses.slice(1)) {
-    for (const [keyword, loosest] of Object.entries(LOOSEST_BOUND)) {
-      const value = schema[keyword];
-      if (typeof value === "number" && typeof merged[keyword] === "number")
-        merged[keyword] = loosest(merged[keyword], value);
-    }
-  }
-  const labelsByDescription = new Map<string, string[]>();
-  for (const { label, schema } of uses) {
-    const description = schema.description ?? "";
-    labelsByDescription.set(description, [...(labelsByDescription.get(description) ?? []), label]);
-  }
-  return {
-    ...merged,
-    description: [...labelsByDescription]
-      .map(([description, labels]) => `${labels.join(", ")}: ${description}`)
-      .join("\n"),
-  };
-}
-
-function requiredLabel(variant: Variant, name: string): string {
-  return (variant.schema.required as readonly string[] | undefined)?.includes(name)
-    ? `${variant.label} (required)`
-    : variant.label;
-}
-
-// Some providers, including Pi's Anthropic adapter, declare only top-level properties, so a
-// union arrives as an empty object. Declare the variants' fields flat and check the variant at execution.
-function flattenNotesVariants() {
-  const fields = new Map<string, Array<{ label: string; schema: SchemaNode }>>();
-  for (const variant of NOTES_VARIANT_LIST) {
-    for (const [name, schema] of Object.entries(variantProperties(variant.schema))) {
-      if (name === "collection" || name === "action") continue;
-      fields.set(name, [
-        ...(fields.get(name) ?? []),
-        { label: requiredLabel(variant, name), schema },
-      ]);
-    }
-  }
-  const actionUses = NOTES_VARIANT_LIST.map((variant) => ({
-    label: variant.label,
-    schema: { ...variant.schema.properties.action },
-  }));
-  return Type.Object(
-    {
-      collection: Type.Optional(
-        Type.Enum(NOTES_COLLECTIONS, {
-          type: "string",
-          description: NOTES_COLLECTIONS.map(
-            (name) => `${name}: ${NOTES_COLLECTION_DESCRIPTIONS[name]}`,
-          ).join("\n"),
-        }),
-      ),
-      action: Type.Enum(NOTES_ACTIONS, {
-        type: "string",
-        description: mergedField(actionUses).description,
-      }),
-      ...Object.fromEntries(
-        [...fields].map(([name, uses]) => [name, Type.Optional(mergedField(uses))]),
-      ),
-    },
-    { additionalProperties: false },
-  );
-}
-
-/** Provider-visible argument schema. Execution checks the matching variant of `NOTES_VARIANTS`. */
-export const NOTES_PARAMETERS = flattenNotesVariants();
-
-function formatVariantError(error: ReturnType<typeof Errors>[number]): string | undefined {
-  if (error.keyword === "boolean") return undefined;
-  if (error.keyword === "required") return `missing ${error.params.requiredProperties.join(", ")}`;
-  if (error.keyword === "additionalProperties")
-    return `unsupported ${error.params.additionalProperties.join(", ")}`;
-  return `${error.instancePath.slice(1) || "arguments"} ${error.message}`;
-}
-
-type ParsedNotesParams = Static<typeof NOTES_VARIANTS>;
-type CollectionParams<Collection, Action> = Extract<
-  ParsedNotesParams,
-  { collection: Collection; action: Action }
->;
-
-/** Reject arguments that the flat schema admits but the selected collection and action do not. */
-function parseNotesParams(params: NotesParams): ParsedNotesParams {
-  const collection = params.collection ?? "store";
-  const variants = NOTES_VARIANT_LIST.filter((variant) => variant.collection === collection);
-  const variant = variants.find((candidate) => candidate.actions.includes(params.action));
-  if (variant === undefined) {
-    const supported = variants.flatMap((candidate) => candidate.actions).join(", ");
-    throw new Error(
-      `notes ${collection} does not support action ${params.action}; use one of: ${supported}`,
-    );
-  }
-  if (Check(variant.schema, params)) return params;
-  const problems = Errors(variant.schema, params)
-    .map(formatVariantError)
-    .filter((problem) => problem !== undefined);
-  throw new Error(`Invalid notes ${variant.label} arguments: ${problems.join("; ")}`);
-}
 
 export interface NotesParams {
-  readonly collection?: (typeof NOTES_COLLECTIONS)[number];
-  readonly action: (typeof NOTES_ACTIONS)[number];
-  readonly kind?: InboxItemKind;
-  readonly date?: string;
-  readonly selector?: string;
-  readonly order?: "newest" | "chronological";
-  readonly cursor?: string;
-  readonly target?: string;
-  readonly text?: string;
+  readonly action: NotesAction;
   readonly path?: string;
-  readonly prefix?: string;
-  readonly query?: string;
-  readonly limit?: number;
-  readonly reference?: string;
+  readonly text?: string;
+  readonly kind?: InboxItemKind;
   readonly content?: string;
   readonly revision?: string | null;
   readonly edits?: readonly ExactEdit[];
-  readonly append?: string;
+  readonly query?: string;
+  readonly cursor?: string;
+  readonly limit?: number;
 }
 
 export interface NotesToolDetails {
-  readonly action: NotesParams["action"];
-  readonly collection?: (typeof NOTES_COLLECTIONS)[number];
+  readonly action: NotesAction;
   readonly path?: string;
   readonly revision?: string;
-  readonly notes?: readonly unknown[];
-  readonly results?: readonly unknown[];
   readonly items?: readonly unknown[];
+  readonly results?: readonly unknown[];
   readonly nextCursor?: string;
   readonly truncated?: boolean;
 }
-
-type DocumentCollection = "projects" | "wiki";
 
 export type { NotesProvider } from "./domain";
 
 export interface NotesContractOptions {
   readonly now?: () => Date;
 }
-
-export const NOTES_DESCRIPTION = [
-  "Read and maintain four note collections through the configured provider.",
-  "Inbox holds unclassified captures. Projects hold active plans, owners, status, next actions, and linked tickets.",
-  "Wiki holds maintained knowledge. Worklog holds completed outcomes.",
-  "Choose collection and action: inbox read/write; projects list/read/write; wiki read/write; worklog read/record.",
-  "Omit collection for Store index/list/read/search/resolve/write/edit/delete, used for catchall access, orientation, search, and maintenance.",
-  "Run Store index before the first Store action in a task, and use Store mutations only for bounded maintenance and migration.",
-  "Reads are bounded and non-destructive. Mutations preserve unrelated content and use revision preconditions.",
-].join(" ");
 
 export function createNotesContract(
   source: NotesProvider | (() => NotesProvider),
@@ -575,268 +154,186 @@ export function createNotesContract(
   });
 }
 
-async function executeNotesAction(
-  provider: NotesProvider,
-  input: NotesParams,
-  context: DomainToolContext,
-  now: () => Date,
-): Promise<DomainToolResult<NotesToolDetails>> {
-  const params = parseNotesParams(input);
-  const { signal } = context;
-  switch (params.collection) {
-    case "inbox":
-      return params.action === "read"
-        ? inboxReadAction(provider, params, signal)
-        : inboxWriteAction(provider, params, signal, now);
-    case "projects":
-      switch (params.action) {
-        case "list":
-          return projectsListAction(provider, params, signal);
-        case "read":
-          return projectsReadAction(provider, params, signal);
-        case "write":
-          return projectsWriteAction(provider, params, signal);
-      }
-    case "worklog":
-      return params.action === "read"
-        ? worklogReadAction(provider, params, signal, now)
-        : worklogRecordAction(provider, params, signal, now);
-    case "wiki":
-      return params.action === "read"
-        ? wikiReadAction(provider, params, signal)
-        : wikiWriteAction(provider, params, signal);
-    case "store":
-    case undefined:
-      return executeStoreAction(provider, params, signal);
+/** Reject fields the schema admits but the selected action does not use, before provider IO. */
+function checkActionFields(params: NotesParams): void {
+  const fields = ACTION_FIELDS[params.action];
+  const given = Object.keys(params).filter(
+    (name) => name !== "action" && params[name as keyof NotesParams] !== undefined,
+  );
+  const missing = fields.required.filter((name) => !given.includes(name));
+  if (missing.length > 0) throw new Error(`notes ${params.action} requires ${missing.join(", ")}`);
+  const allowed = new Set([...fields.required, ...fields.optional]);
+  const unsupported = given.filter((name) => !allowed.has(name));
+  if (unsupported.length > 0) {
+    throw new Error(`notes ${params.action} does not take ${unsupported.join(", ")}`);
   }
 }
 
-function executeStoreAction(
+async function executeNotesAction(
   provider: NotesProvider,
-  params: Extract<ParsedNotesParams, { collection?: "store" }>,
-  signal?: AbortSignal,
+  params: NotesParams,
+  context: DomainToolContext,
+  now: () => Date,
 ): Promise<DomainToolResult<NotesToolDetails>> {
+  checkActionFields(params);
+  const { signal } = context;
   switch (params.action) {
-    case "index":
-      return indexAction(provider, params, signal);
-    case "list":
-      return listAction(provider, params, signal);
     case "read":
       return readAction(provider, params, signal);
-    case "search":
-      return searchAction(provider, params, signal);
-    case "resolve":
-      return resolveAction(provider, params, signal);
     case "write":
       return writeAction(provider, params, signal);
     case "edit":
       return editAction(provider, params, signal);
+    case "append":
+      return appendAction(provider, params, signal, now);
     case "delete":
       return deleteAction(provider, params, signal);
+    case "search":
+      return searchAction(provider, params, signal);
   }
 }
 
-async function inboxReadAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const exactDate = params.date === undefined ? undefined : requireIsoDate(params.date);
-  if (exactDate !== undefined) return datedInboxRead(provider, params, exactDate, signal);
-  return earliestInboxRead(provider, params, signal);
+type ReadTarget =
+  | { readonly kind: "file"; readonly path: string }
+  | { readonly kind: "inbox" }
+  | { readonly kind: "records"; readonly scope: string }
+  | { readonly kind: "folder"; readonly path: string };
+
+const RECORDS_VIEW = /^records(?:\/\d{4}(?:\/\d{2})?)?$/;
+
+function readTarget(input: string | undefined): ReadTarget {
+  const trimmed = (input ?? "").replaceAll("\\", "/");
+  if (["", ".", "/", "./"].includes(trimmed)) return { kind: "folder", path: "" };
+  const normalized = normalizeStorePath(trimmed, false, true).replace(/\/+$/, "");
+  if (!trimmed.endsWith("/") && isMarkdownPath(trimmed, normalized)) {
+    return { kind: "file", path: normalized };
+  }
+  if (normalized === "inbox") return { kind: "inbox" };
+  if (RECORDS_VIEW.test(normalized)) return { kind: "records", scope: normalized };
+  return { kind: "folder", path: normalized };
 }
 
-async function datedInboxRead(
-  provider: NotesProvider,
-  params: NotesParams,
-  date: string,
-  signal?: AbortSignal,
-) {
-  const cursor = decodeCursor(params.cursor, "inbox", date);
-  const path = inboxPath(date);
-  const note = await readOptionalDocument(provider, path, signal);
-  const items = note === undefined ? [] : extractInboxItems(note.content, date, path);
-  const envelope = page(items, params.limit ?? DEFAULT_COLLECTION_LIMIT, cursor.offset, (next) =>
-    encodeCursor("inbox", date, next),
-  );
-  return inboxResult(params, envelope);
-}
-
-async function earliestInboxRead(
-  provider: NotesProvider,
-  params: NotesParams,
-  signal?: AbortSignal,
-) {
-  const scope = "earliest";
-  const cursor = decodeCursor(params.cursor, "inbox", scope);
-  const paths = await canonicalPaths(
-    provider,
-    "inbox/",
-    inboxDateFromPath,
-    "chronological",
-    signal,
-  );
-  let started = cursor.location === undefined;
-  let scanned = 0;
-  for (const path of paths) {
-    if (!started) {
-      started = path === cursor.location;
-      if (!started) continue;
-    }
-    if (scanned === MAX_COLLECTION_DOCUMENTS_PER_READ) {
-      return inboxResult(params, {
-        items: [],
-        nextCursor: encodeCursor("inbox", scope, 0, path),
+async function readAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
+  const target = readTarget(params.path);
+  const limit = params.limit ?? DEFAULT_COLLECTION_LIMIT;
+  switch (target.kind) {
+    case "file": {
+      if (params.cursor !== undefined || params.limit !== undefined) {
+        throw new Error("notes read takes cursor and limit only for folders");
+      }
+      const note = validateDocument(await provider.read(target.path, signal), target.path);
+      return result(formatDocument(note.path, note.revision, note.content), {
+        action: "read",
+        path: note.path,
+        revision: note.revision,
       });
     }
-    scanned += 1;
-    const item = await earliestItemFromPath(provider, path, cursor, signal);
-    if (item !== undefined) {
-      return inboxResult(
-        params,
-        page([item], 1, 0, (next) => encodeCursor("inbox", scope, next, path)),
+    case "inbox": {
+      const paths = await datedPaths(provider, "inbox/", inboxDateFromPath, signal);
+      return itemsResult(
+        "Inbox items",
+        "inbox",
+        await collectItemsPage(provider, paths, "inbox", "inbox", params.cursor, limit, signal),
       );
     }
+    case "records": {
+      const paths = await datedPaths(provider, `${target.scope}/`, recordDateFromPath, signal);
+      paths.reverse();
+      return itemsResult(
+        "Worklog items",
+        target.scope,
+        await collectItemsPage(
+          provider,
+          paths,
+          "records",
+          target.scope,
+          params.cursor,
+          limit,
+          signal,
+        ),
+      );
+    }
+    case "folder":
+      return folderAction(provider, target.path, params.cursor, limit, signal);
   }
-  if (!started && cursor.location !== undefined) throw invalidCollectionCursor();
-  return inboxResult(params, { items: [] });
 }
 
-async function earliestItemFromPath(
+async function folderAction(
   provider: NotesProvider,
-  path: string,
-  cursor: { readonly location?: string; readonly offset: number },
-  signal?: AbortSignal,
-) {
-  const date = inboxDateFromPath(path);
-  if (date === undefined) return undefined;
-  const note = await readOptionalDocument(provider, path, signal);
-  if (note === undefined) return undefined;
-  const items = extractInboxItems(note.content, date, path);
-  return items[path === cursor.location ? cursor.offset : 0];
-}
-
-function inboxResult(
-  params: NotesParams,
-  envelope: { readonly items: readonly unknown[]; readonly nextCursor?: string },
-) {
-  return result(collectionText("Inbox", envelope), {
-    action: params.action,
-    collection: "inbox",
-    items: envelope.items,
-    nextCursor: envelope.nextCursor,
-  });
-}
-
-async function inboxWriteAction(
-  provider: NotesProvider,
-  params: CollectionParams<"inbox", "write">,
-  signal: AbortSignal | undefined,
-  now: () => Date,
-) {
-  const { kind } = params;
-  const text = requireItemText(params.text, "Inbox write");
-  const date = localDate(now());
-  const path = inboxPath(date);
-  const current = await readOptionalDocument(provider, path, signal);
-  const content = current
-    ? appendSectionItem(current.content, kind === "followup" ? "Follow-ups" : "Notes", text)
-    : newInboxNote(kind, text);
-  assertNoteSize(content);
-  const mutation = validateMutation(
-    await provider.write({ path, content, expectedRevision: current?.revision ?? null }, signal),
-    path,
-  );
-  return result(`Recorded Inbox ${kind} in ${path}`, {
-    action: params.action,
-    collection: "inbox",
-    path,
-    revision: mutation.revision,
-  });
-}
-
-async function projectsListAction(
-  provider: NotesProvider,
-  params: NotesParams,
-  signal?: AbortSignal,
-) {
-  const items = projectItems(await listComplete(provider, "projects/", signal));
-  const scope = "all";
-  const cursor = decodeCursor(params.cursor, "projects", scope);
-  const offset =
-    cursor.location === undefined
-      ? cursor.offset
-      : items.findIndex((item) => item.target === cursor.location);
-  if (offset < 0) throw invalidCollectionCursor();
-  const envelope = page(items, params.limit ?? DEFAULT_COLLECTION_LIMIT, offset, (next) =>
-    encodeCursor("projects", scope, 0, items[next].target),
-  );
-  return result(collectionText("Projects", envelope), {
-    action: params.action,
-    collection: "projects",
-    items: envelope.items,
-    nextCursor: envelope.nextCursor,
-  });
-}
-
-async function projectsReadAction(
-  provider: NotesProvider,
-  params: NotesParams,
-  signal?: AbortSignal,
-) {
-  const target = projectTarget(params.target);
-  return readDocumentAction(provider, params, target.path, signal, "projects");
-}
-
-async function projectsWriteAction(
-  provider: NotesProvider,
-  params: CollectionParams<"projects", "write">,
-  signal?: AbortSignal,
-) {
-  const target = projectTarget(params.target);
-  return writeDocumentAction(provider, params, target.path, signal, "projects");
-}
-
-async function worklogReadAction(
-  provider: NotesProvider,
-  params: NotesParams,
-  signal: AbortSignal | undefined,
-  now: () => Date,
-) {
-  const today = localDate(now());
-  const selection = worklogSelection(params.selector, today);
-  const order = params.order ?? "newest";
-  const paths =
-    selection.scope === today || /^\d{4}-\d{2}-\d{2}$/.test(selection.scope)
-      ? [recordPath(selection.scope)]
-      : await canonicalPaths(provider, "records/", recordDateFromPath, order, signal);
-  const selectedPaths = paths.filter((path) => {
-    const date = recordDateFromPath(path);
-    return date !== undefined && selection.matches(date);
-  });
-  const scope = `${selection.scope}:${order}`;
-  const cursor = decodeCursor(params.cursor, "worklog", scope);
-  const envelope = await collectWorklogPage(
-    provider,
-    selectedPaths,
-    cursor,
-    scope,
-    params.limit ?? DEFAULT_COLLECTION_LIMIT,
-    signal,
-  );
-  return result(collectionText("Worklog", envelope), {
-    action: params.action,
-    collection: "worklog",
-    items: envelope.items,
-    nextCursor: envelope.nextCursor,
-  });
-}
-
-async function collectWorklogPage(
-  provider: NotesProvider,
-  paths: readonly string[],
-  cursor: { readonly location?: string; readonly offset: number },
-  scope: string,
+  folder: string,
+  cursorText: string | undefined,
   limit: number,
   signal?: AbortSignal,
 ) {
-  const items: WorklogItem[] = [];
+  const children = folderChildren(
+    await listComplete(provider, folder ? `${folder}/` : "", signal),
+    folder,
+  );
+  const cursor = decodeCursor(cursorText, "folder", folder);
+  const offset =
+    cursor.location === undefined
+      ? cursor.offset
+      : children.findIndex((child) => child.path === cursor.location);
+  if (offset < 0) throw invalidCollectionCursor();
+  const envelope = page(children, limit, offset, (next) =>
+    encodeCursor("folder", folder, 0, children[next].path),
+  );
+  const lines = envelope.items.map((child) =>
+    child.kind === "folder"
+      ? `- ${child.path} (${child.notes} notes)`
+      : `- ${child.path}${child.size === undefined ? "" : ` (${child.size}B)`}`,
+  );
+  const header = `${folder || "Top level"}: ${children.length} entries`;
+  return result([header, ...lines, ...continuation(envelope.nextCursor)].join("\n"), {
+    action: "read",
+    ...(folder ? { path: folder } : {}),
+    items: envelope.items,
+    nextCursor: envelope.nextCursor,
+  });
+}
+
+function itemsResult(
+  label: string,
+  path: string,
+  envelope: { readonly items: readonly unknown[]; readonly nextCursor?: string },
+) {
+  return result(
+    [
+      `${label}:`,
+      JSON.stringify(envelope.items, null, 2),
+      ...continuation(envelope.nextCursor),
+    ].join("\n"),
+    { action: "read", path, items: envelope.items, nextCursor: envelope.nextCursor },
+  );
+}
+
+function continuation(nextCursor: string | undefined): string[] {
+  return nextCursor === undefined ? [] : [`More results: pass cursor ${nextCursor}`];
+}
+
+async function datedPaths(
+  provider: NotesProvider,
+  prefix: string,
+  dateFromPath: (path: string) => string | undefined,
+  signal?: AbortSignal,
+): Promise<string[]> {
+  return (await listComplete(provider, prefix, signal))
+    .map((entry) => entry.path)
+    .filter((path) => dateFromPath(path) !== undefined)
+    .sort((left, right) => left.localeCompare(right));
+}
+
+async function collectItemsPage(
+  provider: NotesProvider,
+  paths: readonly string[],
+  collection: "inbox" | "records",
+  scope: string,
+  cursorText: string | undefined,
+  limit: number,
+  signal?: AbortSignal,
+) {
+  const cursor = decodeCursor(cursorText, collection, scope);
+  const items: unknown[] = [];
   let itemBytes = 0;
   let nextCursor: string | undefined;
   let scanned = 0;
@@ -847,22 +344,21 @@ async function collectWorklogPage(
       if (!started) continue;
     }
     if (scanned === MAX_COLLECTION_DOCUMENTS_PER_READ) {
-      nextCursor = encodeCursor("worklog", scope, 0, path);
+      nextCursor = encodeCursor(collection, scope, 0, path);
       break;
     }
     scanned += 1;
-    const pathItems = await worklogItemsFromPath(provider, path, signal);
-    const start = path === cursor.location ? cursor.offset : 0;
-    const batch = takeWorklogItems(
+    const pathItems = await itemsFromPath(provider, collection, path, signal);
+    const batch = takeItems(
       pathItems,
-      start,
+      path === cursor.location ? cursor.offset : 0,
       limit - items.length,
       MAX_COLLECTION_RESULT_BYTES - itemBytes,
     );
     items.push(...batch.items);
     itemBytes += batch.bytes;
     if (batch.nextIndex !== undefined) {
-      nextCursor = encodeCursor("worklog", scope, batch.nextIndex, path);
+      nextCursor = encodeCursor(collection, scope, batch.nextIndex, path);
       break;
     }
   }
@@ -870,31 +366,35 @@ async function collectWorklogPage(
   return { items, ...(nextCursor === undefined ? {} : { nextCursor }) };
 }
 
-async function worklogItemsFromPath(
+async function itemsFromPath(
   provider: NotesProvider,
+  collection: "inbox" | "records",
   path: string,
   signal?: AbortSignal,
-): Promise<WorklogItem[]> {
-  const date = recordDateFromPath(path);
+): Promise<readonly unknown[]> {
+  const date = collection === "inbox" ? inboxDateFromPath(path) : recordDateFromPath(path);
   if (date === undefined) return [];
   const note = await readOptionalDocument(provider, path, signal);
-  return note === undefined ? [] : extractWorklogItems(note.content, date, path);
+  if (note === undefined) return [];
+  return collection === "inbox"
+    ? extractInboxItems(note.content, date, path)
+    : extractWorklogItems(note.content, date, path);
 }
 
-function takeWorklogItems(
-  values: readonly WorklogItem[],
+function takeItems(
+  values: readonly unknown[],
   start: number,
   limit: number,
   byteLimit: number,
-): { readonly items: WorklogItem[]; readonly bytes: number; readonly nextIndex?: number } {
-  const items: WorklogItem[] = [];
+): { readonly items: unknown[]; readonly bytes: number; readonly nextIndex?: number } {
+  const items: unknown[] = [];
   let bytes = 0;
   for (let index = start; index < values.length; index += 1) {
     const valueBytes = Buffer.byteLength(JSON.stringify(values[index]));
     if (valueBytes > MAX_COLLECTION_RESULT_BYTES) {
       throw new NotesProviderError({
         code: "resource-limit",
-        message: "One Worklog item exceeds the result byte limit.",
+        message: "One item exceeds the result byte limit.",
       });
     }
     if (items.length === limit || bytes + valueBytes > byteLimit) {
@@ -906,81 +406,118 @@ function takeWorklogItems(
   return { items, bytes };
 }
 
-async function worklogRecordAction(
+async function appendAction(
   provider: NotesProvider,
-  params: CollectionParams<"worklog", "record">,
+  params: NotesParams,
   signal: AbortSignal | undefined,
   now: () => Date,
 ) {
-  const text = requireItemText(params.text, "Worklog record");
+  const text = params.text ?? "";
+  if (text.trim() === "") throw new Error("notes append requires nonblank text");
+  const target = (params.path ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+  if (params.kind !== undefined && target !== "inbox") {
+    throw new Error("notes append takes kind only for inbox");
+  }
   const date = localDate(now());
-  const path = recordPath(date);
+  let path: string;
+  let next: (current: string | undefined) => string;
+  if (target === "inbox") {
+    const kind = params.kind ?? "note";
+    path = inboxPath(date);
+    next = (current) =>
+      current === undefined
+        ? newInboxNote(kind, text)
+        : appendSectionItem(current, kind === "followup" ? "Follow-ups" : "Notes", text);
+  } else if (target === "records") {
+    path = recordPath(date);
+    next = (current) =>
+      current === undefined
+        ? newWorklogRecord(date, text)
+        : appendSectionItem(current, "Worklog", text);
+  } else {
+    path = requirePath(params);
+    next = (current) =>
+      current === undefined || current === "" || current.endsWith("\n")
+        ? `${current ?? ""}${text}`
+        : `${current}\n${text}`;
+  }
   const current = await readOptionalDocument(provider, path, signal);
-  const content = current
-    ? appendSectionItem(current.content, "Worklog", text)
-    : newWorklogRecord(date, text);
+  const content = next(current?.content);
   assertNoteSize(content);
   const mutation = validateMutation(
     await provider.write({ path, content, expectedRevision: current?.revision ?? null }, signal),
     path,
   );
-  return result(`Recorded Worklog item in ${path}`, {
-    action: params.action,
-    collection: "worklog",
+  return result(`Appended to ${path}`, {
+    action: "append",
     path,
     revision: mutation.revision,
   });
 }
 
-async function wikiReadAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const target = wikiTarget(params.target);
-  if (target.kind === "file") {
-    return readDocumentAction(provider, params, target.path, signal, "wiki");
-  }
-  const entries = await listComplete(provider, target.path, signal);
-  const children = wikiChildren(entries, target.target);
-  const scope = target.target || "/";
-  const cursor = decodeCursor(params.cursor, "wiki", scope);
-  const offset =
-    cursor.location === undefined
-      ? cursor.offset
-      : children.findIndex((child) => wikiChildCursorKey(child) === cursor.location);
-  if (offset < 0) throw invalidCollectionCursor();
-  const envelope = page(children, params.limit ?? DEFAULT_COLLECTION_LIMIT, offset, (next) =>
-    encodeCursor("wiki", scope, 0, wikiChildCursorKey(children[next])),
+async function writeAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
+  const path = requirePath(params);
+  const content = params.content ?? "";
+  const revision = params.revision ?? null;
+  assertNoteSize(content);
+  if (revision !== null) validateRevision(revision, "request");
+  const mutation = validateMutation(
+    await provider.write({ path, content, expectedRevision: revision }, signal),
+    path,
   );
-  return result(collectionText("Wiki", envelope), {
-    action: params.action,
-    collection: "wiki",
-    items: envelope.items,
-    nextCursor: envelope.nextCursor,
+  return result(`Wrote ${mutation.path}`, {
+    action: "write",
+    path: mutation.path,
+    revision: mutation.revision,
   });
 }
 
-async function wikiWriteAction(
-  provider: NotesProvider,
-  params: CollectionParams<"wiki", "write">,
-  signal?: AbortSignal,
-) {
-  const target = wikiTarget(params.target);
-  if (target.kind !== "file") throw new Error("notes wiki write requires a Markdown file target");
-  return writeDocumentAction(provider, params, target.path, signal, "wiki");
+async function editAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
+  const notePath = requirePath(params);
+  if (!params.edits || params.edits.length === 0) throw new Error("notes edit requires edits");
+  const revision = requireExistingRevision(params);
+  const note = validateDocument(await provider.read(notePath, signal), notePath);
+  if (note.revision !== revision) throw conflict(notePath);
+  const mutation = validateMutation(
+    await provider.write(
+      {
+        path: notePath,
+        content: applyExactEdits(note.content, params.edits),
+        expectedRevision: revision,
+      },
+      signal,
+    ),
+    notePath,
+  );
+  return result(`Edited ${mutation.path}`, {
+    action: "edit",
+    path: mutation.path,
+    revision: mutation.revision,
+  });
 }
 
-async function canonicalPaths(
-  provider: NotesProvider,
-  prefix: string,
-  dateFromPath: (path: string) => string | undefined,
-  order: "newest" | "chronological",
-  signal?: AbortSignal,
-): Promise<string[]> {
-  const entries = await listComplete(provider, prefix, signal);
-  const paths = entries
-    .filter((entry) => dateFromPath(entry.path) !== undefined)
-    .map((entry) => entry.path);
-  paths.sort((left, right) => left.localeCompare(right));
-  if (order === "newest") paths.reverse();
-  return paths;
+async function deleteAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
+  const notePath = requirePath(params);
+  const mutation = validateMutation(
+    await provider.delete(
+      { path: notePath, expectedRevision: requireExistingRevision(params) },
+      signal,
+    ),
+    notePath,
+  );
+  return result(`Deleted ${mutation.path}`, { action: "delete", path: mutation.path });
+}
+
+async function searchAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
+  const query = requireSearchQuery(params);
+  const limit = Math.min(params.limit ?? MAX_SEARCH_RESULTS, MAX_SEARCH_RESULTS);
+  const candidates = validateSearchResults(await provider.search({ query, limit }, signal));
+  const results = candidates.slice(0, limit);
+  return result(formatSearch(results), {
+    action: "search",
+    results,
+    ...(candidates.length > limit ? { truncated: true } : {}),
+  });
 }
 
 async function listComplete(provider: NotesProvider, prefix: string, signal?: AbortSignal) {
@@ -993,14 +530,14 @@ async function listComplete(provider: NotesProvider, prefix: string, signal?: Ab
     if (pages > MAX_PROVIDER_LIST_PAGES) {
       throw new NotesProviderError({
         code: "resource-limit",
-        message: `Collection inventory exceeds ${MAX_PROVIDER_LIST_PAGES} provider pages.`,
+        message: `Folder inventory exceeds ${MAX_PROVIDER_LIST_PAGES} provider pages.`,
       });
     }
     const pageLimit = Math.min(1_000, MAX_NOTE_COUNT - entries.length);
     if (pageLimit === 0) {
       throw new NotesProviderError({
         code: "resource-limit",
-        message: `Collection inventory exceeds ${MAX_NOTE_COUNT} notes.`,
+        message: `Folder inventory exceeds ${MAX_NOTE_COUNT} notes.`,
       });
     }
     const listed = validateListResult(
@@ -1038,182 +575,18 @@ async function readOptionalDocument(
   }
 }
 
-function requireItemText(text: string, operation: string): string {
-  if (text.trim() === "") throw new Error(`${operation} requires text`);
-  return text;
-}
-
-function wikiChildCursorKey(child: { readonly kind: string; readonly target: string }): string {
-  return `${child.kind}:${child.target}`;
-}
-
 function invalidCollectionCursor(): NotesProviderError {
   return new NotesProviderError({
     code: "invalid-path",
-    message: "Notes continuation cursor no longer matches the collection inventory.",
+    message: "Notes continuation cursor no longer matches the folder contents.",
   });
 }
 
-function collectionText(
-  label: string,
-  envelope: { readonly items: readonly unknown[]; readonly nextCursor?: string },
-): string {
-  return `${label} results:\n${JSON.stringify(envelope, null, 2)}`;
-}
-
-async function indexAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const index = validateIndex(await provider.index(signal));
-  return result(index.text, { action: params.action, notes: index.entries });
-}
-
-async function listAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const prefix = params.prefix === undefined ? undefined : normalizePrefix(params.prefix);
-  const limit = params.limit ?? MAX_DETAIL_ITEMS;
-  const listed = validateListResult(
-    await provider.list(
-      { prefix, limit, ...(params.cursor === undefined ? {} : { cursor: params.cursor }) },
-      signal,
-    ),
-    limit,
-  );
-  return result(formatList(listed.entries, prefix, listed.nextCursor), {
-    action: params.action,
-    notes: listed.entries,
-    nextCursor: listed.nextCursor,
-    ...(listed.nextCursor === undefined ? {} : { truncated: true }),
-  });
-}
-
-async function readAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  return readDocumentAction(provider, params, requirePath(params), signal);
-}
-
-async function readDocumentAction(
-  provider: NotesProvider,
-  params: NotesParams,
-  path: string,
-  signal?: AbortSignal,
-  collection?: DocumentCollection,
-) {
-  const note = await provider.read(path, signal);
-  return documentResult(params, note, path, collection);
-}
-
-async function searchAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const query = requireSearchQuery(params);
-  const limit = Math.min(params.limit ?? MAX_SEARCH_RESULTS, MAX_SEARCH_RESULTS);
-  const candidates = validateSearchResults(await provider.search({ query, limit }, signal));
-  const results = candidates.slice(0, limit);
-  return result(formatSearch(results), {
-    action: params.action,
-    results,
-    ...(candidates.length > limit ? { truncated: true } : {}),
-  });
-}
-
-async function resolveAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  if (provider.resolve === undefined) {
-    throw new NotesProviderError({
-      code: "unsupported-reference",
-      message: "The configured notes provider does not support references.",
-    });
-  }
-  const note = await provider.resolve(requireReference(params), signal);
-  return documentResult(params, note);
-}
-
-function documentResult(
-  params: NotesParams,
-  candidate: NoteDocument,
-  expectedPath?: string,
-  collection?: DocumentCollection,
-) {
-  const note = validateDocument(candidate, expectedPath);
-  return result(formatDocument(note.path, note.revision, note.content), {
-    action: params.action,
-    ...(collection === undefined ? {} : { collection }),
-    path: note.path,
-    revision: note.revision,
-  });
-}
-
-async function writeAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const path = requirePath(params);
-  const { content, revision } = params;
-  if (content === undefined) throw new Error("notes write requires content");
-  if (revision === undefined)
-    throw new Error("notes write requires revision; use null only when creating a note");
-  return writeDocumentAction(provider, { content, revision }, path, signal);
-}
-
-async function writeDocumentAction(
-  provider: NotesProvider,
-  { content, revision }: { content: string; revision: string | null },
-  path: string,
-  signal?: AbortSignal,
-  collection?: DocumentCollection,
-) {
-  assertNoteSize(content);
-  if (revision !== null) validateRevision(revision, "request");
-  const mutation = validateMutation(
-    await provider.write({ path, content, expectedRevision: revision }, signal),
-    path,
-  );
-  return result(`Wrote ${mutation.path}`, {
-    action: "write",
-    ...(collection === undefined ? {} : { collection }),
-    path: mutation.path,
-    revision: mutation.revision,
-  });
-}
-
-async function editAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const notePath = requirePath(params);
-  if ((!params.edits || params.edits.length === 0) && params.append === undefined) {
-    throw new Error("notes edit requires edits or append");
-  }
-  const revision = requireExistingRevision(params);
-  const note = validateDocument(await provider.read(notePath, signal), notePath);
-  if (note.revision !== revision) throw conflict(notePath);
-  const mutation = validateMutation(
-    await provider.write(
-      {
-        path: notePath,
-        content: applyExactEdits(note.content, params.edits ?? [], params.append),
-        expectedRevision: revision,
-      },
-      signal,
-    ),
-    notePath,
-  );
-  return result(`Edited ${mutation.path}`, {
-    action: params.action,
-    path: mutation.path,
-    revision: mutation.revision,
-  });
-}
-
-async function deleteAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
-  const notePath = requirePath(params);
-  const mutation = validateMutation(
-    await provider.delete(
-      { path: notePath, expectedRevision: requireExistingRevision(params) },
-      signal,
-    ),
-    notePath,
-  );
-  return result(`Deleted ${mutation.path}`, { action: params.action, path: mutation.path });
-}
-
-export function applyExactEdits(
-  original: string,
-  edits: readonly ExactEdit[],
-  append?: string,
-): string {
+export function applyExactEdits(original: string, edits: readonly ExactEdit[]): string {
   assertNoteSize(original);
   const payloadBytes = edits.reduce(
     (total, edit) => total + Buffer.byteLength(edit.oldText) + Buffer.byteLength(edit.newText),
-    Buffer.byteLength(append ?? ""),
+    0,
   );
   if (payloadBytes > MAX_NOTE_BYTES) throw noteSizeError("Exact-edit payload");
   let next = original;
@@ -1245,23 +618,12 @@ export function applyExactEdits(
     next = `${next.slice(0, first)}${edit.newText}${next.slice(first + edit.oldText.length)}`;
     nextBytes = replacementBytes;
   }
-  if (append === undefined) return next;
-  if (nextBytes + Buffer.byteLength(append) > MAX_NOTE_BYTES) throw noteSizeError("Edited note");
-  return next + append;
+  return next;
 }
 
 function requirePath(params: NotesParams): string {
   if (!params.path) throw new Error(`notes ${params.action} requires path`);
   return normalizeStorePath(params.path, true, true);
-}
-
-function normalizePrefix(prefix: string): string {
-  const stripped = (prefix.startsWith("@") ? prefix.slice(1) : prefix).replaceAll("\\", "/");
-  if (stripped.startsWith("@")) {
-    throw new NotesProviderError({ code: "invalid-path", message: `Invalid note path: ${prefix}` });
-  }
-  if (stripped === "" || stripped === "." || stripped === "./") return "";
-  return normalizeStorePath(prefix, false, true);
 }
 
 function normalizeStorePath(
@@ -1343,14 +705,6 @@ function requireSearchQuery(params: NotesParams): string {
   return params.query;
 }
 
-function requireReference(params: NotesParams): string {
-  if (!params.reference) throw new Error("notes resolve requires reference");
-  if (params.reference.length > 256 || /[\x00-\x1f\x7f]/.test(params.reference)) {
-    throw new NotesProviderError({ code: "invalid-path", message: "Invalid note reference." });
-  }
-  return params.reference;
-}
-
 function assertNoteSize(content: string): void {
   if (Buffer.byteLength(content) > MAX_NOTE_BYTES) throw noteSizeError("Note content");
 }
@@ -1382,23 +736,6 @@ function validateDocument(note: NoteDocument, expectedPath?: string): NoteDocume
   assertNoteSize(note.content);
   const metadata = validateOptionalMetadata(note);
   return { path, content: note.content, revision: note.revision, ...metadata };
-}
-
-function validateIndex(index: NotesIndex): NotesIndex {
-  if (!isRecord(index) || typeof index.text !== "string") {
-    throw providerContractError("Notes provider returned an invalid index.");
-  }
-  if (Buffer.byteLength(index.text) > MAX_INDEX_BYTES) {
-    throw providerContractError("Notes provider returned an oversized index.");
-  }
-  if (
-    index.entries !== undefined &&
-    (!Array.isArray(index.entries) || index.entries.length > MAX_INDEX_ENTRIES)
-  ) {
-    throw providerContractError("Notes provider returned too many index entries.");
-  }
-  const entries = index.entries === undefined ? undefined : validateEntries(index.entries);
-  return { text: index.text, ...(entries === undefined ? {} : { entries }) };
 }
 
 function validateListResult(result: unknown, limit: number): NotesListResult {
@@ -1599,15 +936,6 @@ function result(text: string, details: NotesToolDetails) {
 
 function formatDocument(path: string, revision: string, content: string): string {
   return `[Note path=${JSON.stringify(path)} revision=${JSON.stringify(revision)}]\n${content}`;
-}
-
-function formatList(notes: readonly NoteEntry[], prefix?: string, nextCursor?: string): string {
-  const header = `Found ${notes.length} note(s)${prefix ? ` under ${prefix}` : ""}:`;
-  return [
-    header,
-    ...notes.map((note) => `- ${note.path}${note.size === undefined ? "" : ` (${note.size}B)`}`),
-    ...(nextCursor === undefined ? [] : [`Continuation cursor: ${nextCursor}`]),
-  ].join("\n");
 }
 
 function formatSearch(results: readonly NoteSearchResult[]): string {

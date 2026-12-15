@@ -41,7 +41,6 @@ function provider(): NotesProvider {
   };
   return {
     id: "injected",
-    index: unexpected,
     list: unexpected,
     read: vi.fn(unexpected),
     search: unexpected,

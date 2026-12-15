@@ -33,13 +33,11 @@ describe("Obsidian notes provider", () => {
       "ignored.txt": "search target",
     });
 
-    const index = await provider.index();
     const projects = paginated(await provider.list({ prefix: "projects", limit: 1 }));
     const results = await provider.search({ query: "search target", limit: 1 });
 
-    expect(index.text).toContain("projects(1)");
-    expect(index.text).toContain("knowledge(1)");
-    expect(index.text).not.toContain(".obsidian");
+    const all = paginated(await provider.list({}));
+    expect(all.entries.map((note) => note.path)).toEqual(["knowledge/day.md", "projects/topic.md"]);
     expect(projects.entries.map((note) => note.path)).toEqual(["projects/topic.md"]);
     expect(results).toHaveLength(1);
   });

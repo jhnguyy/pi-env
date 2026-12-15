@@ -5,11 +5,9 @@ import { registerNotesProvider, resolveNotesProvider } from "../provider-registr
 function provider(id: string): NotesProvider {
   return {
     id,
-    index: async () => ({ text: "Store conventions" }),
     list: async () => ({ entries: [] }),
     read: async (path) => ({ path, content: "", revision: "revision" }),
     search: async () => [],
-    resolve: async () => ({ path: "today.md", content: "", revision: "revision" }),
     write: async (request) => ({ path: request.path, revision: "next" }),
     delete: async (request) => ({ path: request.path }),
   };

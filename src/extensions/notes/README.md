@@ -25,42 +25,20 @@ An external extension can register a provider such as `notes-assistant`, then se
 
 Put machine-wide configuration in `~/.pi/agent/settings.json`. A trusted project can override it through `.pi/settings.json`.
 
-## Collection behavior
+## Tool behavior
 
-Pi-env owns four portable collections. Providers remain storage-neutral and own storage, transport, credentials, revisions, conflicts, and commit behavior.
+The `notes` tool addresses notes by path. Its description owns the call shapes the model sees; this section covers behavior the description leaves out.
 
-- Inbox contains unclassified captures.
-- Projects contain active plans, owners, status, next actions, and linked tickets.
-- Wiki contains maintained knowledge.
-- Worklog contains completed outcomes.
+Four folders carry conventions: `inbox/` holds unclassified captures, `projects/` active plans, `wiki/` maintained knowledge, and `records/` the worklog of completed outcomes.
 
-### Inbox
+Reading a folder lists its immediate child folders, with note counts, and files. Two paths read structured items instead:
 
-Inbox notes use `inbox/YYYYMMDD.md`. An Inbox read without a date returns the earliest nonblank item. A dated read returns Notes and Follow-ups from that date. Results include Follow-up checked state. Reads never mutate note content.
+- `inbox` returns Notes and Follow-ups from `inbox/YYYYMMDD.md` files, oldest first, with each Follow-up's checked state.
+- `records`, `records/YYYY`, and `records/YYYY/MM` return `## Worklog` bullets from `records/YYYY/MM/DD.md` files, newest date first.
 
-An Inbox write records one Note or unchecked Follow-up for the Pi process system-local date. It creates the daily note or exact level-two section when needed and preserves unrelated content.
+Other folders under `inbox/` and `records/` list normally. Reads never mutate notes. Listings and item reads are bounded; a returned cursor continues only the same path.
 
-### Projects
-
-Project targets are Markdown paths relative to `projects/`. A list returns project documents. A read returns one project document and its revision. Project writes require a null revision for explicit creation or the revision returned by a prior read for update.
-
-Keep only active project state in this collection. Each project document records its plan, owners, status, next actions, and linked tickets. Move completed outcomes to Worklog and maintained knowledge to Wiki.
-
-### Wiki
-
-Wiki targets are relative to `wiki/`. A read without a target lists immediate root children. A folder target lists immediate child folders and Markdown files. A Markdown file target returns its content and revision. Wiki writes require a null revision for explicit creation or the revision returned by a prior read for update.
-
-### Worklog
-
-Worklog items are brief completed-work bullets under `## Worklog` in `records/YYYY/MM/DD.md`. Recording always uses the Pi process system-local date. Reads support today, an exact ISO date, an inclusive `start..end` range, or `all`. They default to newest-date-first order and can request chronological order.
-
-All collection list results are bounded. A returned opaque cursor continues the same selection. Do not reuse a cursor with a different collection, selector, target, or order.
-
-## Store compatibility
-
-Omit `collection` or select `store` to use the provider-neutral `index`, `list`, `read`, `search`, `resolve`, `write`, `edit`, and `delete` operations. These catchall actions remain available for orientation, global search, notes outside the core collections, and bounded maintenance or migration work. Use collection actions for new Inbox, Projects, Wiki, and Worklog writes.
-
-Each provider supplies a bounded index response for store-specific orientation. Use list as the authoritative inventory when working outside the core collections.
+Appending to `inbox` or `records` adds one item under the matching section of the note for the Pi process's system-local date. It creates the note or section when needed and preserves unrelated content. Appending to a file adds text at its end, creating the file if it is missing.
 
 ## Shared provider contract
 
@@ -68,7 +46,7 @@ Every provider implements the Promise-based interface in `domain.ts`. List resul
 
 `provider-registry.ts` owns the process-wide provider registry. It uses `Symbol.for("@pi-env/notes-providers")` so separate extension bundles share registrations. Providers in the same package can call `registerNotesProvider`. Independently bundled providers can emit `notes:provider:register` with `{ provider }` and respond to `notes:provider:discover`. The discovery handshake supports either extension load order without a runtime package import. The selected provider is resolved when each tool call starts.
 
-The required provider operations are bounded index, list, read, search, guarded write, and guarded delete. A provider can also implement reference resolution. The tool owns portable collection behavior, path validation, formatting, exact edits, revision preconditions, provider-result validation, and output limits. Providers own storage or transport, cancellation, mutation serialization, and commit-boundary conflict checks.
+The required provider operations are bounded list, read, search, guarded write, and guarded delete. The tool owns folder conventions, path validation, formatting, exact edits, revision preconditions, provider-result validation, and output limits. Providers own storage or transport, cancellation, mutation serialization, and commit-boundary conflict checks.
 
 Reads return a revision. Creating a note requires a null revision precondition. Replacing, editing, or deleting a note requires the revision returned by read. The tool applies exact edits before a revision-guarded write. Exact edits fail without changing the note when text is absent or occurs more than once.
 
@@ -78,4 +56,4 @@ The Obsidian provider exposes Markdown files only. It excludes hidden directorie
 
 The vault must be on a trusted local filesystem. Mutations serialize on the canonical target. The provider checks file identity and content immediately before replace or delete. Creation uses an atomic hard link and cannot replace an existing path. Standard filesystem APIs cannot make revision comparison plus replacement atomic against an independent writer. An external writer can still change a path after the final check.
 
-Cancellation prevents work before the rename, link, or delete commit point. A mutation can complete after cancellation reaches that commit point. Replacement preserves the POSIX owner, group, permission bits, and special mode bits. It does not promise to preserve ACLs or extended attributes. The provider bounds note size, query size, result count, index orientation, and vault inventory.
+Cancellation prevents work before the rename, link, or delete commit point. A mutation can complete after cancellation reaches that commit point. Replacement preserves the POSIX owner, group, permission bits, and special mode bits. It does not promise to preserve ACLs or extended attributes. The provider bounds note size, query size, result count, and vault inventory.

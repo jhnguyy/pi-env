@@ -84,10 +84,9 @@ function harness() {
   return testHarness;
 }
 
-function externalProvider(id: string, indexText: string): NotesProvider {
+function externalProvider(id: string): NotesProvider {
   return {
     id,
-    index: async () => ({ text: indexText }),
     list: async () => ({ entries: [] }),
     read: async (notePath) => ({ path: notePath, content: "", revision: "revision" }),
     search: async () => [],
@@ -114,23 +113,21 @@ describe("notes extension", () => {
     );
     const tool = testHarness.tools[0];
     await expect(
-      tool.execute("call", { action: "list" }, undefined, undefined, { cwd: "/repo" }),
+      tool.execute("call", { action: "read" }, undefined, undefined, { cwd: "/repo" }),
     ).rejects.toThrow("not registered");
     const external: NotesProvider = {
       id: "notes-assistant",
-      index: async () => ({ text: "Remote store conventions" }),
       list: async () => [{ path: "remote/notes.md" }],
       read: async (notePath) => ({ path: notePath, content: "", revision: "revision" }),
       search: async () => [],
-      resolve: async () => ({ path: "today.md", content: "", revision: "revision" }),
       write: async (request) => ({ path: request.path, revision: "next" }),
       delete: async (request) => ({ path: request.path }),
     };
     testHarness.pi.events.emit(NotesProviderEvent.Register, { provider: external });
     await expect(
-      tool.execute("call", { action: "list" }, undefined, undefined, { cwd: "/repo" }),
+      tool.execute("call", { action: "read" }, undefined, undefined, { cwd: "/repo" }),
     ).resolves.toMatchObject({
-      details: { notes: [{ path: "remote/notes.md" }] },
+      details: { items: [{ kind: "folder", path: "remote/", notes: 1 }] },
     });
   });
 
@@ -138,7 +135,6 @@ describe("notes extension", () => {
     const testHarness = harness();
     const external: NotesProvider = {
       id: "notes-assistant",
-      index: async () => ({ text: "Remote store conventions" }),
       list: async () => ({ entries: [] }),
       read: async (notePath) => ({ path: notePath, content: "", revision: "revision" }),
       search: async () => [],
@@ -156,12 +152,10 @@ describe("notes extension", () => {
     );
 
     await expect(
-      testHarness.tools[0].execute("call", { action: "index" }, undefined, undefined, {
+      testHarness.tools[0].execute("call", { action: "read" }, undefined, undefined, {
         cwd: "/repo",
       }),
-    ).resolves.toMatchObject({
-      content: [{ text: "Remote store conventions" }],
-    });
+    ).resolves.toMatchObject({ details: { items: [] } });
   });
   it("replaces reloaded event providers and removes the bridge on shutdown", async () => {
     const testHarness = harness();
@@ -170,8 +164,8 @@ describe("notes extension", () => {
       "/repo",
       settingsEnv({ notes: { provider: "notes-assistant" } }),
     );
-    const first = externalProvider("notes-assistant", "first");
-    const second = externalProvider("notes-assistant", "second");
+    const first = externalProvider("notes-assistant");
+    const second = externalProvider("notes-assistant");
 
     expect(() => testHarness.pi.events.emit(NotesProviderEvent.Register, {})).not.toThrow();
     testHarness.pi.events.emit(NotesProviderEvent.Register, { provider: first });
@@ -201,11 +195,9 @@ describe("notes extension", () => {
     expect(testHarness.tools).toHaveLength(1);
     expect(testHarness.tools[0].name).toBe("notes");
     await expect(
-      testHarness.tools[0].execute("call", { action: "index" }, undefined, undefined, {
+      testHarness.tools[0].execute("call", { action: "read" }, undefined, undefined, {
         cwd: "/repo",
       }),
-    ).resolves.toMatchObject({
-      content: [{ text: expect.stringContaining("provider:obsidian") }],
-    });
+    ).resolves.toMatchObject({ content: [{ text: expect.stringContaining("Top level") }] });
   });
 });

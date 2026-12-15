@@ -50,12 +50,11 @@ function validateProvider(provider: unknown): asserts provider is NotesProvider 
     });
   }
   const candidate = provider as Record<string, unknown>;
-  const methods = ["index", "list", "read", "search", "write", "delete"] as const;
+  const methods = ["list", "read", "search", "write", "delete"] as const;
   if (
     typeof candidate.id !== "string" ||
     candidate.id.length === 0 ||
-    methods.some((method) => typeof candidate[method] !== "function") ||
-    (candidate.resolve !== undefined && typeof candidate.resolve !== "function")
+    methods.some((method) => typeof candidate[method] !== "function")
   ) {
     throw new NotesProviderError({
       code: "invalid-provider",
