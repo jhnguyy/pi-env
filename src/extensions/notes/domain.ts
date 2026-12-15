@@ -100,3 +100,16 @@ export class NotesProviderError extends Data.TaggedError("NotesProviderError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
+
+/** Match by tag: separately bundled entry points each carry their own error class. */
+export function isNotesProviderError(
+  cause: unknown,
+  code?: NotesProviderErrorCode,
+): cause is NotesProviderError {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    (cause as { readonly _tag?: unknown })._tag === "NotesProviderError" &&
+    (code === undefined || (cause as { readonly code?: unknown }).code === code)
+  );
+}

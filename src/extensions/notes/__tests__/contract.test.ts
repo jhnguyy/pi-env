@@ -161,6 +161,81 @@ describe("notes tool contract", () => {
     );
   });
 
+  it("lists inbox and records files when the path has a trailing slash", async () => {
+    const { provider: store } = await vaultFixture({
+      "records/2026/09/01.md": "## Worklog\n\n- shipped\n",
+      "records/design.md": "# Design",
+      "inbox/20260901.md": "## Notes\n\n- capture\n",
+    });
+    const contract = createNotesContract(store);
+
+    const top = await run(contract, { action: "read" });
+    expect(top.details.items).toContainEqual({ kind: "folder", path: "records/", notes: 2 });
+    const records = await run(contract, { action: "read", path: "records/" });
+    expect(records.details.items).toEqual([
+      { kind: "folder", path: "records/2026/", notes: 1 },
+      expect.objectContaining({ kind: "file", path: "records/design.md" }),
+    ]);
+    const inbox = await run(contract, { action: "read", path: "inbox/" });
+    expect(inbox.details.items).toEqual([
+      expect.objectContaining({ kind: "file", path: "inbox/20260901.md" }),
+    ]);
+  });
+
+  it("rejects an item cursor after its daily note changes", async () => {
+    const { provider: store } = await vaultFixture({
+      "inbox/20260901.md": "## Notes\n\n- A\n- B\n",
+    });
+    const contract = createNotesContract(store);
+
+    const first = await run(contract, { action: "read", path: "inbox", limit: 1 });
+    expect(first.details.items).toEqual([expect.objectContaining({ text: "A" })]);
+    const { revision } = await store.read("inbox/20260901.md");
+    await run(contract, {
+      action: "edit",
+      path: "inbox/20260901.md",
+      revision,
+      edits: [{ oldText: "- A\n", newText: "" }],
+    });
+    await expect(
+      run(contract, { action: "read", path: "inbox", cursor: first.details.nextCursor }),
+    ).rejects.toMatchObject({ code: "conflict" });
+  });
+
+  it("previews an oversized item and keeps the cursor visible after CLI truncation", async () => {
+    const nested = Array.from({ length: 2_010 }, (_, index) => `  - detail ${index}`).join("\n");
+    const { provider: store } = await vaultFixture({
+      "inbox/20260901.md": `## Notes\n\n- ${"x".repeat(33_000)}\n- huge\n${nested}\n- small\n`,
+    });
+    const domain = createNotesContract(store);
+
+    const first = await run(domain, { action: "read", path: "inbox" });
+    expect(first.details.items).toEqual([
+      expect.objectContaining({ truncated: true, sourcePath: "inbox/20260901.md" }),
+      expect.objectContaining({ text: "huge", truncated: true, nestedDetails: [] }),
+      expect.objectContaining({ text: "small" }),
+    ]);
+
+    const cli = CodingAgent.createCodingAgentNotesContract(store);
+    const page = await cli.execute({ action: "read", path: "inbox", limit: 1 }, { cwd: "/repo" });
+    expect(page.details.nextCursor).toEqual(expect.any(String));
+    expect(page.content[0]?.text).toContain(`pass cursor ${page.details.nextCursor}`);
+  });
+
+  it("rejects a dated append too large to read back as one item", async () => {
+    const { provider: store, vault } = await vaultFixture();
+    const contract = createNotesContract(store, { now: () => new Date(2026, 8, 12) });
+
+    for (const target of ["inbox", "records"]) {
+      await expect(
+        run(contract, { action: "append", path: target, text: "x".repeat(33_000) }),
+      ).rejects.toMatchObject({ code: "resource-limit" });
+    }
+    await expect(stat(path.join(vault, "inbox/20260912.md"))).rejects.toMatchObject({
+      code: "ENOENT",
+    });
+  });
+
   it("reads Worklog items newest first within the selected year or month", async () => {
     const { provider: store } = await vaultFixture({
       "records/2026/08/31.md": "## Worklog\n\n- august\n",
@@ -228,21 +303,22 @@ describe("notes tool contract", () => {
   });
 
   it("continues before structured item details exceed their byte budget", async () => {
-    const firstText = "a".repeat(20_000);
-    const secondText = "b".repeat(20_000);
+    const texts = ["a", "b", "c", "d", "e"].map((letter) => letter.repeat(7_000));
     const { provider: store } = await vaultFixture({
-      "records/2026/09/01.md": `## Worklog\n\n- ${firstText}\n- ${secondText}\n`,
+      "records/2026/09/01.md": `## Worklog\n\n${texts.map((text) => `- ${text}`).join("\n")}\n`,
     });
     const contract = createNotesContract(store);
 
     const first = await run(contract, { action: "read", path: "records/2026" });
-    expect(first.details.items).toEqual([expect.objectContaining({ text: firstText })]);
+    expect(first.details.items).toEqual(
+      texts.slice(0, 4).map((text) => expect.objectContaining({ text })),
+    );
     const second = await run(contract, {
       action: "read",
       path: "records/2026",
       cursor: first.details.nextCursor,
     });
-    expect(second.content).toEqual([{ type: "text", text: expect.stringContaining(secondText) }]);
+    expect(second.content).toEqual([{ type: "text", text: expect.stringContaining(texts[4]) }]);
   });
 
   it("appends dated Inbox and Worklog items for the process-local date", async () => {

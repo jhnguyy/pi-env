@@ -35,6 +35,7 @@ import {
   MAX_SEARCH_QUERY_LENGTH,
   MAX_SEARCH_RESULTS,
   NotesProviderError,
+  isNotesProviderError,
   type ExactEdit,
   type NoteDocument,
   type NoteEntry,
@@ -46,6 +47,11 @@ import {
 
 const MAX_COLLECTION_DOCUMENTS_PER_READ = 32;
 const MAX_PROVIDER_LIST_PAGES = 100;
+// An item read returns at least one item per page, so an item must fit in a page with room to spare.
+const MAX_ITEM_BYTES = MAX_COLLECTION_RESULT_BYTES / 4;
+const ITEM_PREVIEW_LENGTH = 1_000;
+// JSON escaping can double the text, so dated items stay within MAX_ITEM_BYTES once read back.
+const MAX_ITEM_TEXT_BYTES = MAX_ITEM_BYTES / 2;
 export const NOTES_ACTIONS = ["read", "write", "edit", "append", "delete", "search"] as const;
 type NotesAction = (typeof NOTES_ACTIONS)[number];
 
@@ -90,7 +96,7 @@ export const NOTES_PARAMETERS = Type.Object(
 export const NOTES_DESCRIPTION = [
   "Your notes, as Markdown files addressed by path: inbox/ unsorted captures, projects/ active plans, wiki/ maintained knowledge, records/ the worklog of completed outcomes.",
   "read: omit path for the top level; a folder lists its contents; a file returns its content and revision.",
-  "Reading inbox returns captured items oldest first; reading records, records/YYYY, or records/YYYY/MM returns worklog items newest first.",
+  "Reading inbox returns captured items oldest first; reading records, records/YYYY, or records/YYYY/MM returns worklog items newest first. Add a trailing slash to list their files instead.",
   "append: add text to the end of a file. Appending to inbox (kind note or followup) or records adds a dated item for today.",
   "write, edit, delete: pass the revision from read, or null to create a file with write.",
   "search: find notes by query.",
@@ -208,8 +214,11 @@ function readTarget(input: string | undefined): ReadTarget {
   if (!trimmed.endsWith("/") && isMarkdownPath(trimmed, normalized)) {
     return { kind: "file", path: normalized };
   }
-  if (normalized === "inbox") return { kind: "inbox" };
-  if (RECORDS_VIEW.test(normalized)) return { kind: "records", scope: normalized };
+  // A trailing slash, as in the paths folder listings return, lists files instead of items.
+  if (!trimmed.endsWith("/")) {
+    if (normalized === "inbox") return { kind: "inbox" };
+    if (RECORDS_VIEW.test(normalized)) return { kind: "records", scope: normalized };
+  }
   return { kind: "folder", path: normalized };
 }
 
@@ -284,7 +293,7 @@ async function folderAction(
       : `- ${child.path}${child.size === undefined ? "" : ` (${child.size}B)`}`,
   );
   const header = `${folder || "Top level"}: ${children.length} entries`;
-  return result([header, ...lines, ...continuation(envelope.nextCursor)].join("\n"), {
+  return result([header, ...continuation(envelope.nextCursor), ...lines].join("\n"), {
     action: "read",
     ...(folder ? { path: folder } : {}),
     items: envelope.items,
@@ -298,10 +307,11 @@ function itemsResult(
   envelope: { readonly items: readonly unknown[]; readonly nextCursor?: string },
 ) {
   return result(
+    // Keep the cursor ahead of the items, and one item per line, so output truncation cannot hide it.
     [
-      `${label}:`,
-      JSON.stringify(envelope.items, null, 2),
+      `${label}: ${envelope.items.length}`,
       ...continuation(envelope.nextCursor),
+      ...envelope.items.map((item) => JSON.stringify(item)),
     ].join("\n"),
     { action: "read", path, items: envelope.items, nextCursor: envelope.nextCursor },
   );
@@ -348,17 +358,25 @@ async function collectItemsPage(
       break;
     }
     scanned += 1;
-    const pathItems = await itemsFromPath(provider, collection, path, signal);
+    const document = await itemsFromPath(provider, collection, path, signal);
+    const resuming = path === cursor.location;
+    // Resuming inside a document that changed would skip or repeat items.
+    if (resuming && cursor.revision !== undefined && cursor.revision !== document.revision) {
+      throw new NotesProviderError({
+        code: "conflict",
+        message: `${path} changed since the previous page; read ${scope} again from the start.`,
+      });
+    }
     const batch = takeItems(
-      pathItems,
-      path === cursor.location ? cursor.offset : 0,
+      document.items,
+      resuming ? cursor.offset : 0,
       limit - items.length,
       MAX_COLLECTION_RESULT_BYTES - itemBytes,
     );
     items.push(...batch.items);
     itemBytes += batch.bytes;
     if (batch.nextIndex !== undefined) {
-      nextCursor = encodeCursor(collection, scope, batch.nextIndex, path);
+      nextCursor = encodeCursor(collection, scope, batch.nextIndex, path, document.revision);
       break;
     }
   }
@@ -371,36 +389,48 @@ async function itemsFromPath(
   collection: "inbox" | "records",
   path: string,
   signal?: AbortSignal,
-): Promise<readonly unknown[]> {
+): Promise<{ readonly items: readonly NoteItem[]; readonly revision?: string }> {
   const date = collection === "inbox" ? inboxDateFromPath(path) : recordDateFromPath(path);
-  if (date === undefined) return [];
+  if (date === undefined) return { items: [] };
   const note = await readOptionalDocument(provider, path, signal);
-  if (note === undefined) return [];
-  return collection === "inbox"
-    ? extractInboxItems(note.content, date, path)
-    : extractWorklogItems(note.content, date, path);
+  if (note === undefined) return { items: [] };
+  const items =
+    collection === "inbox"
+      ? extractInboxItems(note.content, date, path)
+      : extractWorklogItems(note.content, date, path);
+  return { items, revision: note.revision };
+}
+
+type NoteItem = { readonly text: string; readonly nestedDetails: readonly string[] };
+
+/** Shorten an item too large for one page; its sourcePath leads to the full text. */
+function itemPreview(item: NoteItem): NoteItem & { readonly truncated: true } {
+  const text =
+    item.text.length > ITEM_PREVIEW_LENGTH
+      ? `${item.text.slice(0, ITEM_PREVIEW_LENGTH)}…`
+      : item.text;
+  return { ...item, text, nestedDetails: [], truncated: true };
 }
 
 function takeItems(
-  values: readonly unknown[],
+  values: readonly NoteItem[],
   start: number,
   limit: number,
   byteLimit: number,
-): { readonly items: unknown[]; readonly bytes: number; readonly nextIndex?: number } {
-  const items: unknown[] = [];
+): { readonly items: NoteItem[]; readonly bytes: number; readonly nextIndex?: number } {
+  const items: NoteItem[] = [];
   let bytes = 0;
   for (let index = start; index < values.length; index += 1) {
-    const valueBytes = Buffer.byteLength(JSON.stringify(values[index]));
-    if (valueBytes > MAX_COLLECTION_RESULT_BYTES) {
-      throw new NotesProviderError({
-        code: "resource-limit",
-        message: "One item exceeds the result byte limit.",
-      });
+    let value = values[index];
+    let valueBytes = Buffer.byteLength(JSON.stringify(value));
+    if (valueBytes > MAX_ITEM_BYTES) {
+      value = itemPreview(value);
+      valueBytes = Buffer.byteLength(JSON.stringify(value));
     }
     if (items.length === limit || bytes + valueBytes > byteLimit) {
       return { items, bytes, nextIndex: index };
     }
-    items.push(values[index]);
+    items.push(value);
     bytes += valueBytes;
   }
   return { items, bytes };
@@ -414,33 +444,7 @@ async function appendAction(
 ) {
   const text = params.text ?? "";
   if (text.trim() === "") throw new Error("notes append requires nonblank text");
-  const target = (params.path ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
-  if (params.kind !== undefined && target !== "inbox") {
-    throw new Error("notes append takes kind only for inbox");
-  }
-  const date = localDate(now());
-  let path: string;
-  let next: (current: string | undefined) => string;
-  if (target === "inbox") {
-    const kind = params.kind ?? "note";
-    path = inboxPath(date);
-    next = (current) =>
-      current === undefined
-        ? newInboxNote(kind, text)
-        : appendSectionItem(current, kind === "followup" ? "Follow-ups" : "Notes", text);
-  } else if (target === "records") {
-    path = recordPath(date);
-    next = (current) =>
-      current === undefined
-        ? newWorklogRecord(date, text)
-        : appendSectionItem(current, "Worklog", text);
-  } else {
-    path = requirePath(params);
-    next = (current) =>
-      current === undefined || current === "" || current.endsWith("\n")
-        ? `${current ?? ""}${text}`
-        : `${current}\n${text}`;
-  }
+  const { path, next } = appendPlan(params, text, localDate(now()));
   const current = await readOptionalDocument(provider, path, signal);
   const content = next(current?.content);
   assertNoteSize(content);
@@ -453,6 +457,50 @@ async function appendAction(
     path,
     revision: mutation.revision,
   });
+}
+
+interface AppendPlan {
+  readonly path: string;
+  readonly next: (current: string | undefined) => string;
+}
+
+function appendPlan(params: NotesParams, text: string, date: string): AppendPlan {
+  const target = (params.path ?? "").replaceAll("\\", "/").replace(/\/+$/, "");
+  if (params.kind !== undefined && target !== "inbox") {
+    throw new Error("notes append takes kind only for inbox");
+  }
+  if (target !== "inbox" && target !== "records") {
+    return {
+      path: requirePath(params),
+      next: (current) =>
+        current === undefined || current === "" || current.endsWith("\n")
+          ? `${current ?? ""}${text}`
+          : `${current}\n${text}`,
+    };
+  }
+  if (Buffer.byteLength(text) > MAX_ITEM_TEXT_BYTES) {
+    throw new NotesProviderError({
+      code: "resource-limit",
+      message: `A dated ${target} item is limited to ${MAX_ITEM_TEXT_BYTES} bytes; write longer text to a file and append a link to it.`,
+    });
+  }
+  if (target === "records") {
+    return {
+      path: recordPath(date),
+      next: (current) =>
+        current === undefined
+          ? newWorklogRecord(date, text)
+          : appendSectionItem(current, "Worklog", text),
+    };
+  }
+  const kind = params.kind ?? "note";
+  return {
+    path: inboxPath(date),
+    next: (current) =>
+      current === undefined
+        ? newInboxNote(kind, text)
+        : appendSectionItem(current, kind === "followup" ? "Follow-ups" : "Notes", text),
+  };
 }
 
 async function writeAction(provider: NotesProvider, params: NotesParams, signal?: AbortSignal) {
@@ -570,7 +618,7 @@ async function readOptionalDocument(
   try {
     return validateDocument(await provider.read(path, signal), path);
   } catch (cause) {
-    if (cause instanceof NotesProviderError && cause.code === "not-found") return undefined;
+    if (isNotesProviderError(cause, "not-found")) return undefined;
     throw cause;
   }
 }

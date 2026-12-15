@@ -39,11 +39,14 @@ interface CursorPayload {
   readonly scope: string;
   readonly offset: number;
   readonly location?: string;
+  readonly revision?: string;
 }
 
 export interface CursorPosition {
   readonly offset: number;
   readonly location?: string;
+  /** Revision of the location document when the cursor points inside it. */
+  readonly revision?: string;
 }
 
 const ISO_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -306,6 +309,7 @@ export function encodeCursor(
   scope: string,
   offset: number,
   location?: string,
+  revision?: string,
 ): string {
   const payload: CursorPayload = {
     v: 1,
@@ -313,6 +317,7 @@ export function encodeCursor(
     scope,
     offset,
     ...(location === undefined ? {} : { location }),
+    ...(revision === undefined ? {} : { revision }),
   };
   return Buffer.from(JSON.stringify(payload)).toString("base64url");
 }
@@ -333,17 +338,23 @@ export function decodeCursor(
       payload.scope !== scope ||
       !Number.isSafeInteger(payload.offset) ||
       (payload.offset ?? -1) < 0 ||
-      (payload.location !== undefined && typeof payload.location !== "string")
+      !optionalString(payload.location) ||
+      !optionalString(payload.revision)
     ) {
       throw new Error("mismatch");
     }
     return {
       offset: payload.offset as number,
       ...(payload.location === undefined ? {} : { location: payload.location }),
+      ...(payload.revision === undefined ? {} : { revision: payload.revision }),
     };
   } catch {
     throw invalidSelector("Invalid or mismatched notes continuation cursor.");
   }
+}
+
+function optionalString(value: unknown): boolean {
+  return value === undefined || typeof value === "string";
 }
 
 export function page<T>(
