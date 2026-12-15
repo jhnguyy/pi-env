@@ -70,28 +70,104 @@ export const NOTES_ACTIONS = [
 ] as const;
 
 export const NOTES_COLLECTIONS = ["store", "inbox", "projects", "worklog", "wiki"] as const;
+const NOTES_COLLECTION_DESCRIPTIONS = {
+  store:
+    "Catchall provider store for notes outside the core collections, orientation, global search, and bounded maintenance. Omit collection for Store.",
+  inbox:
+    "Unclassified captures. Read the earliest item or a date; write a Note or unchecked Follow-up for today.",
+  projects:
+    "Active plans, owners, status, next actions, and linked tickets. List, read, or revision-guard a document write.",
+  wiki: "Maintained current knowledge. Read a folder listing or Markdown file; revision-guard document writes.",
+  worklog:
+    "Brief completed-work outcomes. Read by date or range; record a bullet for today, not plans or session narrative.",
+} as const;
 const NOTES_STORE_ACTIONS = NOTES_ACTIONS.filter((action) => action !== "record");
 
+const collectionParameter = <Name extends keyof typeof NOTES_COLLECTION_DESCRIPTIONS>(name: Name) =>
+  Type.Literal(name, { description: NOTES_COLLECTION_DESCRIPTIONS[name] });
 const collectionLimitParameter = () =>
-  Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_COLLECTION_LIMIT }));
-const continuationCursor = () => Type.Optional(Type.String({ maxLength: MAX_LIST_CURSOR_LENGTH }));
+  Type.Optional(
+    Type.Integer({
+      minimum: 1,
+      maximum: MAX_COLLECTION_LIMIT,
+      description: `Maximum items returned per page (default ${DEFAULT_COLLECTION_LIMIT}, maximum ${MAX_COLLECTION_LIMIT}).`,
+    }),
+  );
+const continuationCursor = () =>
+  Type.Optional(
+    Type.String({
+      maxLength: MAX_LIST_CURSOR_LENGTH,
+      description:
+        "Use nextCursor from a prior page with the same collection, selector, target, and order.",
+    }),
+  );
 const revisionPrecondition = () =>
-  Type.Union([Type.String({ maxLength: MAX_REVISION_LENGTH }), Type.Null()]);
+  Type.Union([Type.String({ maxLength: MAX_REVISION_LENGTH }), Type.Null()], {
+    description:
+      "Use null only to create a new document. For an update, use the revision from a prior read; stale revisions fail.",
+  });
 
 /** Strict argument contract: one object per supported collection and action. */
 export const NOTES_VARIANTS = Type.Union([
   Type.Object(
     {
-      collection: Type.Optional(Type.Literal("store")),
-      action: Type.Enum(NOTES_STORE_ACTIONS, { type: "string" }),
-      path: Type.Optional(Type.String({ maxLength: 1_024 })),
-      prefix: Type.Optional(Type.String({ maxLength: 1_024 })),
-      query: Type.Optional(Type.String({ maxLength: MAX_SEARCH_QUERY_LENGTH })),
-      limit: Type.Optional(Type.Integer({ minimum: 1, maximum: MAX_DETAIL_ITEMS })),
-      cursor: Type.Optional(Type.String({ maxLength: MAX_LIST_CURSOR_LENGTH })),
-      reference: Type.Optional(Type.String({ maxLength: 256 })),
-      content: Type.Optional(Type.String({ maxLength: MAX_NOTE_BYTES })),
-      revision: Type.Optional(revisionPrecondition()),
+      collection: Type.Optional(collectionParameter("store")),
+      action: Type.Enum(NOTES_STORE_ACTIONS, {
+        type: "string",
+        description:
+          "Store actions: index for orientation; list for inventory; read by path; search by query across notes; resolve a provider reference (if supported); write full content; edit exact text or append; delete by path. Prefer collection actions for new writes.",
+      }),
+      path: Type.Optional(
+        Type.String({
+          maxLength: 1_024,
+          description:
+            "Store-relative Markdown path for read, write, edit, or delete. Use a path from list or search.",
+        }),
+      ),
+      prefix: Type.Optional(
+        Type.String({
+          maxLength: 1_024,
+          description: "Optional Store list path prefix. Omit to list the full provider inventory.",
+        }),
+      ),
+      query: Type.Optional(
+        Type.String({
+          maxLength: MAX_SEARCH_QUERY_LENGTH,
+          description: "Store search text across notes. Required for search.",
+        }),
+      ),
+      limit: Type.Optional(
+        Type.Integer({
+          minimum: 1,
+          maximum: MAX_DETAIL_ITEMS,
+          description: `Maximum Store list or search results. Search is capped at ${MAX_SEARCH_RESULTS}.`,
+        }),
+      ),
+      cursor: Type.Optional(
+        Type.String({
+          maxLength: MAX_LIST_CURSOR_LENGTH,
+          description:
+            "Continue a Store list with its returned nextCursor and the same prefix and limit.",
+        }),
+      ),
+      reference: Type.Optional(
+        Type.String({
+          maxLength: 256,
+          description: "Provider-owned reference for resolve; obtain it from provider results.",
+        }),
+      ),
+      content: Type.Optional(
+        Type.String({
+          maxLength: MAX_NOTE_BYTES,
+          description: "Full Markdown content for Store write; replaces the document.",
+        }),
+      ),
+      revision: Type.Optional(
+        Type.Union([Type.String({ maxLength: MAX_REVISION_LENGTH }), Type.Null()], {
+          description:
+            "Required for Store write, edit, or delete. Use null only to create; for changes use the revision from a prior read.",
+        }),
+      ),
       edits: Type.Optional(
         Type.Array(
           Type.Object({
@@ -99,20 +175,42 @@ export const NOTES_VARIANTS = Type.Union([
               maxLength: MAX_EDIT_TEXT_LENGTH,
               description: "Text that must occur exactly once in the document.",
             }),
-            newText: Type.String({ maxLength: MAX_EDIT_TEXT_LENGTH }),
+            newText: Type.String({
+              maxLength: MAX_EDIT_TEXT_LENGTH,
+              description: "Replacement text for that exact occurrence.",
+            }),
           }),
-          { maxItems: MAX_EDIT_ITEMS },
+          {
+            maxItems: MAX_EDIT_ITEMS,
+            description:
+              "Exact replacements for Store edit. All must match uniquely or no change is written.",
+          },
         ),
       ),
-      append: Type.Optional(Type.String({ maxLength: MAX_APPEND_LENGTH })),
+      append: Type.Optional(
+        Type.String({
+          maxLength: MAX_APPEND_LENGTH,
+          description:
+            "Text to append in a Store edit; use collection actions for new captures or outcomes.",
+        }),
+      ),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      collection: Type.Literal("inbox"),
-      action: Type.Literal("read"),
-      date: Type.Optional(Type.String({ maxLength: 10 })),
+      collection: collectionParameter("inbox"),
+      action: Type.Literal("read", {
+        description:
+          "Without date, return the earliest nonblank Inbox item. With date, page through Notes and Follow-ups without changing them.",
+      }),
+      date: Type.Optional(
+        Type.String({
+          maxLength: 10,
+          description:
+            "Exact date YYYY-MM-DD for an Inbox daily note. Omit to get the earliest item.",
+        }),
+      ),
       limit: collectionLimitParameter(),
       cursor: continuationCursor(),
     },
@@ -120,17 +218,30 @@ export const NOTES_VARIANTS = Type.Union([
   ),
   Type.Object(
     {
-      collection: Type.Literal("inbox"),
-      action: Type.Literal("write"),
-      kind: Type.Enum(["note", "followup"], { type: "string" }),
-      text: Type.String({ maxLength: MAX_APPEND_LENGTH }),
+      collection: collectionParameter("inbox"),
+      action: Type.Literal("write", {
+        description:
+          "Capture a Note or unchecked Follow-up in today's Inbox; do not classify or move it.",
+      }),
+      kind: Type.Enum(["note", "followup"], {
+        type: "string",
+        description: "note adds a Note bullet; followup adds an unchecked Follow-up checkbox.",
+      }),
+      text: Type.String({
+        maxLength: MAX_APPEND_LENGTH,
+        description:
+          "Nonblank capture text for today's system-local date. No date parameter is accepted.",
+      }),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      collection: Type.Literal("projects"),
-      action: Type.Literal("list"),
+      collection: collectionParameter("projects"),
+      action: Type.Literal("list", {
+        description:
+          "List canonical Projects Markdown documents with relative targets for later reads.",
+      }),
       limit: collectionLimitParameter(),
       cursor: continuationCursor(),
     },
@@ -138,28 +249,56 @@ export const NOTES_VARIANTS = Type.Union([
   ),
   Type.Object(
     {
-      collection: Type.Literal("projects"),
-      action: Type.Literal("read"),
-      target: Type.String({ maxLength: 1_015 }),
+      collection: collectionParameter("projects"),
+      action: Type.Literal("read", {
+        description: "Read one active Project document and its revision before an update.",
+      }),
+      target: Type.String({
+        maxLength: 1_015,
+        description: "Markdown file path relative to projects/, such as platform/roadmap.md.",
+      }),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      collection: Type.Literal("projects"),
-      action: Type.Literal("write"),
-      target: Type.String({ maxLength: 1_015 }),
-      content: Type.String({ maxLength: MAX_NOTE_BYTES }),
+      collection: collectionParameter("projects"),
+      action: Type.Literal("write", {
+        description:
+          "Create or replace one active Project document. Keep completed outcomes in Worklog.",
+      }),
+      target: Type.String({
+        maxLength: 1_015,
+        description: "Markdown file path relative to projects/, such as platform/roadmap.md.",
+      }),
+      content: Type.String({
+        maxLength: MAX_NOTE_BYTES,
+        description: "Full Project Markdown content; replaces the document on update.",
+      }),
       revision: revisionPrecondition(),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      collection: Type.Literal("worklog"),
-      action: Type.Literal("read"),
-      selector: Type.Optional(Type.String({ maxLength: 32 })),
-      order: Type.Optional(Type.Enum(["newest", "chronological"], { type: "string" })),
+      collection: collectionParameter("worklog"),
+      action: Type.Literal("read", {
+        description: "Read completed-work bullets from Worklog records; defaults to today.",
+      }),
+      selector: Type.Optional(
+        Type.String({
+          maxLength: 32,
+          description:
+            "YYYY-MM-DD, inclusive YYYY-MM-DD..YYYY-MM-DD range, or all. Omit for today's system-local date.",
+        }),
+      ),
+      order: Type.Optional(
+        Type.Enum(["newest", "chronological"], {
+          type: "string",
+          description:
+            "Date order for range or all: newest first by default, or chronological (oldest first).",
+        }),
+      ),
       limit: collectionLimitParameter(),
       cursor: continuationCursor(),
     },
@@ -167,17 +306,33 @@ export const NOTES_VARIANTS = Type.Union([
   ),
   Type.Object(
     {
-      collection: Type.Literal("worklog"),
-      action: Type.Literal("record"),
-      text: Type.String({ maxLength: MAX_APPEND_LENGTH }),
+      collection: collectionParameter("worklog"),
+      action: Type.Literal("record", {
+        description:
+          "Append one brief completed-work outcome to today's Worklog record; not a plan or session narrative.",
+      }),
+      text: Type.String({
+        maxLength: MAX_APPEND_LENGTH,
+        description:
+          "Nonblank completed-work bullet for the system-local date. No date or selector is accepted.",
+      }),
     },
     { additionalProperties: false },
   ),
   Type.Object(
     {
-      collection: Type.Literal("wiki"),
-      action: Type.Literal("read"),
-      target: Type.Optional(Type.String({ maxLength: 1_018 })),
+      collection: collectionParameter("wiki"),
+      action: Type.Literal("read", {
+        description:
+          "List immediate Wiki children at the root or a folder, or read one Markdown file and its revision.",
+      }),
+      target: Type.Optional(
+        Type.String({
+          maxLength: 1_018,
+          description:
+            "Path relative to wiki/: omit for root, use a folder to list children, or a .md file to read content.",
+        }),
+      ),
       limit: collectionLimitParameter(),
       cursor: continuationCursor(),
     },
@@ -185,17 +340,27 @@ export const NOTES_VARIANTS = Type.Union([
   ),
   Type.Object(
     {
-      collection: Type.Literal("wiki"),
-      action: Type.Literal("write"),
-      target: Type.String({ maxLength: 1_018 }),
-      content: Type.String({ maxLength: MAX_NOTE_BYTES }),
+      collection: collectionParameter("wiki"),
+      action: Type.Literal("write", {
+        description:
+          "Create or replace a maintained Wiki Markdown file; integrate updates instead of appending a session log.",
+      }),
+      target: Type.String({
+        maxLength: 1_018,
+        description:
+          "Markdown file path relative to wiki/, such as guides/setup.md. Folder targets cannot be written.",
+      }),
+      content: Type.String({
+        maxLength: MAX_NOTE_BYTES,
+        description: "Full Wiki Markdown content; replaces the document on update.",
+      }),
       revision: revisionPrecondition(),
     },
     { additionalProperties: false },
   ),
 ]);
 
-type SchemaNode = Record<string, unknown>;
+type SchemaNode = Record<string, unknown> & { description?: string };
 type VariantSchema = (typeof NOTES_VARIANTS.anyOf)[number];
 type Variant = {
   readonly label: string;
@@ -203,6 +368,15 @@ type Variant = {
   readonly actions: readonly string[];
   readonly schema: VariantSchema;
 };
+
+function variantProperties(schema: VariantSchema): Record<string, SchemaNode> {
+  return Object.fromEntries(
+    Object.entries(schema.properties).map(([name, field]: [string, TSchema]) => [
+      name,
+      { ...field },
+    ]),
+  );
+}
 
 const NOTES_VARIANT_LIST: readonly Variant[] = NOTES_VARIANTS.anyOf.map((schema) => {
   const { action, collection: collectionField } = schema.properties;
@@ -216,27 +390,6 @@ const NOTES_VARIANT_LIST: readonly Variant[] = NOTES_VARIANTS.anyOf.map((schema)
   };
 });
 
-// The tool description owns which fields each call takes; field descriptions only say what a value means.
-const FLAT_FIELD_DESCRIPTIONS: Readonly<Record<string, string>> = {
-  path: "Store-relative Markdown path, from list or search.",
-  prefix: "Store list path prefix; omit for the full inventory.",
-  query: "Store search text.",
-  limit: `Maximum results per page. Collections default to ${DEFAULT_COLLECTION_LIMIT}; Store search caps at ${MAX_SEARCH_RESULTS}.`,
-  cursor: "nextCursor from the previous page of the same selection.",
-  reference: "Provider reference from an earlier result.",
-  content: "Full Markdown content; replaces the document.",
-  revision: "null only to create; otherwise the revision from a prior read. Stale revisions fail.",
-  edits: "Exact replacements; all must match uniquely or nothing is written.",
-  append: "Text appended by a Store edit.",
-  date: "Inbox date YYYY-MM-DD; omit for the earliest item.",
-  kind: "note, or followup for an unchecked checkbox.",
-  text: "Nonblank text, recorded under today's system-local date.",
-  target:
-    "Path relative to projects/ or wiki/, such as platform/roadmap.md. Wiki read also takes a folder, or omit it for the root.",
-  selector: "YYYY-MM-DD, inclusive YYYY-MM-DD..YYYY-MM-DD range, or all; defaults to today.",
-  order: "newest (default) or chronological.",
-};
-
 const LOOSEST_BOUND: Readonly<Record<string, (a: number, b: number) => number>> = {
   maxLength: Math.max,
   maximum: Math.max,
@@ -244,41 +397,77 @@ const LOOSEST_BOUND: Readonly<Record<string, (a: number, b: number) => number>> 
   minimum: Math.min,
 };
 
-function mergedField(name: string, uses: readonly SchemaNode[]): SchemaNode {
-  const { "~optional": _optional, ...merged } = uses[0];
-  for (const schema of uses.slice(1)) {
+function withoutAnnotations({
+  description: _description,
+  "~optional": _optional,
+  ...rest
+}: SchemaNode): SchemaNode {
+  return rest;
+}
+
+function mergedField(
+  uses: ReadonlyArray<{ readonly label: string; readonly schema: SchemaNode }>,
+): SchemaNode {
+  const merged = { ...withoutAnnotations(uses[0].schema) };
+  for (const { schema } of uses.slice(1)) {
     for (const [keyword, loosest] of Object.entries(LOOSEST_BOUND)) {
       const value = schema[keyword];
       if (typeof value === "number" && typeof merged[keyword] === "number")
         merged[keyword] = loosest(merged[keyword], value);
     }
   }
-  const description = FLAT_FIELD_DESCRIPTIONS[name];
-  if (description === undefined) throw new Error(`notes field ${name} needs a description`);
-  return { ...merged, description };
+  const labelsByDescription = new Map<string, string[]>();
+  for (const { label, schema } of uses) {
+    const description = schema.description ?? "";
+    labelsByDescription.set(description, [...(labelsByDescription.get(description) ?? []), label]);
+  }
+  return {
+    ...merged,
+    description: [...labelsByDescription]
+      .map(([description, labels]) => `${labels.join(", ")}: ${description}`)
+      .join("\n"),
+  };
+}
+
+function requiredLabel(variant: Variant, name: string): string {
+  return (variant.schema.required as readonly string[] | undefined)?.includes(name)
+    ? `${variant.label} (required)`
+    : variant.label;
 }
 
 // Some providers, including Pi's Anthropic adapter, declare only top-level properties, so a
 // union arrives as an empty object. Declare the variants' fields flat and check the variant at execution.
 function flattenNotesVariants() {
-  const fields = new Map<string, SchemaNode[]>();
+  const fields = new Map<string, Array<{ label: string; schema: SchemaNode }>>();
   for (const variant of NOTES_VARIANT_LIST) {
-    for (const [name, schema] of Object.entries(variant.schema.properties)) {
+    for (const [name, schema] of Object.entries(variantProperties(variant.schema))) {
       if (name === "collection" || name === "action") continue;
-      fields.set(name, [...(fields.get(name) ?? []), { ...(schema as TSchema) }]);
+      fields.set(name, [
+        ...(fields.get(name) ?? []),
+        { label: requiredLabel(variant, name), schema },
+      ]);
     }
   }
+  const actionUses = NOTES_VARIANT_LIST.map((variant) => ({
+    label: variant.label,
+    schema: { ...variant.schema.properties.action },
+  }));
   return Type.Object(
     {
       collection: Type.Optional(
-        Type.Enum(NOTES_COLLECTIONS, { type: "string", description: "Omit for Store." }),
+        Type.Enum(NOTES_COLLECTIONS, {
+          type: "string",
+          description: NOTES_COLLECTIONS.map(
+            (name) => `${name}: ${NOTES_COLLECTION_DESCRIPTIONS[name]}`,
+          ).join("\n"),
+        }),
       ),
       action: Type.Enum(NOTES_ACTIONS, {
         type: "string",
-        description: "Supported actions depend on collection; see the tool description.",
+        description: mergedField(actionUses).description,
       }),
       ...Object.fromEntries(
-        [...fields].map(([name, uses]) => [name, Type.Optional(mergedField(name, uses))]),
+        [...fields].map(([name, uses]) => [name, Type.Optional(mergedField(uses))]),
       ),
     },
     { additionalProperties: false },
@@ -362,20 +551,13 @@ export interface NotesContractOptions {
 }
 
 export const NOTES_DESCRIPTION = [
-  "Read and maintain notes through the configured provider.",
-  "Inbox holds unclassified captures. Projects hold active plans, owners, status, next actions, and linked tickets; completed outcomes go to Worklog.",
-  "Wiki holds maintained knowledge; integrate updates instead of appending a session log. Worklog holds brief completed-work outcomes, not plans or session narrative.",
-  "Calls, with optional fields in brackets:",
-  "inbox read [date limit cursor] returns the earliest nonblank item, or pages one day's Notes and Follow-ups;",
-  "inbox write kind text captures today's item without classifying it;",
-  "projects list [limit cursor]; projects read target; projects write target content revision;",
-  "wiki read [target limit cursor] lists a folder or reads a Markdown file; wiki write target content revision;",
-  "worklog read [selector order limit cursor]; worklog record text appends today's bullet.",
-  "Omit collection for Store, the catchall for orientation, search, and maintenance:",
-  "index; list [prefix limit cursor]; read path; search query [limit]; resolve reference (if supported);",
-  "write path content revision; edit path revision with edits, append, or both; delete path revision.",
-  "Run Store index before the first Store action in a task, prefer collection actions for new writes, and use Store mutations only for bounded maintenance and migration.",
-  "Reads are bounded and non-destructive. Mutations preserve unrelated content.",
+  "Read and maintain four note collections through the configured provider.",
+  "Inbox holds unclassified captures. Projects hold active plans, owners, status, next actions, and linked tickets.",
+  "Wiki holds maintained knowledge. Worklog holds completed outcomes.",
+  "Choose collection and action: inbox read/write; projects list/read/write; wiki read/write; worklog read/record.",
+  "Omit collection for Store index/list/read/search/resolve/write/edit/delete, used for catchall access, orientation, search, and maintenance.",
+  "Run Store index before the first Store action in a task, and use Store mutations only for bounded maintenance and migration.",
+  "Reads are bounded and non-destructive. Mutations preserve unrelated content and use revision preconditions.",
 ].join(" ");
 
 export function createNotesContract(
