@@ -1,18 +1,9 @@
-import {
-  existsSync,
-  lstatSync,
-  mkdirSync,
-  readFileSync,
-  readlinkSync,
-  symlinkSync,
-  unlinkSync,
-  writeFileSync,
-} from "node:fs";
+import { existsSync, lstatSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { Effect } from "effect";
 import { reconcileNamedBlocks } from "./managed-block.mjs";
-import { changed, kept, ok, relinked } from "./report.mjs";
-import { isSetupError, SetupFileError, SetupStateError } from "./setup-errors.mjs";
+import { changed, ok } from "./report.mjs";
+import { isSetupError, SetupFileError } from "./setup-errors.mjs";
 
 export function pathExistsOrIsSymlink(path) {
   try {
@@ -48,28 +39,5 @@ export function managedFileEffect(path, blocks, label) {
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path, next);
     changed(`${label} (${exists ? "updated" : "created with"}: ${names.join(", ")})`);
-  });
-}
-
-export function linkPathEffect(source, target, label) {
-  return fileEffect("link path", target, () => {
-    if (!existsSync(source)) throw new SetupStateError(`link source is missing: ${source}`);
-    if (pathExistsOrIsSymlink(target)) {
-      if (!lstatSync(target).isSymbolicLink()) {
-        kept(label);
-        return;
-      }
-      if (readlinkSync(target) === source) {
-        ok(label);
-        return;
-      }
-      unlinkSync(target);
-      symlinkSync(source, target);
-      relinked(label);
-      return;
-    }
-    mkdirSync(dirname(target), { recursive: true });
-    symlinkSync(source, target);
-    changed(label);
   });
 }

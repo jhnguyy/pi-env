@@ -1,10 +1,8 @@
-import { appendFileSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Effect } from "effect";
-import { fileEffect, linkPathEffect } from "./file-ops.mjs";
-import { changed, displayPath, note, ok, section } from "./report.mjs";
-
-const GhosttyThemes = Object.freeze(["pi-env-gruvbox-dark", "pi-env-gruvbox-light"]);
+import { fileEffect } from "./file-ops.mjs";
+import { changed, note, ok, section } from "./report.mjs";
 
 export function configureTerminalToolsEffect(ctx, policy) {
   return Effect.gen(function* () {
@@ -14,7 +12,6 @@ export function configureTerminalToolsEffect(ctx, policy) {
       return;
     }
     yield* configureTmuxEffect(ctx, policy);
-    yield* configureGhosttyEffect(ctx, policy);
   });
 }
 
@@ -34,48 +31,6 @@ function configureTmuxEffect(ctx, policy) {
     } else {
       writeFileSync(tmuxConf, `${sourceLine}\n`);
       changed("tmux-gruvbox.conf → new ~/.tmux.conf");
-    }
-  });
-}
-
-function configureGhosttyEffect(ctx, policy) {
-  const { ghostty } = policy.terminal;
-  const configDir = ctx.ghosttyConfigDir;
-  const configLabel = displayPath(configDir, ctx.home);
-  const themesDir = join(ctx.xdgConfigHome, "ghostty/themes");
-  return Effect.gen(function* () {
-    if (!ghostty.configure) {
-      note(`${configLabel} (managed externally)`);
-      return;
-    }
-    if (!ghostty.needed) {
-      note(
-        `${configLabel} (not needed for ${ghostty.context}; set PI_ENV_LINK_GHOSTTY=1 to force)`,
-      );
-      return;
-    }
-    const canCreate = yield* Effect.sync(() => {
-      try {
-        mkdirSync(configDir, { recursive: true });
-        mkdirSync(themesDir, { recursive: true });
-        return true;
-      } catch {
-        return false;
-      }
-    });
-    if (!canCreate) {
-      note(`${configLabel} (cannot create)`);
-      return;
-    }
-    const links = [
-      { source: join(ctx.sourceRoot, "ghostty/config"), target: join(configDir, "config") },
-      ...GhosttyThemes.map((theme) => ({
-        source: join(ctx.sourceRoot, "ghostty/themes", theme),
-        target: join(themesDir, theme),
-      })),
-    ];
-    for (const { source, target } of links) {
-      yield* linkPathEffect(source, target, displayPath(target, ctx.home));
     }
   });
 }

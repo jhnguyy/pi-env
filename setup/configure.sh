@@ -4,8 +4,6 @@ setup_run_configure() {
   setup_node_bin=$(resolve_setup_node_bin)
   REPO="$REPO" \
   PI_CODING_AGENT_DIR="$PI_AGENT_DIR" \
-  SHOULD_LINK_GHOSTTY="${should_link_ghostty:-0}" \
-  CONTEXT_LABEL="${context_label:-}" \
   PI_ENV_HOME_MANAGER_OUTCOME_FILE="${home_manager_outcome_file:-}" \
   "$setup_node_bin" "$SETUP_DIR/configure.mjs" "$1" "$setup_node_bin"
 }

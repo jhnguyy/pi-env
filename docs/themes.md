@@ -8,11 +8,11 @@ Use `/settings` to choose a theme, or `system` to follow terminal colors. After 
 
 ## Terminals
 
-[Terminal setup](../setup/terminal-config.mjs) installs Ghostty's light/dark palettes on GUI hosts and a tmux style that follows the background each client reports, treating an unknown background as dark. Set `PI_ENV_LINK_GHOSTTY=1` to install Ghostty files elsewhere.
+[Terminal setup](../setup/terminal-config.mjs) configures tmux to follow the background each client reports, treating an unknown background as dark. Configure the terminal application separately.
 
-Keep Ghostty overrides in `~/.config/ghostty/config.local`. Reload Ghostty after setup and run `ghostty +validate-config`.
+### OpenMono fonts
 
-For Home Manager, enable `pi-env.ghostty.enable` and switch generations instead of letting setup manage those files. Other terminal applications have no setup integration.
+Import `pi-env.homeManagerModules.default` and set `pi-env.fonts.openmono.enable = true;` in your Home Manager configuration. The option works without `pi-env.enable`. Switch generations, then select **OpenMono Nerd** in your terminal (for example, Rex on macOS). Install the font on the machine that runs the terminal, not on the SSH host. If Stylix already manages fonts, use the flake's `packages.${system}.openmono` as its font package instead of enabling a second installer.
 
 ### Chrome roles
 
@@ -24,11 +24,9 @@ When changing chrome, meet [W3C's 4.5:1 normal-text target](https://www.w3.org/W
 
 The optional [prompt fragment](../setup/templates/bash-prompt.sh) owns `PS1` and takes its colors from the terminal palette. Setup does not install it. Source it from your interactive shell configuration, or with Home Manager enable `pi-env.shell.bashPrompt.enable` alongside `programs.bash.enable`. Disable it before choosing another prompt.
 
-### Ghostty over SSH and tmux
+### Ghostty migration
 
-The [Ghostty config](../ghostty/config) enables native SSH terminfo integration, and the tmux template relies on native terminal capability detection. Do not force `TERM` in SSH config or shell startup files.
-
-After changing SSH or terminal integration, check in a fresh Ghostty window and SSH connection: `echo "$TERM"` and `infocmp xterm-ghostty` outside tmux, and `tmux list-clients -F '#{client_termname} #{client_termfeatures}'` inside. On an existing tmux server, removed configuration lines leave earlier overrides in place, so validate in a fresh isolated server.
+Remove `pi-env.ghostty.enable` from Home Manager before switching to this version. If you still use Ghostty, configure it in your host configuration; the flake still exports `lib.themes.gruvbox.ghostty.theme`. If portable setup previously linked your Ghostty config, replace any links to the old checkout config with your own config. Setup does not remove existing files.
 
 ## Slack reference
 

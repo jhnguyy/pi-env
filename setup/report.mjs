@@ -13,14 +13,6 @@ export function changed(message) {
   console.log(`  →  ${message}`);
 }
 
-export function relinked(label) {
-  console.log(`  ↺  ${label}. Symbolic link updated.`);
-}
-
-export function kept(label) {
-  console.log(`  —  ${label} already exists locally. Skip.`);
-}
-
 export function note(message) {
   console.log(`  —  ${message}`);
 }

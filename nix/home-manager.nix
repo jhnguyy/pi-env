@@ -16,6 +16,8 @@ let
   };
 in
 {
+  imports = [ ./fonts.nix ];
+
   options.pi-env = {
     enable = lib.mkEnableOption "pi-env host integration";
 
@@ -63,12 +65,6 @@ in
       '';
     };
 
-    ghostty.enable = lib.mkOption {
-      type = lib.types.bool;
-      default = false;
-      description = "Install the pi-env Ghostty config and themes. Enable only on GUI hosts.";
-    };
-
     sshAskpass.enable = lib.mkEnableOption ''
       macOS dialogs for OpenSSH prompts, including security-key touch requests
       that OpenSSH otherwise drops without a terminal. Sets
@@ -103,7 +99,7 @@ in
         home.sessionVariables = managedPiLauncher.runtimeEnvironment;
       })
 
-      (lib.mkIf (cfg.shell.enable || cfg.shell.bashPrompt.enable || cfg.tmux.enable || cfg.ghostty.enable) {
+      (lib.mkIf (cfg.shell.enable || cfg.shell.bashPrompt.enable || cfg.tmux.enable) {
         home.sessionVariables.PI_ENV_CONFIG_MANAGED_BY_NIX = "1";
       })
 
@@ -229,21 +225,6 @@ in
           SSH_ASKPASS = lib.getExe (import ./ssh-askpass.nix { inherit pkgs; });
           # Without DISPLAY, OpenSSH runs askpass only when forced.
           SSH_ASKPASS_REQUIRE = "force";
-        };
-      })
-
-      (lib.mkIf cfg.ghostty.enable {
-        home.file = lib.mkIf pkgs.stdenv.hostPlatform.isDarwin {
-          "Library/Application Support/com.mitchellh.ghostty/config".source = "${self}/ghostty/config";
-        };
-        xdg.configFile = {
-          "ghostty/config" = lib.mkIf (!pkgs.stdenv.hostPlatform.isDarwin) {
-            source = "${self}/ghostty/config";
-          };
-          "ghostty/themes/pi-env-gruvbox-dark".source =
-            "${self}/ghostty/themes/pi-env-gruvbox-dark";
-          "ghostty/themes/pi-env-gruvbox-light".source =
-            "${self}/ghostty/themes/pi-env-gruvbox-light";
         };
       })
     ]

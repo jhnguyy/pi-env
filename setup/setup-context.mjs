@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { dirname, join } from "node:path";
+import { dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Effect } from "effect";
 import { SetupCommandExitError, SetupCommandStartError, SetupEnvError } from "./setup-errors.mjs";
@@ -10,12 +10,6 @@ const sourceRoot = dirname(dirname(fileURLToPath(import.meta.url)));
 function requiredEnvEffect(env, name) {
   const value = env[name];
   return value ? Effect.succeed(value) : Effect.fail(new SetupEnvError(name));
-}
-
-function defaultGhosttyConfigDir(home, xdgConfigHome) {
-  return process.platform === "darwin"
-    ? join(home, "Library/Application Support/com.mitchellh.ghostty")
-    : join(xdgConfigHome, "ghostty");
 }
 
 function makeCommands(repo, env) {
@@ -50,7 +44,6 @@ export function parseSetupContextEffect(env, setupNodeBin) {
     const repo = yield* requiredEnvEffect(env, "REPO");
     const agentDir = yield* requiredEnvEffect(env, "PI_CODING_AGENT_DIR");
     const home = yield* requiredEnvEffect(env, "HOME");
-    const xdgConfigHome = env.XDG_CONFIG_HOME || join(home, ".config");
     return Object.freeze({
       env,
       setupNodeBin,
@@ -58,8 +51,6 @@ export function parseSetupContextEffect(env, setupNodeBin) {
       sourceRoot,
       home,
       agentDir,
-      xdgConfigHome,
-      ghosttyConfigDir: env.GHOSTTY_CONFIG_DIR || defaultGhosttyConfigDir(home, xdgConfigHome),
       ...makeCommands(repo, env),
     });
   });
