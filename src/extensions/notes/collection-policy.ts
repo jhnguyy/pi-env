@@ -190,11 +190,12 @@ function collectNestedDetails(
   return details;
 }
 
+/** Insert one item under a section; `line` is the item's 1-based line in the new content. */
 export function appendSectionItem(
   content: string,
   heading: "Follow-ups" | "Notes" | "Worklog",
   text: string,
-): string {
+): { readonly content: string; readonly line: number } {
   const newline = content.includes("\r\n") ? "\r\n" : "\n";
   const normalizedText = normalizeItemText(text);
   const marker = heading === "Follow-ups" ? "- [ ] " : "- ";
@@ -204,28 +205,26 @@ export function appendSectionItem(
   if (!bounds) {
     const prefix =
       content.length === 0 ? "" : content.endsWith(newline) ? newline : newline.repeat(2);
-    return `${content}${prefix}## ${heading}${newline}${newline}${bullet}${newline}`;
+    const before = `${content}${prefix}## ${heading}${newline}${newline}`;
+    return { content: `${before}${bullet}${newline}`, line: before.split(newline).length };
   }
   const visible = visibleMarkdownLines(lines);
   const blankPattern = heading === "Follow-ups" ? /^- \[ \]\s*$/ : /^-\s*$/;
   for (let index = bounds.start; index < bounds.end; index += 1) {
     if (!visible[index] || !blankPattern.test(lines[index])) continue;
     lines[index] = bullet;
-    return lines.join(newline);
+    return { content: lines.join(newline), line: index + 1 };
   }
   let insertAt = bounds.end;
   while (insertAt > bounds.start && lines[insertAt - 1].trim() === "") insertAt -= 1;
   lines.splice(insertAt, 0, bullet);
-  return lines.join(newline);
+  return { content: lines.join(newline), line: insertAt + 1 };
 }
 
-export function newInboxNote(kind: InboxItemKind, text: string): string {
-  const base = "## Follow-ups\n\n- [ ]\n\n## Notes\n\n-\n";
-  return appendSectionItem(base, kind === "followup" ? "Follow-ups" : "Notes", text);
-}
+export const NEW_INBOX_NOTE = "## Follow-ups\n\n- [ ]\n\n## Notes\n\n-\n";
 
-export function newWorklogRecord(date: string, text: string): string {
-  return `---\ntype: record\ndate: ${requireIsoDate(date)}\n---\n# Record — ${date}\n\n## Worklog\n\n- ${normalizeItemText(text).split("\n").join("\n  ")}\n`;
+export function newWorklogRecord(date: string): string {
+  return `---\ntype: record\ndate: ${requireIsoDate(date)}\n---\n# Record — ${date}\n`;
 }
 
 function normalizeItemText(text: string): string {

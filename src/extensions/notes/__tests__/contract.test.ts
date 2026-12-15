@@ -248,6 +248,40 @@ describe("notes tool contract", () => {
     }
   });
 
+  it("checks a dated append in the existing note before saving it", async () => {
+    const detail = Array.from({ length: 2_100 }, () => "  - d").join("\n");
+    const notes = {
+      "inbox/20260912.md": "## Notes\n\n- older\n\n```md\n- still in a fence\n",
+      "records/2026/09/12.md": `## Worklog\n\n-\n${detail}\n`,
+    };
+    const { provider: store, vault } = await vaultFixture(notes);
+    const contract = createNotesContract(store, { now: () => new Date(2026, 8, 12) });
+
+    // An unclosed fence would hide the capture from read inbox.
+    await expect(
+      run(contract, { action: "append", path: "inbox", text: "hidden capture" }),
+    ).rejects.toThrow("would not show this item");
+    // A note that starts like a checkbox is not a Note item.
+    await expect(
+      run(contract, { action: "append", path: "inbox", text: "[ ] looks like a task" }),
+    ).rejects.toThrow("would not show this item");
+    // Filling the placeholder would adopt the indented lines below it.
+    await expect(
+      run(contract, { action: "append", path: "records", text: "short" }),
+    ).rejects.toMatchObject({ code: "resource-limit" });
+    for (const [notePath, content] of Object.entries(notes)) {
+      expect(await readFile(path.join(vault, notePath), "utf8")).toBe(content);
+    }
+
+    await writeFile(path.join(vault, "inbox/20260912.md"), "## Notes\n\n- older\n\n## Other\n");
+    await run(contract, { action: "append", path: "inbox", text: "visible\nwith detail" });
+    const read = await run(contract, { action: "read", path: "inbox" });
+    expect(read.details.items).toEqual([
+      expect.objectContaining({ text: "older" }),
+      expect.objectContaining({ text: "visible", nestedDetails: ["with detail"] }),
+    ]);
+  });
+
   it("reads Worklog items newest first within the selected year or month", async () => {
     const { provider: store } = await vaultFixture({
       "records/2026/08/31.md": "## Worklog\n\n- august\n",

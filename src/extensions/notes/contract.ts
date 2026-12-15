@@ -17,7 +17,7 @@ import {
   inboxDateFromPath,
   inboxPath,
   localDate,
-  newInboxNote,
+  NEW_INBOX_NOTE,
   newWorklogRecord,
   page,
   recordDateFromPath,
@@ -50,7 +50,6 @@ const MAX_PROVIDER_LIST_PAGES = 100;
 // An item read returns at least one item per page, so an item must fit in a page with room to spare.
 const MAX_ITEM_BYTES = MAX_COLLECTION_RESULT_BYTES / 4;
 const ITEM_PREVIEW_LENGTH = 1_000;
-const ITEM_POSITION_SLACK = 16;
 // File pages stay under the Pi adapter's 2,000-line and 50 KB output limits.
 const FILE_PAGE_LINES = 1_000;
 const FILE_PAGE_BYTES = MAX_COLLECTION_RESULT_BYTES;
@@ -513,9 +512,10 @@ async function appendAction(
 ) {
   const text = params.text ?? "";
   if (text.trim() === "") throw new Error("notes append requires nonblank text");
-  const { path, next } = appendPlan(params, text, localDate(now()));
+  const plan = appendPlan(params, text, localDate(now()));
+  const { path } = plan;
   const current = await readOptionalDocument(provider, path, signal);
-  const content = next(current?.content);
+  const content = plan.apply(current?.content);
   assertNoteSize(content);
   const mutation = validateMutation(
     await provider.write({ path, content, expectedRevision: current?.revision ?? null }, signal),
@@ -528,19 +528,10 @@ async function appendAction(
   });
 }
 
-/** Reject a dated item that an item read would return only as a preview. */
-function assertReadableItem(target: string, [item]: readonly NoteItem[]): void {
-  // The probe item sits near the top of a new note; allow for a longer line position.
-  if (Buffer.byteLength(JSON.stringify(item)) + ITEM_POSITION_SLACK <= MAX_ITEM_BYTES) return;
-  throw new NotesProviderError({
-    code: "resource-limit",
-    message: `This ${target} item is too large to read back whole; write longer text to a file and append a link to it.`,
-  });
-}
-
 interface AppendPlan {
   readonly path: string;
-  readonly next: (current: string | undefined) => string;
+  /** Return the content to save, or throw before the write if the result is unusable. */
+  readonly apply: (current: string | undefined) => string;
 }
 
 function appendPlan(params: NotesParams, text: string, date: string): AppendPlan {
@@ -548,36 +539,64 @@ function appendPlan(params: NotesParams, text: string, date: string): AppendPlan
   if (params.kind !== undefined && target !== "inbox") {
     throw new Error("notes append takes kind only for inbox");
   }
-  if (target !== "inbox" && target !== "records") {
-    return {
-      path: requirePath(params),
-      next: (current) =>
-        current === undefined || current === "" || current.endsWith("\n")
-          ? `${current ?? ""}${text}`
-          : `${current}\n${text}`,
-    };
-  }
   if (target === "records") {
-    assertReadableItem(
-      target,
-      extractWorklogItems(newWorklogRecord(date, text), date, recordPath(date)),
-    );
-    return {
-      path: recordPath(date),
-      next: (current) =>
-        current === undefined
-          ? newWorklogRecord(date, text)
-          : appendSectionItem(current, "Worklog", text),
-    };
+    const path = recordPath(date);
+    return datedAppend(target, path, (current) => {
+      const inserted = appendSectionItem(current ?? newWorklogRecord(date), "Worklog", text);
+      return { ...inserted, items: extractWorklogItems(inserted.content, date, path) };
+    });
   }
-  const kind = params.kind ?? "note";
-  assertReadableItem(target, extractInboxItems(newInboxNote(kind, text), date, inboxPath(date)));
+  if (target === "inbox") {
+    const kind = params.kind ?? "note";
+    const path = inboxPath(date);
+    return datedAppend(target, path, (current) => {
+      const heading = kind === "followup" ? "Follow-ups" : "Notes";
+      const inserted = appendSectionItem(current ?? NEW_INBOX_NOTE, heading, text);
+      const items = extractInboxItems(inserted.content, date, path);
+      return { ...inserted, items: items.filter((item) => item.kind === kind) };
+    });
+  }
   return {
-    path: inboxPath(date),
-    next: (current) =>
-      current === undefined
-        ? newInboxNote(kind, text)
-        : appendSectionItem(current, kind === "followup" ? "Follow-ups" : "Notes", text),
+    path: requirePath(params),
+    apply: (current) =>
+      current === undefined || current === "" || current.endsWith("\n")
+        ? `${current ?? ""}${text}`
+        : `${current}\n${text}`,
+  };
+}
+
+/**
+ * Check the inserted item in the note about to be saved: surrounding content, such as an
+ * unclosed code fence or indented lines below a reused placeholder, decides what readers see.
+ */
+function datedAppend(
+  target: "inbox" | "records",
+  path: string,
+  insert: (current: string | undefined) => {
+    readonly content: string;
+    readonly line: number;
+    readonly items: readonly (NoteItem & { readonly position: number })[];
+  },
+): AppendPlan {
+  return {
+    path,
+    apply: (current) => {
+      const { content, line, items } = insert(current);
+      const item = items.find((candidate) => candidate.position === line);
+      if (item === undefined) {
+        throw new NotesProviderError({
+          code: "invalid-path",
+          message: `read ${target} would not show this item, for example because ${path} has an unclosed code fence or the text starts like a checkbox. Fix the note or the text, then append again.`,
+        });
+      }
+      if (Buffer.byteLength(JSON.stringify(item)) > MAX_ITEM_BYTES) {
+        throw new NotesProviderError({
+          code: "resource-limit",
+          message: `This ${target} item is too large to read back whole; write longer text to a file and append a link to it.`,
+        });
+      }
+      return content;
+    },
   };
 }
 
