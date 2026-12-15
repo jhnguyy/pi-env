@@ -50,8 +50,7 @@ const MAX_PROVIDER_LIST_PAGES = 100;
 // An item read returns at least one item per page, so an item must fit in a page with room to spare.
 const MAX_ITEM_BYTES = MAX_COLLECTION_RESULT_BYTES / 4;
 const ITEM_PREVIEW_LENGTH = 1_000;
-// JSON escaping can double the text, so dated items stay within MAX_ITEM_BYTES once read back.
-const MAX_ITEM_TEXT_BYTES = MAX_ITEM_BYTES / 2;
+const ITEM_POSITION_SLACK = 16;
 export const NOTES_ACTIONS = ["read", "write", "edit", "append", "delete", "search"] as const;
 type NotesAction = (typeof NOTES_ACTIONS)[number];
 
@@ -459,6 +458,16 @@ async function appendAction(
   });
 }
 
+/** Reject a dated item that an item read would return only as a preview. */
+function assertReadableItem(target: string, [item]: readonly NoteItem[]): void {
+  // The probe item sits near the top of a new note; allow for a longer line position.
+  if (Buffer.byteLength(JSON.stringify(item)) + ITEM_POSITION_SLACK <= MAX_ITEM_BYTES) return;
+  throw new NotesProviderError({
+    code: "resource-limit",
+    message: `This ${target} item is too large to read back whole; write longer text to a file and append a link to it.`,
+  });
+}
+
 interface AppendPlan {
   readonly path: string;
   readonly next: (current: string | undefined) => string;
@@ -478,13 +487,11 @@ function appendPlan(params: NotesParams, text: string, date: string): AppendPlan
           : `${current}\n${text}`,
     };
   }
-  if (Buffer.byteLength(text) > MAX_ITEM_TEXT_BYTES) {
-    throw new NotesProviderError({
-      code: "resource-limit",
-      message: `A dated ${target} item is limited to ${MAX_ITEM_TEXT_BYTES} bytes; write longer text to a file and append a link to it.`,
-    });
-  }
   if (target === "records") {
+    assertReadableItem(
+      target,
+      extractWorklogItems(newWorklogRecord(date, text), date, recordPath(date)),
+    );
     return {
       path: recordPath(date),
       next: (current) =>
@@ -494,6 +501,7 @@ function appendPlan(params: NotesParams, text: string, date: string): AppendPlan
     };
   }
   const kind = params.kind ?? "note";
+  assertReadableItem(target, extractInboxItems(newInboxNote(kind, text), date, inboxPath(date)));
   return {
     path: inboxPath(date),
     next: (current) =>

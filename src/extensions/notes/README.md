@@ -38,7 +38,7 @@ Reading a folder lists its immediate child folders, with note counts, and files.
 
 A trailing slash, as on the folder paths a listing returns, lists files instead of items. Other folders under `inbox/` and `records/` list normally. Reads never mutate notes.
 
-Listings and item reads are bounded, and a returned cursor continues only the same path. An item cursor also fails if its daily note changed since the previous page, because resuming by position would skip or repeat items. An item too large for a page comes back as a truncated preview whose `sourcePath` leads to the full text. Dated appends are limited in size so new items stay readable whole.
+Listings and item reads are bounded, and a returned cursor continues only the same path. An item cursor also fails if its daily note changed since the previous page, because resuming by position would skip or repeat items. An item too large for a page comes back as a truncated preview whose `sourcePath` leads to the full text. A dated append is rejected unless an item read would return it whole, so its size limit depends on how many lines it has.
 
 Appending to `inbox` or `records` adds one item under the matching section of the note for the Pi process's system-local date. It creates the note or section when needed and preserves unrelated content. Appending to a file adds text at its end, creating the file if it is missing.
 

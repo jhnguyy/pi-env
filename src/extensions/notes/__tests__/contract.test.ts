@@ -222,18 +222,30 @@ describe("notes tool contract", () => {
     expect(page.content[0]?.text).toContain(`pass cursor ${page.details.nextCursor}`);
   });
 
-  it("rejects a dated append too large to read back as one item", async () => {
+  it("accepts only dated appends that read back whole", async () => {
     const { provider: store, vault } = await vaultFixture();
     const contract = createNotesContract(store, { now: () => new Date(2026, 8, 12) });
+    const multiline = (lines: number) =>
+      ["Summary", ...Array<string>(lines).fill("x"), "z"].join("\n");
 
+    // Few raw bytes, but each line adds JSON array overhead when read back.
     for (const target of ["inbox", "records"]) {
       await expect(
-        run(contract, { action: "append", path: target, text: "x".repeat(33_000) }),
+        run(contract, { action: "append", path: target, text: multiline(2_039) }),
       ).rejects.toMatchObject({ code: "resource-limit" });
     }
     await expect(stat(path.join(vault, "inbox/20260912.md"))).rejects.toMatchObject({
       code: "ENOENT",
     });
+
+    await run(contract, { action: "append", path: "inbox", text: multiline(1_000) });
+    await run(contract, { action: "append", path: "records", text: multiline(1_000) });
+    for (const view of ["inbox", "records"]) {
+      const [item] = (await run(contract, { action: "read", path: view })).details.items ?? [];
+      expect(item).toMatchObject({ text: "Summary" });
+      expect(item).not.toHaveProperty("truncated");
+      expect((item as { nestedDetails: string[] }).nestedDetails).toHaveLength(1_001);
+    }
   });
 
   it("reads Worklog items newest first within the selected year or month", async () => {
