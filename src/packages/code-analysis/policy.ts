@@ -150,7 +150,9 @@ export const isSafeAnalyzerName = (value: unknown): value is SafeAnalyzerName =>
 
 function parseChecks(value: unknown): NonEmptyReadonlyArray<SafeAnalyzerName> | RejectedPolicy {
   if (!Array.isArray(value) || value.length === 0) {
-    return invalid("checks must explicitly select async-risk, duplicates, and/or test-duplicates");
+    return invalid(
+      "checks must explicitly select async-risk, duplicates, and/or test-duplicates",
+    );
   }
   if (value.length > analyzerNames.length) return invalid("too many analysis checks");
   if (new Set(value).size !== value.length) return invalid("checks must be unique");
@@ -171,9 +173,7 @@ function parseCwd(value: unknown): { readonly cwd: string } | RejectedPolicy {
     : invalid("cwd must be a bounded absolute path");
 }
 
-function parseSafeLimits(
-  input: PublicAnalyzeRequest,
-): { readonly timeoutMs: number } | RejectedPolicy {
+function parseSafeLimits(input: PublicAnalyzeRequest): { readonly timeoutMs: number } | RejectedPolicy {
   if (
     input.maxMemoryMb !== undefined &&
     (!Number.isInteger(input.maxMemoryMb) || input.maxMemoryMb < 1)

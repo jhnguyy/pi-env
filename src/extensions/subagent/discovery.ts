@@ -24,16 +24,9 @@ export function buildDynamicDescription(
       const tags = modelAnnotations?.[key] ?? [];
       lines.push(`  ${key}${tags.length ? ` [${tags.join(", ")}]` : ""}`);
     }
-    const tags = new Set(
-      availableModels.flatMap((model) => modelAnnotations?.[`${model.provider}/${model.id}`] ?? []),
-    );
+    const tags = new Set(availableModels.flatMap((model) => modelAnnotations?.[`${model.provider}/${model.id}`] ?? []));
     const guidance = Object.entries(MODEL_TAG_GUIDANCE).filter(([tag]) => tags.has(tag));
-    if (guidance.length)
-      lines.push(
-        "",
-        "Model tag guidance:",
-        ...guidance.map(([tag, intent]) => `  - [${tag}] ${intent}.`),
-      );
+    if (guidance.length) lines.push("", "Model tag guidance:", ...guidance.map(([tag, intent]) => `  - [${tag}] ${intent}.`));
   }
   return lines.join("\n");
 }

@@ -88,16 +88,7 @@ function config(): BrowserClientConfig {
     artifactDir: "/unused",
     profileName: "test",
     profilePath: "/unused",
-    targets: [
-      {
-        name: "local",
-        host: "127.0.0.1",
-        port: 9222,
-        protocol: "http",
-        path: "",
-        cdpUrl: "http://127.0.0.1:9222",
-      },
-    ],
+    targets: [{ name: "local", host: "127.0.0.1", port: 9222, protocol: "http", path: "", cdpUrl: "http://127.0.0.1:9222" }],
   };
 }
 

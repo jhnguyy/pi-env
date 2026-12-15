@@ -11,7 +11,7 @@ const key = Symbol.for("pi-env.child-context");
 const shared = globalThis as typeof globalThis & {
   [key]?: AsyncLocalStorage<ChildContext>;
 };
-const storage = (shared[key] ??= new AsyncLocalStorage<ChildContext>());
+const storage = shared[key] ??= new AsyncLocalStorage<ChildContext>();
 
 export function getChildContext(): ChildContext | undefined {
   return storage.getStore();

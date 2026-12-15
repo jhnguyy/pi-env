@@ -119,6 +119,7 @@ export class AnalysisJournal {
     return journal;
   }
 
+
   append(event: AnalysisDiagnosticEvent): Promise<void> {
     this.#pending = this.#pending
       .then(() => this.#append(event))
