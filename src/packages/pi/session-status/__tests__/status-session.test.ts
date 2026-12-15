@@ -15,15 +15,16 @@ it.effect(
           Effect.gen(function* () {
             yield* Queue.offer(writes, `${state}:${revision}`);
             if (revision === 2) yield* Deferred.await(firstCompletion);
+            return false;
           }),
         close: Effect.void,
       });
       yield* Effect.gen(function* () {
         expect(yield* Queue.take(writes)).toBe("idle:0");
-        set("running");
+        set("working");
         set("done");
         expect(yield* Queue.take(writes)).toBe("done:2");
-        set("running");
+        set("working");
         set("done");
         yield* release;
         expect(yield* Queue.take(writes)).toBe("done:4");
@@ -54,6 +55,7 @@ it.effect(
               yield* Deferred.succeed(started, undefined);
               yield* Deferred.await(finish);
               order.push("write finished");
+              return false;
             }),
           close: Effect.sync(() => {
             order.push("metadata removed");
@@ -63,7 +65,7 @@ it.effect(
       );
       yield* Scope.addFinalizer(scope, Deferred.succeed(closing, undefined));
       yield* Deferred.await(started);
-      set("running");
+      set("working");
       const close = yield* Effect.forkChild(Scope.close(scope, Exit.void));
       yield* Deferred.await(closing);
       expect(order).toEqual(["idle"]);
@@ -72,4 +74,32 @@ it.effect(
       yield* TestClock.adjust(2_000);
       expect(order).toEqual(["idle", "write finished", "metadata removed"]);
     }),
+);
+
+it.effect("polls only until the published state is acknowledged, then resumes after a change", () =>
+  Effect.gen(function* () {
+    const writes = yield* Queue.unbounded<string>();
+    let acknowledged = false;
+    const set = yield* makeStatusPublisher({
+      publish: ({ state, revision }) =>
+        Effect.gen(function* () {
+          yield* Queue.offer(writes, `${state}:${revision}`);
+          return acknowledged;
+        }),
+      close: Effect.void,
+    });
+    expect(yield* Queue.take(writes)).toBe("idle:0");
+    yield* TestClock.adjust(1_000);
+    expect(yield* Queue.take(writes), "unacknowledged state keeps polling").toBe("idle:0");
+    acknowledged = true;
+    yield* TestClock.adjust(1_000);
+    expect(yield* Queue.take(writes), "last poll observes the acknowledgement").toBe("idle:0");
+    yield* TestClock.adjust(10_000);
+    expect(yield* Queue.size(writes), "acknowledged state stops polling").toBe(0);
+    acknowledged = false;
+    set("working");
+    expect(yield* Queue.take(writes), "a state change wakes the publisher").toBe("working:1");
+    yield* TestClock.adjust(1_000);
+    expect(yield* Queue.take(writes), "polling resumes for the new state").toBe("working:1");
+  }),
 );

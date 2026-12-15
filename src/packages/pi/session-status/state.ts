@@ -5,7 +5,7 @@ export const statusDefinitions = {
   done: { role: "success", priority: 1, glyph: "✓" },
   error: { role: "error", priority: 2, glyph: "✗" },
   // Static: animating at Pi's loader cadence would need a tmux write every 80 ms.
-  running: { role: "accent", priority: 3, glyph: "⠾" },
+  working: { role: "accent", priority: 3, glyph: "⠾" },
 } as const satisfies Record<string, { role: ThemeColor; priority: number; glyph: string }>;
 
 export type StatusState = keyof typeof statusDefinitions;

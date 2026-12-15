@@ -16,6 +16,8 @@ interface PaneStatus {
   owner: string;
   value: string;
   state: StatusState;
+  /** The state string as stored; acknowledgement must not rewrite another version's vocabulary. */
+  stored: string;
   seen: boolean;
   color: string;
 }
@@ -35,7 +37,8 @@ function parsePane(line: string): PaneStatus | undefined {
     !/^%\d+$/.test(pane) ||
     !/^@\d+$/.test(window) ||
     !/^[1-9]\d*-[0-9a-f-]{36}$/.test(owner) ||
-    !isStatusState(state) ||
+    // Accept the legacy `running` spelling of `working` from older peers.
+    !isStatusState(state === "running" ? "working" : state) ||
     (seen !== "0" && seen !== "1") ||
     !colorPattern.test(color) ||
     // Accept legacy frame digits; current writers emit 0.
@@ -47,7 +50,8 @@ function parsePane(line: string): PaneStatus | undefined {
     window,
     owner,
     value: [state, seen, color, frame].join("|"),
-    state,
+    state: state === "running" ? "working" : (state as StatusState),
+    stored: state,
     seen: seen === "1",
     color,
   };
@@ -120,7 +124,7 @@ function acknowledge(rows: string[], viewed: boolean): WindowSnapshot {
         value = `${pane.pane}||~`;
       } else {
         if (viewed && !pane.seen) {
-          const acknowledged = `${pane.state}|1|${pane.color}|0`;
+          const acknowledged = `${pane.stored}|1|${pane.color}|0`;
           snapshot.commands.push(
             guarded(pane, `set-option -p -t ${pane.pane} ${paneOption} '${acknowledged}'`),
           );
@@ -212,11 +216,13 @@ export class TmuxStatus {
     });
   }
 
-  update(state: StatusState, color: string, revision?: number): Promise<void> {
+  /** Resolves true when this pane's published state is acknowledged (or nothing can be published). */
+  update(state: StatusState, color: string, revision?: number): Promise<boolean> {
     if (this.closed || !this.valid || !isStatusState(state) || !colorPattern.test(color))
-      return Promise.resolve();
+      return Promise.resolve(true);
+    let acknowledged = false;
     this.pending = this.pending.then(async () => {
-      // A coalesced running -> done cycle must rearm attention even if the
+      // A coalesced working -> done cycle must rearm attention even if the
       // previous published state was also done.
       const unchanged = state === this.state && revision === this.revision;
       // Read acknowledgement at the write boundary: another pane's poll may
@@ -233,7 +239,9 @@ export class TmuxStatus {
           `#{&&:${equal(ownerOption, this.owner)},#{!=:#{${paneOption}},${desired}}}`,
           `set-option -p -F -t ${this.pane} ${paneOption} '${desired}'`,
         ];
-        if (!(await this.aggregate([publish]))) return;
+        const result = await this.aggregate([publish]);
+        if (result === undefined) return;
+        acknowledged = result;
       } else {
         // Confirm the claim separately: a failed snapshot must not trigger a new claim.
         const claim = batch([
@@ -245,12 +253,13 @@ export class TmuxStatus {
       }
       this.state = state;
       this.revision = revision;
-      if (claiming) await this.aggregate();
+      if (claiming) acknowledged = (await this.aggregate()) ?? false;
     });
-    return this.pending;
+    return this.pending.then(() => acknowledged);
   }
 
-  private async aggregate(publish: string[][] = []): Promise<boolean> {
+  /** Undefined when the snapshot failed; otherwise whether this pane is acknowledged. */
+  private async aggregate(publish: string[][] = []): Promise<boolean | undefined> {
     const output = await this.run(
       batch([
         ...publish,
@@ -263,19 +272,23 @@ export class TmuxStatus {
         ["list-clients", "-F", "#{window_id}"],
       ]),
     );
-    if (output === undefined) return false;
+    if (output === undefined) return undefined;
     // Client rows are window IDs (@n); pane rows start with %n.
     const lines = output.split("\n");
     const viewed = new Set(lines.filter((line) => /^@\d+$/.test(line)));
     const commands: string[][] = [];
+    let acknowledged = false;
     for (const [window, current] of windowRows(lines)) {
       const snapshot = acknowledge(current.rows, viewed.has(window));
+      const own = snapshot.panes.find((pane) => pane.owner === this.owner);
+      if (own) acknowledged = own.seen;
       commands.push(...snapshot.commands);
       const command = windowCommand(window, current, snapshot);
       if (command) commands.push(command);
     }
-    if (commands.length) await this.run(batch(commands));
-    return true;
+    // The acknowledgement write is part of this batch; keep polling if it failed.
+    if (commands.length && (await this.run(batch(commands))) === undefined) return false;
+    return acknowledged;
   }
 
   close(): Promise<void> {

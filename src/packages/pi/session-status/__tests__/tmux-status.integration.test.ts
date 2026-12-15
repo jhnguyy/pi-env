@@ -23,11 +23,11 @@ import { TmuxStatus } from "../tmux";
 const execute = promisify(execFile);
 const palette: Record<StatusState, string> = {
   idle: "colour8",
-  running: "#123456",
+  working: "#123456",
   done: "#345678",
   error: "colour196",
 };
-const glyphs = { idle: "○", done: "✓", error: "✗", running: "⠾" };
+const glyphs = { idle: "○", done: "✓", error: "✗", working: "⠾" };
 
 // Native Pi drives lifecycle events; only inference and the terminal UI adapter are
 // local fixtures. Transport scenarios below drive the public transport directly.
@@ -289,7 +289,7 @@ async function nativeSession(f: TmuxFixture, mode: "tui" | "print" | "rpc" = "tu
   };
 }
 
-// A provider-side gate gives the test an observable running boundary without
+// A provider-side gate gives the test an observable working boundary without
 // timing assumptions. Cancellation resolves through the provider's real signal.
 function responseGate(): { step: FauxResponseStep; entered: Promise<void>; release: () => void } {
   let enter!: () => void;
@@ -314,7 +314,7 @@ function responseGate(): { step: FauxResponseStep; entered: Promise<void>; relea
 
 describe("tmux status integration (real isolated server)", () => {
   it.each([false, true])(
-    "aggregates running > error > done > idle despite layout order (linked=%s)",
+    "aggregates working > error > done > idle despite layout order (linked=%s)",
     async (linked) => {
       const f = await fixture();
       // Exercise the transport without either of tmux's implicit UTF-8 hints.
@@ -338,7 +338,7 @@ describe("tmux status integration (real isolated server)", () => {
             "sleep 300",
           ),
         );
-      const states: StatusState[] = ["idle", "done", "error", "running"];
+      const states: StatusState[] = ["idle", "done", "error", "working"];
       const owners = panes.map((pane) => f.transport(pane));
       for (let i = 0; i < states.length; i++) await owners[i].update(states[i], palette[states[i]]);
       for (let i = states.length - 1; i >= 0; i--) {
@@ -352,7 +352,7 @@ describe("tmux status integration (real isolated server)", () => {
     },
   );
 
-  it("aggregates running panes written by an earlier, animated version", async () => {
+  it("aggregates legacy running panes written by an earlier, animated version", async () => {
     const f = await fixture();
     const earlier = await f.command(
       "split-window",
@@ -381,8 +381,18 @@ describe("tmux status integration (real isolated server)", () => {
       "@pi_agent_pane_status",
       "running|0|#123456|7",
     );
-    await f.transport().update("idle", palette.idle);
-    expect(await f.indicator(), "an earlier frame value is accepted").toBe(indicator("running"));
+    const transport = f.transport();
+    expect(await transport.update("idle", palette.idle), "unviewed idle is unacknowledged").toBe(
+      false,
+    );
+    expect(await f.indicator(), "legacy running counts as working").toBe(indicator("working"));
+    expect(await f.rank(), "legacy running keeps working priority").toBe("3#123456");
+    await f.client("status-test");
+    expect(await transport.update("idle", palette.idle, 1), "viewing acknowledges").toBe(true);
+    expect(await f.paneValue(earlier), "acknowledgement keeps the peer's vocabulary").toBe(
+      "running|1|#123456|0",
+    );
+    expect(await f.indicator()).toBe(indicator("working", true));
   });
 
   it("keeps a replacement owner's metadata safe from stale updates and cleanup", async () => {
@@ -392,7 +402,7 @@ describe("tmux status integration (real isolated server)", () => {
     const replacement = f.transport();
     await replacement.update("done", palette.done);
     const owner = await f.command("display-message", "-p", "-t", f.pane, "#{@pi_agent_owner}");
-    await old.update("running", palette.running);
+    await old.update("working", palette.working);
     await old.close();
     expect(await f.paneValue(), "old update/close cannot overwrite replacement").toBe(
       "done|0|#345678|0",
@@ -402,7 +412,7 @@ describe("tmux status integration (real isolated server)", () => {
       "replacement retains ownership",
     ).toBe(owner);
     await replacement.close();
-    await replacement.update("running", palette.running);
+    await replacement.update("working", palette.working);
     expect(await f.indicator(), "closed owner cannot rearm").toBe("");
   });
 
@@ -411,22 +421,22 @@ describe("tmux status integration (real isolated server)", () => {
     await f.command("new-session", "-d", "-s", "elsewhere", "sleep 300");
     await f.client("elsewhere");
     const transport = f.transport();
-    await transport.update("running", palette.running);
-    expect(await f.indicator(), "unviewed window is bold").toBe(indicator("running"));
+    expect(await transport.update("working", palette.working), "unviewed").toBe(false);
+    expect(await f.indicator(), "unviewed window is bold").toBe(indicator("working"));
     await f.client("status-test");
-    await transport.update("running", palette.running);
+    expect(await transport.update("working", palette.working), "viewed").toBe(true);
     const viewed = await f.paneValue();
-    expect(viewed, "second client acknowledges running").toBe("running|1|#123456|0");
-    expect(await f.indicator()).toBe(indicator("running", true));
+    expect(viewed, "second client acknowledges working").toBe("working|1|#123456|0");
+    expect(await f.indicator()).toBe(indicator("working", true));
     await f.command("switch-client", "-t", "elsewhere");
     await expect
       .poll(async () => (await f.command("list-clients", "-F", "#{window_id}")).split("\n"), {
         timeout: 7_000,
       })
       .not.toContain(f.window);
-    await transport.update("running", "#abcdef");
+    await transport.update("working", "#abcdef");
     expect(await f.paneValue(), "polling and theme changes preserve acknowledgement").toBe(
-      "running|1|#abcdef|0",
+      "working|1|#abcdef|0",
     );
     expect(await f.indicator()).toBe("#[fg=#abcdef,nodim]⠾");
     await transport.update("done", palette.done);
@@ -486,7 +496,7 @@ describe("tmux status integration (real isolated server)", () => {
     await transport.update("done", palette.done, 0);
     expect(await f.indicator(), "previous completion is viewed").toBe(indicator("done", true));
     await f.command("switch-client", "-t", "elsewhere");
-    // Session polling can coalesce done -> running -> done into one write.
+    // Session polling can coalesce done -> working -> done into one write.
     // A failed publication must not consume the new revision either.
     vi.stubEnv("PATH", f.root);
     try {
@@ -515,12 +525,12 @@ describe("tmux status integration (real isolated server)", () => {
     try {
       await expect
         .poll(() => f.paneValue(), { timeout: 7_000 })
-        .toMatch(/^running\|[01]\|#123456\|0$/);
-      await expect.poll(() => f.indicator(), { timeout: 7_000 }).toBe(indicator("running"));
+        .toMatch(/^working\|[01]\|#123456\|0$/);
+      await expect.poll(() => f.indicator(), { timeout: 7_000 }).toBe(indicator("working"));
       n.setTheme(theme("#abcdef"));
       await expect
         .poll(() => f.paneValue(), { timeout: 7_000 })
-        .toMatch(/^running\|[01]\|#abcdef\|0$/);
+        .toMatch(/^working\|[01]\|#abcdef\|0$/);
     } finally {
       gate.release();
       await run;
@@ -549,7 +559,7 @@ describe("tmux status integration (real isolated server)", () => {
     try {
       await expect
         .poll(() => f.paneValue(), { timeout: 7_000 })
-        .toMatch(/^running\|[01]\|#abcdef\|0$/);
+        .toMatch(/^working\|[01]\|#abcdef\|0$/);
       await n.session.abort();
       await cancelled;
     } finally {
@@ -604,7 +614,7 @@ describe("tmux status integration (real isolated server)", () => {
     }
   });
 
-  it("keeps native automatic recovery running until the retry settles", async () => {
+  it("keeps native automatic recovery working until the retry settles", async () => {
     const f = await fixture();
     const n = await nativeSession(f, "tui", true);
     const retryEvents: string[] = [];
@@ -621,7 +631,7 @@ describe("tmux status integration (real isolated server)", () => {
     try {
       await expect
         .poll(() => f.paneValue(), { timeout: 7_000 })
-        .toMatch(/^running\|[01]\|#123456\|0$/);
+        .toMatch(/^working\|[01]\|#123456\|0$/);
       expect(retryEvents, "native retry really occurred").toContain("auto_retry_start");
     } finally {
       gate.release();
@@ -651,7 +661,7 @@ describe("tmux status integration (real isolated server)", () => {
     try {
       await expect
         .poll(() => f.paneValue(), { timeout: 7_000 })
-        .toMatch(/^running\|[01]\|#123456\|0$/);
+        .toMatch(/^working\|[01]\|#123456\|0$/);
       n.session.abortCompaction();
       await run;
     } finally {
@@ -675,7 +685,7 @@ describe("tmux status integration (real isolated server)", () => {
     try {
       await expect
         .poll(() => f.paneValue(), { timeout: 7_000 })
-        .toMatch(/^running\|[01]\|#123456\|0$/);
+        .toMatch(/^working\|[01]\|#123456\|0$/);
     } finally {
       compactGate.release();
       await compacting;
@@ -748,7 +758,7 @@ describe("tmux status integration (real isolated server)", () => {
         try {
           await expect
             .poll(() => f.paneValue(), { timeout: 7_000 })
-            .toMatch(/^running\|[01]\|#123456\|0$/);
+            .toMatch(/^working\|[01]\|#123456\|0$/);
           n.session.abortCompaction();
           await rejected;
         } finally {
