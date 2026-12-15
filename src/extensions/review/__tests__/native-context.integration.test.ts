@@ -45,18 +45,18 @@ it("loads the built get-only extension and natively discovers and expands the re
     const created = await createAgentSessionFromServices({
       services,
       model: provider.getModel(),
-      tools: ["review"],
+      tools: ["pr_context"],
       sessionManager: SessionManager.inMemory(root),
     });
     session = created.session;
     expect(created.extensionsResult.errors).toEqual([]);
     const extension = created.extensionsResult.extensions.find((entry) =>
-      entry.tools.has("review"),
+      entry.tools.has("pr_context"),
     )!;
     expect(extension).toBeDefined();
     expect(extension.handlers.size).toBe(0);
     expect([...extension.commands.keys()]).toEqual(["review"]);
-    expect(session.getActiveToolNames()).toEqual(["review"]);
+    expect(session.getActiveToolNames()).toEqual(["pr_context"]);
     await session.bindExtensions({ mode: "print" });
     provider.setResponses([fauxAssistantMessage("Skill expansion received")]);
     await session.prompt("/skill:review inspect this supplied diff");
@@ -74,11 +74,11 @@ it("loads the built get-only extension and natively discovers and expands the re
     });
     // Invalid input exercises native schema/dispatch without GitHub access.
     provider.setResponses([
-      fauxAssistantMessage(fauxToolCall("review", { command: "pr", action: "create" }), {
+      fauxAssistantMessage(fauxToolCall("pr_context", { command: "pr", action: "create" }), {
         stopReason: "toolUse",
       }),
       fauxAssistantMessage(
-        fauxToolCall("review", { command: "pr", action: "get", url: "invalid" }),
+        fauxToolCall("pr_context", { command: "pr", action: "get", url: "invalid" }),
         { stopReason: "toolUse" },
       ),
       fauxAssistantMessage("Validation complete"),

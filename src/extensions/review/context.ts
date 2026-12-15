@@ -425,7 +425,7 @@ function* formatChunks(page: PullRequestContextPage) {
   const navigation = page.nextCursor
     ? [
         "More feedback is available.",
-        `Use \`review pr get\` with cursor ${JSON.stringify(page.nextCursor)}.`,
+        `Call \`pr_context\` again with cursor ${JSON.stringify(page.nextCursor)}.`,
       ].join("\n")
     : "No additional feedback pages are available.";
   yield [

@@ -31,7 +31,7 @@ export const PrReviewParamsSchema = Type.Object(
     cursor: Type.Optional(
       Type.String({
         maxLength: 4096,
-        description: "Opaque pagination cursor returned by a prior review pr get result.",
+        description: "Opaque pagination cursor returned by a prior pr_context result.",
       }),
     ),
     pageSize: Type.Optional(
