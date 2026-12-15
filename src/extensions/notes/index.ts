@@ -23,7 +23,6 @@ export type {
   NoteEntry,
   NoteSearchResult,
   NotesDeleteRequest,
-  NotesIndex,
   NotesListRequest,
   NotesListResponse,
   NotesListResult,
@@ -65,14 +64,8 @@ export async function activateNotesExtension(
     piOptions: {
       renderCall(args, theme) {
         let text = theme.fg("toolTitle", theme.bold("notes"));
-        if (args.collection) text += ` ${theme.fg("accent", String(args.collection))}`;
         text += ` ${theme.fg("accent", String(args.action))}`;
-        const subject =
-          ("target" in args ? args.target : undefined) ??
-          ("path" in args ? args.path : undefined) ??
-          ("selector" in args ? args.selector : undefined) ??
-          ("date" in args ? args.date : undefined);
-        if (subject) text += ` ${theme.fg("muted", String(subject))}`;
+        if (args.path) text += ` ${theme.fg("muted", String(args.path))}`;
         const query = "query" in args ? args.query : undefined;
         if (query) text += ` ${theme.fg("muted", `q=${String(query)}`)}`;
         return new Text(text, 0, 0);
@@ -85,11 +78,11 @@ export async function activateNotesExtension(
         if (expanded) return new Text(rawText, 0, 0);
 
         const details = result.details as Contract.NotesToolDetails | undefined;
-        const count = details?.items?.length ?? details?.notes?.length ?? details?.results?.length;
+        const count = details?.items?.length ?? details?.results?.length;
         const suffix = count === undefined ? "" : ` (${count})`;
-        const collection = context.args.collection ? ` ${String(context.args.collection)}` : "";
+        const subject = context.args.path ? ` ${String(context.args.path)}` : "";
         return new Text(
-          theme.fg("success", `✓ notes${collection} ${String(context.args.action)}${suffix}`),
+          theme.fg("success", `✓ notes ${String(context.args.action)}${subject}${suffix}`),
           0,
           0,
         );

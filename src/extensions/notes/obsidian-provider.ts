@@ -16,7 +16,6 @@ import {
 import path from "node:path";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 import {
-  MAX_INDEX_ENTRIES,
   MAX_NOTE_BYTES,
   MAX_NOTE_COUNT,
   MAX_SEARCH_QUERY_LENGTH,
@@ -79,14 +78,6 @@ class ObsidianProvider implements NotesProvider {
     private readonly root: string,
     private readonly options: ObsidianProviderOptions,
   ) {}
-
-  async index(signal?: AbortSignal) {
-    const { entries } = await this.list({ limit: MAX_NOTE_COUNT }, signal);
-    return {
-      text: formatObsidianIndex(entries),
-      entries: entries.slice(0, MAX_INDEX_ENTRIES),
-    };
-  }
 
   // oxlint-disable-next-line eslint/complexity -- Preserve existing control flow in the source move.
   async list(request: NotesListRequest, signal?: AbortSignal) {
@@ -732,25 +723,6 @@ async function atomicReplace(
 
 function temporaryPath(target: string): string {
   return path.join(path.dirname(target), `.${path.basename(target)}.${randomUUID()}.tmp`);
-}
-
-function formatObsidianIndex(notes: readonly NoteEntry[]): string {
-  const rootCounts = new Map<string, number>();
-  for (const note of notes) {
-    const root = note.path.includes("/") ? (note.path.split("/", 1)[0] ?? "(root)") : "(root)";
-    rootCounts.set(root, (rootCounts.get(root) ?? 0) + 1);
-  }
-  const roots = [...rootCounts.entries()]
-    .sort(([left], [right]) => left.localeCompare(right))
-    .slice(0, 100)
-    .map(([root, count]) => `${root.slice(0, 64)}(${count})`)
-    .join(",");
-  return [
-    `[Notes Index]|provider:obsidian|count:${notes.length}`,
-    "|Markdown files only. Hidden directories and Obsidian metadata are excluded.",
-    "|Use list with a prefix for authoritative inventory. Read nearby notes before choosing a destination.",
-    `|roots:${roots || "(empty)"}`,
-  ].join("\n");
 }
 
 function markdownTitle(content: string): string | undefined {

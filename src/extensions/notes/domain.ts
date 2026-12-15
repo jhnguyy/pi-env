@@ -2,8 +2,6 @@ import * as Data from "effect/Data";
 
 export const MAX_NOTE_BYTES = 1_048_576;
 export const MAX_NOTE_COUNT = 10_000;
-export const MAX_INDEX_BYTES = 16_384;
-export const MAX_INDEX_ENTRIES = 200;
 export const MAX_SEARCH_QUERY_LENGTH = 1_000;
 export const MAX_SEARCH_RESULTS = 100;
 // A collection cursor can embed one full UTF-8 note path and its selection scope.
@@ -18,12 +16,6 @@ export interface NoteEntry {
   readonly revision?: string;
   readonly size?: number;
   readonly modifiedAt?: number;
-}
-
-export interface NotesIndex {
-  /** Bounded provider-owned orientation and store conventions. */
-  readonly text: string;
-  readonly entries?: readonly NoteEntry[];
 }
 
 export interface NoteDocument extends NoteEntry {
@@ -81,11 +73,9 @@ export interface NotesMutationResult {
 /** Every registered provider implements this storage-neutral baseline contract. */
 export interface NotesProvider {
   readonly id: string;
-  index(signal?: AbortSignal): Promise<NotesIndex>;
   list(request: NotesListRequest, signal?: AbortSignal): Promise<NotesListResponse>;
   read(path: string, signal?: AbortSignal): Promise<NoteDocument>;
   search(request: NotesSearchRequest, signal?: AbortSignal): Promise<readonly NoteSearchResult[]>;
-  resolve?(reference: string, signal?: AbortSignal): Promise<NoteDocument>;
   write(request: NotesWriteRequest, signal?: AbortSignal): Promise<NotesMutationResult>;
   delete(request: NotesDeleteRequest, signal?: AbortSignal): Promise<NotesMutationResult>;
 }
@@ -99,11 +89,11 @@ export type NotesProviderErrorCode =
   | "ambiguous-edit"
   | "missing-edit"
   | "conflict"
-  | "unsupported-reference"
   | "invalid-provider"
   | "duplicate-provider"
   | "provider-unavailable"
   | "resource-limit"
+  | "unreadable-item"
   | "io";
 
 export class NotesProviderError extends Data.TaggedError("NotesProviderError")<{
@@ -111,3 +101,16 @@ export class NotesProviderError extends Data.TaggedError("NotesProviderError")<{
   readonly message: string;
   readonly cause?: unknown;
 }> {}
+
+/** Match by tag: separately bundled entry points each carry their own error class. */
+export function isNotesProviderError(
+  cause: unknown,
+  code?: NotesProviderErrorCode,
+): cause is NotesProviderError {
+  return (
+    typeof cause === "object" &&
+    cause !== null &&
+    (cause as { readonly _tag?: unknown })._tag === "NotesProviderError" &&
+    (code === undefined || (cause as { readonly code?: unknown }).code === code)
+  );
+}

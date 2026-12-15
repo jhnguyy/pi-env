@@ -167,25 +167,22 @@ describe("native tool workflows", () => {
         fauxAssistantMessage("done"),
         fauxAssistantMessage(
           fauxToolCall("notes", {
-            collection: "wiki",
             action: "write",
-            target: "smoke.md",
+            path: "wiki/smoke.md",
             content: "# Smoke\n\nsynthetic-note",
             revision: null,
           }),
           { stopReason: "toolUse" },
         ),
         fauxAssistantMessage("done"),
-        fauxAssistantMessage(
-          fauxToolCall("notes", { collection: "wiki", action: "read", target: "smoke.md" }),
-          { stopReason: "toolUse" },
-        ),
+        fauxAssistantMessage(fauxToolCall("notes", { action: "read", path: "wiki/smoke.md" }), {
+          stopReason: "toolUse",
+        }),
         fauxAssistantMessage("done"),
         fauxAssistantMessage(
           fauxToolCall("notes", {
-            collection: "wiki",
             action: "write",
-            target: "smoke.md",
+            path: "wiki/smoke.md",
             content: "unguarded overwrite",
             revision: null,
           }),
