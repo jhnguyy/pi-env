@@ -166,3 +166,16 @@ it("leaves aborted runs, disabled settings, and small contexts alone", async () 
     0, 0, 0,
   ]);
 });
+
+it("does not compact a session again after any compaction", async () => {
+  const session = harness();
+  session.state.branch = [
+    { type: "message", id: "leaf-0" },
+    { type: "compaction", id: "compaction-1" },
+    { type: "message", id: "leaf-1" },
+  ];
+  session.finishTurn();
+
+  await vi.advanceTimersByTimeAsync(TTL_MS);
+  expect(session.compactions).toHaveLength(0);
+});

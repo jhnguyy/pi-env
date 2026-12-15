@@ -30,8 +30,8 @@ function conversationTip(sessionManager: ExtensionContext["sessionManager"]): st
 }
 
 /**
- * Runs Pi's compaction on an idle session just before its prompt cache expires: at the point where Pi's warmer
- * decides whether to refresh, if it did not. The lifetime is the model's `promptCache` for the active retention.
+ * Runs Pi's compaction on an idle, never-compacted session just before its prompt cache expires: at the point where
+ * Pi's warmer decides whether to refresh, if it did not. The lifetime is the model's `promptCache` for the active retention.
  * `warmConversation` gives the summary step the cached conversation while that compaction runs.
  */
 export function bindIdleCompaction(
@@ -99,7 +99,8 @@ export function bindIdleCompaction(
     const settings = deps.settings(ctx.cwd);
     const ttlMs = ctx.model ? getPromptCacheTtlMs(ctx.model, undefined) : undefined;
     if (!settings.enabled || !tipId || ttlMs === undefined) return;
-    // Pi reports no token count until the first response after a compaction, so that compaction cannot repeat.
+    // A compacted context is mostly its summary; compacting again would only re-summarize the summary.
+    if (ctx.sessionManager.getBranch().some((entry) => entry.type === "compaction")) return;
     if ((ctx.getContextUsage()?.tokens ?? 0) < settings.minContextTokens) return;
     watch = { ctx, tipId, ttlMs };
     compactBeforeExpiry(watch);
