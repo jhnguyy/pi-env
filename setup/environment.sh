@@ -23,16 +23,6 @@ setup_detect_environment() {
     0:none) context_label="host" ;;
     0:*) context_label="vm/container:$virt_label" ;;
   esac
-
-  has_gui=0
-  if [ "$os_label" = "macOS" ] || [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; then
-    has_gui=1
-  fi
-
-  case "${PI_ENV_LINK_GHOSTTY:-0}:$is_devcontainer:$has_gui" in
-    1:*|0:0:1) should_link_ghostty=1 ;;
-    *) should_link_ghostty=0 ;;
-  esac
 }
 
 setup_check_prerequisites() {
@@ -48,15 +38,4 @@ setup_check_prerequisites() {
   echo "  —  platform: $os_label"
   echo "  —  context: $context_label"
   check_recommended_commands tmux gh rg
-
-  if [ "$should_link_ghostty" -eq 1 ]; then
-    if command -v ghostty >/dev/null 2>&1; then
-      ok "ghostty"
-    else
-      echo "  —  ghostty not found (recommended for GUI hosts/VMs; see docs/prerequisites.md)"
-    fi
-    echo "  —  font: JetBrains Mono recommended for Ghostty"
-  else
-    echo "  —  ghostty skipped for $context_label (set PI_ENV_LINK_GHOSTTY=1 to force linking)"
-  fi
 }

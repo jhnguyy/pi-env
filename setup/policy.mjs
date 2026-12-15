@@ -29,12 +29,6 @@ export function deriveSetupPolicy(env = process.env) {
       tmux: Object.freeze({
         configure: !terminalManagedExternally,
       }),
-      ghostty: Object.freeze({
-        configure: !terminalManagedExternally,
-        // setup/environment.sh detects whether this host needs Ghostty.
-        needed: flag(env, "SHOULD_LINK_GHOSTTY"),
-        context: env.CONTEXT_LABEL || "this context",
-      }),
     }),
     repoTools: Object.freeze({
       installHooks: !flag(env, "PI_ENV_SKIP_REPO_HOOKS"),

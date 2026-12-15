@@ -51,10 +51,10 @@ If that operation fails, use --portable explicitly to select Nub instead.
 Options:
   --reset          Back up and replace user settings with the initial baseline.
   --nix-managed    Force Nix/Home Manager ownership of shell and terminal config.
-                   Skips PATH profile edits, tmux writes, and Ghostty writes.
+                   Skips PATH profile edits and tmux writes.
   --portable       Force portable setup. Setup may update shell profiles and link
                    terminal config when appropriate.
-  --no-terminal    Skip tmux and Ghostty setup.
+  --no-terminal    Skip tmux setup.
   --no-path        Skip shell profile PATH edits.
   --no-repo-hooks  Skip repo hook installation.
   --no-home-manager

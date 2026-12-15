@@ -33,7 +33,6 @@ function configurePi({ home, agentDir, appendFile }) {
       PI_AGENT_DIR: agentDir,
       PI_CODING_AGENT_DIR: agentDir,
       XDG_CONFIG_HOME: join(home, ".config"),
-      GHOSTTY_CONFIG_DIR: join(home, ".config/ghostty"),
     },
   });
   if (result.error) throw result.error;

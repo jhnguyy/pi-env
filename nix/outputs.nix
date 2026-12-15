@@ -85,6 +85,7 @@ in
   packages = {
     default = toolchain;
     inherit (packages) atuin hunk pi tmux toolchain tools;
+    openmono = pkgs.callPackage ./openmono.nix { };
     pi-launcher = piLauncher;
     build-tools = packages.buildTools;
   }

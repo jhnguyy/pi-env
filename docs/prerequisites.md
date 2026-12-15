@@ -18,7 +18,7 @@ Before following the article’s steps, record whether `/nix/.fseventsd/no_log` 
 
 ## Recommended tools
 
-Setup [reports](../setup/environment.sh) missing recommended tools, including Ghostty on GUI hosts, but does not install them. The [Ghostty config](../ghostty/config) selects its font. See [themes](themes.md#terminals) for terminal installation.
+Setup [reports](../setup/environment.sh) missing recommended tools but does not install them. See [themes](themes.md#terminals) for tmux and optional desktop fonts.
 
 ## tmux window naming
 

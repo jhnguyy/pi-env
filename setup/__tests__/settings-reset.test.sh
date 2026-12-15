@@ -13,7 +13,7 @@ same_bytes() {
 }
 
 export HOME="$TMP/home"
-export XDG_CONFIG_HOME="$HOME/.config" GHOSTTY_CONFIG_DIR="$HOME/.config/ghostty"
+export XDG_CONFIG_HOME="$HOME/.config"
 unset PI_AGENT_DIR
 export PI_CODING_AGENT_DIR="$TMP/selected-agent"
 UNSELECTED='{"defaultThinkingLevel":"high"}'
