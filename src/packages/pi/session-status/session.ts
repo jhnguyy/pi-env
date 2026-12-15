@@ -8,7 +8,8 @@ const POLL_MS = 1_000;
 
 type Snapshot = { state: StatusState; revision: number };
 type StatusPort<E> = {
-  publish(snapshot: Snapshot): Effect.Effect<void, E>;
+  /** Resolves true once the pane's state is acknowledged, so polling can stop until the next change. */
+  publish(snapshot: Snapshot): Effect.Effect<boolean, E>;
   close: Effect.Effect<void, E>;
 };
 
@@ -22,15 +23,16 @@ export const makeStatusPublisher = Effect.fnUntraced(function* <E>(
   yield* Effect.addFinalizer(() => Effect.ignore(port.close));
 
   const publish = Effect.suspend(() => port.publish(latest)).pipe(
-    Effect.ignore,
+    // A failed write must keep polling so it is retried.
+    Effect.orElseSucceed(() => false),
     // Let the bounded tmux write finish before cleanup removes its pane metadata.
     Effect.uninterruptible,
   );
   yield* Effect.forkScoped(
     Effect.forever(
       Effect.gen(function* () {
-        yield* publish;
-        yield* Effect.race(Queue.take(wakeup), poll);
+        const acknowledged = yield* publish;
+        yield* acknowledged ? Queue.take(wakeup) : Effect.race(Queue.take(wakeup), poll);
       }),
     ),
   );
@@ -59,7 +61,7 @@ const openStatus = Effect.fnUntraced(function* (pane: string, ctx: ExtensionCont
           Effect.tryPromise(async () => {
             const color = ctx.ui.theme.colors[statusDefinitions[state].role];
             const value = color.kind === "indexed" ? `colour${color.index}` : colorToHex(color);
-            await transport.update(state, value, revision);
+            return await transport.update(state, value, revision);
           }),
         close: Effect.tryPromise(() => transport.close()),
       },
@@ -74,7 +76,7 @@ export function bindSessionStatus(pi: Pick<ExtensionAPI, "on">): void {
   const lifecycle = Semaphore.makeUnsafe(1);
   let status: Effect.Success<ReturnType<typeof openStatus>> | undefined;
   let runActive = false;
-  let result: Exclude<StatusState, "running"> = "done";
+  let result: Exclude<StatusState, "working"> = "done";
 
   const close = Effect.suspend(() => {
     const closing = status;
@@ -96,13 +98,13 @@ export function bindSessionStatus(pi: Pick<ExtensionAPI, "on">): void {
     ),
   );
 
-  const running = () => {
+  const working = () => {
     runActive = true;
     result = "done";
-    status?.set("running");
+    status?.set("working");
   };
-  pi.on("before_agent_start", running);
-  pi.on("agent_start", running);
+  pi.on("before_agent_start", working);
+  pi.on("agent_start", working);
   pi.on("message_end", ({ message }) => {
     if (message.role === "assistant") {
       switch (message.stopReason) {
@@ -118,7 +120,7 @@ export function bindSessionStatus(pi: Pick<ExtensionAPI, "on">): void {
     }
   });
   pi.on("session_before_compact", () => {
-    status?.set("running");
+    status?.set("working");
   });
   pi.on("session_compact", (event) => {
     if (!runActive && !event.willRetry) status?.set("done");
