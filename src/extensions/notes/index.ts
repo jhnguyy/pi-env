@@ -6,7 +6,7 @@ import { Effect } from "effect";
 
 import { loadNotesSettingsEffect } from "./config";
 import * as Settings from "../../packages/pi/settings/settings";
-import * as Contract from "./contract";
+import type * as Contract from "./contract";
 import * as CodingAgent from "./coding-agent";
 import * as Provider from "./provider";
 import { registerNotesProviderEventBridge } from "./provider-events";

@@ -390,6 +390,7 @@ it("preserves native target trust, defaults and explicit selection safety", asyn
     () => vi.unstubAllEnvs(),
   );
   vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+  vi.stubEnv("PI_PACKAGE_DIR", undefined);
   {
     await mkdir(agentDir);
     await mkdir(join(target, ".pi"), { recursive: true });
@@ -417,7 +418,10 @@ export default function(pi) {
     );
     const managed = (name: string, body: string) =>
       `<!-- pi-env:${name}:start -->\n${body}\n<!-- pi-env:${name}:end -->\n`;
-    await writeFile(join(agentDir, "SYSTEM.md"), managed("system", "Managed core prompt."));
+    await writeFile(
+      join(agentDir, "SYSTEM.md"),
+      managed("system", "Managed core prompt.\nDocs: {{pi_package_dir}}"),
+    );
     await writeFile(
       join(agentDir, "APPEND_SYSTEM.md"),
       `Personal rule.\n\n${managed("append-system", "Shared system guidance.")}`,
@@ -506,6 +510,8 @@ export default function(pi) { initSubagent(pi); pi.on('session_start',()=> { wri
     const parentPrompt = getCurrentSystemPrompt(parent.messages);
     const childPrompt = getCurrentSystemPrompt(child.inspect().messages);
     expect(parentPrompt.startsWith("Managed core prompt.")).toBe(true);
+    const docs = /^Docs: (.+)$/m.exec(parentPrompt)?.[1];
+    expect(docs && existsSync(join(docs, "docs/index.md"))).toBe(true);
     expect(parentPrompt).toContain("Personal rule.\n\nShared system guidance.");
     expect(parentPrompt).toContain(
       "<root_guidance>\nRoot presentation guidance.\n</root_guidance>",

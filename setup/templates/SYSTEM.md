@@ -7,5 +7,5 @@ You work with the user in pi, an agent harness, one turn at a time: the user sen
 </tools>
 
 <pi_docs>
-Pi's documentation is under `$PI_PACKAGE_DIR` (`README.md`, `docs/index.md`, `examples/`). Read it only for questions about pi itself. Before changing the harness, read the relevant docs in full.
+Pi's documentation is under `{{pi_package_dir}}`: `README.md`, `docs/index.md`, and `examples/`. Read it only for questions about pi itself. Before changing the harness, read the relevant docs in full.
 </pi_docs>
