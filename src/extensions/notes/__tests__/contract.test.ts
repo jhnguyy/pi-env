@@ -485,23 +485,48 @@ describe("notes tool contract", () => {
     ]);
   });
 
-  it("bounds CLI output without truncating the shared domain result", async () => {
-    const fake = provider();
-    const content = `${"line\n".repeat(2_001)}last line`;
-    vi.mocked(fake.read).mockResolvedValue({ path: "wiki/topic.md", content, revision: "rev-1" });
-    const input = { action: "read", path: "wiki/topic.md" } as const;
-    const domain = await createNotesContract(fake).execute(input, { cwd: "/repo" });
-    const cli = await CodingAgent.createCodingAgentNotesContract(fake).execute(input, {
-      cwd: "/repo",
+  it("pages a long file within the CLI output limits until it is complete", async () => {
+    const content = `${Array.from({ length: 2_500 }, (_, index) => `line ${index + 1}`).join("\n")}\n${"界".repeat(40_000)}\nlast line`;
+    const { provider: store } = await vaultFixture({ "wiki/long.md": content });
+    const cli = CodingAgent.createCodingAgentNotesContract(store);
+
+    const pages: string[] = [];
+    let cursor: string | undefined;
+    do {
+      const page = await cli.execute(
+        { action: "read", path: "wiki/long.md", ...(cursor === undefined ? {} : { cursor }) },
+        { cwd: "/repo" },
+      );
+      expect(page.details.truncated).not.toBe(true);
+      const text = page.content[0]?.text ?? "";
+      cursor = page.details.nextCursor;
+      if (cursor !== undefined) expect(text).toContain(`pass cursor ${cursor}`);
+      const header = cursor === undefined ? 2 : 3;
+      pages.push(text.split("\n").slice(header).join("\n"));
+    } while (cursor !== undefined);
+
+    expect(pages.length).toBeGreaterThan(3);
+    expect(pages.join("")).toBe(content);
+  });
+
+  it("rejects a file cursor after the file changes", async () => {
+    const content = Array.from({ length: 1_500 }, (_, index) => `line ${index}`).join("\n");
+    const { provider: store } = await vaultFixture({ "wiki/long.md": content });
+    const contract = createNotesContract(store);
+
+    const first = await run(contract, { action: "read", path: "wiki/long.md" });
+    expect(first.content).toEqual([
+      { type: "text", text: expect.stringContaining("Lines 1–1000 of 1500") },
+    ]);
+    await run(contract, {
+      action: "edit",
+      path: "wiki/long.md",
+      revision: first.details.revision,
+      edits: [{ oldText: "line 0\n", newText: "" }],
     });
-    expect(domain.content).toContainEqual({
-      type: "text",
-      text: expect.stringContaining("last line"),
-    });
-    expect(domain.details.truncated).not.toBe(true);
-    expect(cli.details.truncated).toBe(true);
-    expect(cli.content[0]?.text).toContain("Output truncated");
-    expect(cli.content[0]?.text).not.toContain("last line");
+    await expect(
+      run(contract, { action: "read", path: "wiki/long.md", cursor: first.details.nextCursor }),
+    ).rejects.toMatchObject({ code: "conflict" });
   });
 
   it("rejects unsafe paths and oversized UTF-8 content before provider IO", async () => {

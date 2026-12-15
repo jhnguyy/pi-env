@@ -51,6 +51,9 @@ const MAX_PROVIDER_LIST_PAGES = 100;
 const MAX_ITEM_BYTES = MAX_COLLECTION_RESULT_BYTES / 4;
 const ITEM_PREVIEW_LENGTH = 1_000;
 const ITEM_POSITION_SLACK = 16;
+// File pages stay under the Pi adapter's 2,000-line and 50 KB output limits.
+const FILE_PAGE_LINES = 1_000;
+const FILE_PAGE_BYTES = MAX_COLLECTION_RESULT_BYTES;
 export const NOTES_ACTIONS = ["read", "write", "edit", "append", "delete", "search"] as const;
 type NotesAction = (typeof NOTES_ACTIONS)[number];
 
@@ -94,7 +97,7 @@ export const NOTES_PARAMETERS = Type.Object(
 
 export const NOTES_DESCRIPTION = [
   "Your notes, as Markdown files addressed by path: inbox/ unsorted captures, projects/ active plans, wiki/ maintained knowledge, records/ the worklog of completed outcomes.",
-  "read: omit path for the top level; a folder lists its contents; a file returns its content and revision.",
+  "read: omit path for the top level; a folder lists its contents; a file returns its content and revision, in pages when long.",
   "Reading inbox returns captured items oldest first; reading records, records/YYYY, or records/YYYY/MM returns worklog items newest first. Add a trailing slash to list their files instead.",
   "append: add text to the end of a file. Appending to inbox (kind note or followup) or records adds a dated item for today.",
   "write, edit, delete: pass the revision from read, or null to create a file with write.",
@@ -225,17 +228,9 @@ async function readAction(provider: NotesProvider, params: NotesParams, signal?:
   const target = readTarget(params.path);
   const limit = params.limit ?? DEFAULT_COLLECTION_LIMIT;
   switch (target.kind) {
-    case "file": {
-      if (params.cursor !== undefined || params.limit !== undefined) {
-        throw new Error("notes read takes cursor and limit only for folders");
-      }
-      const note = validateDocument(await provider.read(target.path, signal), target.path);
-      return result(formatDocument(note.path, note.revision, note.content), {
-        action: "read",
-        path: note.path,
-        revision: note.revision,
-      });
-    }
+    case "file":
+      if (params.limit !== undefined) throw new Error("notes read takes limit only for folders");
+      return fileAction(provider, target.path, params.cursor, signal);
     case "inbox": {
       const paths = await datedPaths(provider, "inbox/", inboxDateFromPath, signal);
       return itemsResult(
@@ -264,6 +259,81 @@ async function readAction(provider: NotesProvider, params: NotesParams, signal?:
     case "folder":
       return folderAction(provider, target.path, params.cursor, limit, signal);
   }
+}
+
+async function fileAction(
+  provider: NotesProvider,
+  path: string,
+  cursorText: string | undefined,
+  signal?: AbortSignal,
+) {
+  const note = validateDocument(await provider.read(path, signal), path);
+  const cursor = decodeCursor(cursorText, "file", path);
+  if (cursor.revision !== undefined && cursor.revision !== note.revision) {
+    throw new NotesProviderError({
+      code: "conflict",
+      message: `${path} changed since the previous page; read it again from the start.`,
+    });
+  }
+  if (cursor.offset > note.content.length) throw invalidCollectionCursor();
+  const end = filePageEnd(note.content, cursor.offset);
+  const nextCursor =
+    end < note.content.length
+      ? encodeCursor("file", path, end, undefined, note.revision)
+      : undefined;
+  const header = `[Note path=${JSON.stringify(path)} revision=${JSON.stringify(note.revision)}]`;
+  const lines =
+    cursor.offset === 0 && nextCursor === undefined
+      ? []
+      : [
+          `Lines ${lineAt(note.content, cursor.offset)}–${lineAt(note.content, Math.max(cursor.offset, end - 1))} of ${lineAt(note.content, note.content.length)}`,
+        ];
+  return result(
+    [header, ...lines, ...continuation(nextCursor), note.content.slice(cursor.offset, end)].join(
+      "\n",
+    ),
+    { action: "read", path, revision: note.revision, nextCursor },
+  );
+}
+
+/** End a file page on a line boundary within the page budgets, splitting only an oversized line. */
+function filePageEnd(content: string, start: number): number {
+  let end = start;
+  let bytes = 0;
+  for (let lines = 0; end < content.length && lines < FILE_PAGE_LINES; lines += 1) {
+    const newline = content.indexOf("\n", end);
+    const lineEnd = newline < 0 ? content.length : newline + 1;
+    const lineBytes = Buffer.byteLength(content.slice(end, lineEnd));
+    if (bytes + lineBytes > FILE_PAGE_BYTES) {
+      return lines > 0 ? end : splitLine(content, end, lineEnd);
+    }
+    bytes += lineBytes;
+    end = lineEnd;
+  }
+  return end;
+}
+
+function splitLine(content: string, start: number, lineEnd: number): number {
+  let end = start;
+  let bytes = 0;
+  for (const character of content.slice(start, lineEnd)) {
+    bytes += Buffer.byteLength(character);
+    if (bytes > FILE_PAGE_BYTES) break;
+    end += character.length;
+  }
+  return end;
+}
+
+function lineAt(content: string, offset: number): number {
+  let line = 1;
+  for (
+    let index = content.indexOf("\n");
+    index >= 0 && index < offset;
+    index = content.indexOf("\n", index + 1)
+  ) {
+    line += 1;
+  }
+  return line;
 }
 
 async function folderAction(
@@ -988,10 +1058,6 @@ function result(text: string, details: NotesToolDetails) {
     content: [{ type: "text" as const, text }],
     details,
   };
-}
-
-function formatDocument(path: string, revision: string, content: string): string {
-  return `[Note path=${JSON.stringify(path)} revision=${JSON.stringify(revision)}]\n${content}`;
 }
 
 function formatSearch(results: readonly NoteSearchResult[]): string {

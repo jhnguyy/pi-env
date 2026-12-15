@@ -35,7 +35,7 @@ export interface FolderChild {
 
 interface CursorPayload {
   readonly v: 1;
-  readonly collection: "inbox" | "records" | "folder";
+  readonly collection: "inbox" | "records" | "folder" | "file";
   readonly scope: string;
   readonly offset: number;
   readonly location?: string;
