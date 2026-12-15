@@ -6,7 +6,7 @@ import { Effect } from "effect";
 
 import { loadNotesSettingsEffect } from "./config";
 import * as Settings from "../../packages/pi/settings/settings";
-import * as Contract from "./contract";
+import type * as Contract from "./contract";
 import * as CodingAgent from "./coding-agent";
 import * as Provider from "./provider";
 import { registerNotesProviderEventBridge } from "./provider-events";
@@ -63,8 +63,6 @@ export async function activateNotesExtension(
   RegisterContractTool.registerContractTool(pi, {
     contract,
     piOptions: {
-      promptSnippet: "Maintain Inbox, Projects, Wiki, Worklog, and other Markdown notes",
-      promptGuidelines: Contract.NOTES_PROMPT_GUIDELINES,
       renderCall(args, theme) {
         let text = theme.fg("toolTitle", theme.bold("notes"));
         if (args.collection) text += ` ${theme.fg("accent", String(args.collection))}`;

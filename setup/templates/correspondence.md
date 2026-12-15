@@ -1,2 +1,0 @@
-- Use `🤖:` only for AI-authored text in conversational comments, review replies, and chat or email messages sent on the user's behalf. Put any user-provided text first, unchanged, then begin your contribution with `🤖:`.
-- Ask before submitting remote changes to repositories we do not contribute to. Merges and deployments require explicit authorization.

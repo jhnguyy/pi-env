@@ -32,14 +32,6 @@ export default function playwrightClientExtension(pi: ExtensionAPI) {
     name: "browser",
     label: "Browser",
     description: DESCRIPTION,
-    promptSnippet:
-      "Control a configured Chrome/Chromium CDP target: list targets/pages, snapshot, navigate, wait, click, type, screenshot, download.",
-    promptGuidelines: [
-      "Use browser action=targets first when you need to discover configured browser targets.",
-      "Use browser action=snapshot before browser action=screenshot; snapshots provide text/accessibility state with less context cost.",
-      "Use semantic browser locators first for click/type: role+name, label, text, placeholder, or testId. Use selector only as a fallback.",
-      "Every browser action except targets, control, and history requires target, for example target=local for an SSH-forwarded daily-driver Chromium.",
-    ],
     parameters: Type.Object({
       action: browserActionSchema,
       target: Type.Optional(
@@ -217,6 +209,9 @@ function launchGuidance(): string {
 const DESCRIPTION = [
   "Control a configured Chrome/Chromium browser over the Chrome DevTools Protocol.",
   "This is a single action tool: pass action, optional target, and action-specific args.",
+  "Every action except targets, control, and history requires target; run targets first to discover them.",
+  "Prefer snapshot over screenshot: it returns text/accessibility state at lower context cost.",
+  "For click and type, prefer semantic locators (role+name, label, text, placeholder, testId) and use selector only as a fallback.",
   "Actions:",
   "- targets: list configured targets; no target required.",
   "- status: connect to target and report pages/profile/control state.",

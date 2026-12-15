@@ -9,7 +9,7 @@ export function initialSettings(auth = {}) {
     defaultModel: "gpt-6.1-sol",
     defaultThinkingLevel: "medium",
     theme: "gruvbox-light/gruvbox-dark",
-    defaultTools: ["+codemode", "+tool_search"],
+    defaultTools: ["+codemode"],
     npmCommand: ["nub"],
   };
 }

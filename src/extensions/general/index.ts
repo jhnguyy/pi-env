@@ -5,7 +5,7 @@ import { bindSessionView } from "../../packages/pi/transcript/session-view";
 import { bindSessionStatus } from "../../packages/pi/session-status/session";
 import { compactToolRows } from "../../packages/pi/transcript/tool-rows";
 import { bindToolSummaryGroups } from "../../packages/pi/transcript/tool-summary-groups";
-import { bindRootGuidance } from "./root-guidance";
+import { bindSystemGuidance } from "./system-guidance";
 import { bindTmuxWindowNaming } from "./tmux-window-naming";
 
 export default function (
@@ -19,6 +19,6 @@ export default function (
   });
   pi.registerToolRenderer((name, next) => compactToolRows(name, next, groups, live));
   bindSessionStatus(pi);
-  bindRootGuidance(pi);
+  bindSystemGuidance(pi);
   bindTmuxWindowNaming(pi);
 }

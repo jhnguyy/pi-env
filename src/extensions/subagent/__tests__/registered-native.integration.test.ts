@@ -390,6 +390,7 @@ it("preserves native target trust, defaults and explicit selection safety", asyn
     () => vi.unstubAllEnvs(),
   );
   vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
+  vi.stubEnv("PI_PACKAGE_DIR", undefined);
   {
     await mkdir(agentDir);
     await mkdir(join(target, ".pi"), { recursive: true });
@@ -415,8 +416,20 @@ export default function(pi) {
  });
 }`,
     );
-    await writeFile(join(agentDir, "APPEND_SYSTEM.md"), "Shared system guidance.");
-    await writeFile(join(agentDir, "APPEND_SYSTEM_ROOT.md"), "Root presentation guidance.");
+    const managed = (name: string, body: string) =>
+      `<!-- pi-env:${name}:start -->\n${body}\n<!-- pi-env:${name}:end -->\n`;
+    await writeFile(
+      join(agentDir, "SYSTEM.md"),
+      managed("system", "Managed core prompt.\nDocs: {{pi_package_dir}}"),
+    );
+    await writeFile(
+      join(agentDir, "APPEND_SYSTEM.md"),
+      `Personal rule.\n\n${managed("append-system", "Shared system guidance.")}`,
+    );
+    await writeFile(
+      join(agentDir, "APPEND_SYSTEM_ROOT.md"),
+      managed("root-guidance", "Root presentation guidance."),
+    );
     await writeFile(
       join(agentDir, "settings.json"),
       JSON.stringify({
@@ -496,9 +509,16 @@ export default function(pi) { initSubagent(pi); pi.on('session_start',()=> { wri
     expect(child.inspect().model).toBe("selection-public/selected");
     const parentPrompt = getCurrentSystemPrompt(parent.messages);
     const childPrompt = getCurrentSystemPrompt(child.inspect().messages);
-    expect(parentPrompt).toContain("Shared system guidance.");
-    expect(parentPrompt).toContain("Pi session mode: print.\n\nRoot presentation guidance.");
+    expect(parentPrompt.startsWith("Managed core prompt.")).toBe(true);
+    const docs = /^Docs: (.+)$/m.exec(parentPrompt)?.[1];
+    expect(docs && existsSync(join(docs, "docs/index.md"))).toBe(true);
+    expect(parentPrompt).toContain("Personal rule.\n\nShared system guidance.");
+    expect(parentPrompt).toContain(
+      "<root_guidance>\nRoot presentation guidance.\n</root_guidance>",
+    );
+    for (const prompt of [parentPrompt, childPrompt]) expect(prompt).not.toContain("<!-- pi-env:");
     expect(parentPrompt).not.toContain("Explicit delegated instruction");
+    expect(childPrompt.startsWith("Managed core prompt.")).toBe(true);
     expect(childPrompt).toContain("Shared system guidance.");
     expect(childPrompt).not.toContain("Root presentation guidance.");
     expect(childPrompt).toContain("Native target AGENTS context remains active.");
