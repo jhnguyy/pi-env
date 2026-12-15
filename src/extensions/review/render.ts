@@ -9,7 +9,7 @@ import {
 } from "../../packages/pi/tool-rendering/tool-render";
 import type { PrReviewParams } from "./schema";
 
-export const renderReviewCall = compactToolCallRenderer<PrReviewParams>("review", (args) =>
+export const renderReviewCall = compactToolCallRenderer<PrReviewParams>("review-tool", (args) =>
   [args.command, args.action, args.url].filter(Boolean).join(" "),
 );
 
@@ -19,5 +19,5 @@ export function renderReviewResult(
   theme: ToolRenderTheme,
   context: ToolResultRenderContext,
 ): Component {
-  return renderTextToolResult("review", result, options, theme, context);
+  return renderTextToolResult("review-tool", result, options, theme, context);
 }
