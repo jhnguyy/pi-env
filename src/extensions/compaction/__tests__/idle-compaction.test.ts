@@ -131,14 +131,14 @@ it("defers compaction when Pi decides to warm the cache", async () => {
   expect(session.compactions).toHaveLength(1);
 });
 
-it("still compacts after a late timer, but without claiming a warm cache", async () => {
+it("skips compaction when a late timer finds the cache expired", async () => {
   const session = harness();
   session.finishTurn();
 
   // A sleeping laptop fires the timer after expiry.
   vi.setSystemTime(TTL_MS);
   await vi.advanceTimersByTimeAsync(DECIDE_AT_MS);
-  expect(session.compactions).toEqual([undefined]);
+  expect(session.compactions).toHaveLength(0);
 });
 
 it("cancels the old timer on agent start even if the session returns to idle on the same tip", async () => {

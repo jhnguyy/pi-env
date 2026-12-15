@@ -66,8 +66,10 @@ export function bindIdleCompaction(
       return;
     }
     drop(current);
-    // A late timer (after sleep) finds the cache expired; compaction still runs, summarized without it.
-    warmUntil = lastCacheTouchAt + current.ttlMs - EXPIRY_MARGIN_MS;
+    // A late timer (after sleep) finds the cache expired, so compacting would save nothing.
+    const expiresAt = lastCacheTouchAt + current.ttlMs - EXPIRY_MARGIN_MS;
+    if (deps.now() >= expiresAt) return;
+    warmUntil = expiresAt;
     const done = () => {
       warmUntil = undefined;
     };
