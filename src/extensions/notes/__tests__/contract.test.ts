@@ -260,11 +260,11 @@ describe("notes tool contract", () => {
     // An unclosed fence would hide the capture from read inbox.
     await expect(
       run(contract, { action: "append", path: "inbox", text: "hidden capture" }),
-    ).rejects.toThrow("would not show this item");
+    ).rejects.toThrow("would change what read inbox shows");
     // A note that starts like a checkbox is not a Note item.
     await expect(
       run(contract, { action: "append", path: "inbox", text: "[ ] looks like a task" }),
-    ).rejects.toThrow("would not show this item");
+    ).rejects.toThrow("would change what read inbox shows");
     // Filling the placeholder would adopt the indented lines below it.
     await expect(
       run(contract, { action: "append", path: "records", text: "short" }),
@@ -272,6 +272,17 @@ describe("notes tool contract", () => {
     for (const [notePath, content] of Object.entries(notes)) {
       expect(await readFile(path.join(vault, notePath), "utf8")).toBe(content);
     }
+
+    // An unclosed fence in the new text would hide the captures after it.
+    const placeholder = "## Notes\n\n-\n- existing capture\n";
+    await writeFile(path.join(vault, "inbox/20260912.md"), placeholder);
+    await expect(
+      run(contract, { action: "append", path: "inbox", text: "summary\n```md\nexample" }),
+    ).rejects.toThrow("would change what read inbox shows");
+    expect(await readFile(path.join(vault, "inbox/20260912.md"), "utf8")).toBe(placeholder);
+    expect((await run(contract, { action: "read", path: "inbox" })).details.items).toEqual([
+      expect.objectContaining({ text: "existing capture" }),
+    ]);
 
     await writeFile(path.join(vault, "inbox/20260912.md"), "## Notes\n\n- older\n\n## Other\n");
     await run(contract, { action: "append", path: "inbox", text: "visible\nwith detail" });

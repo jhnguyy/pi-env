@@ -541,19 +541,21 @@ function appendPlan(params: NotesParams, text: string, date: string): AppendPlan
   }
   if (target === "records") {
     const path = recordPath(date);
-    return datedAppend(target, path, (current) => {
-      const inserted = appendSectionItem(current ?? newWorklogRecord(date), "Worklog", text);
-      return { ...inserted, items: extractWorklogItems(inserted.content, date, path) };
+    return datedAppend(target, path, {
+      base: newWorklogRecord(date),
+      heading: "Worklog",
+      items: (content) => extractWorklogItems(content, date, path),
+      text,
     });
   }
   if (target === "inbox") {
-    const kind = params.kind ?? "note";
+    const followup = params.kind === "followup";
     const path = inboxPath(date);
-    return datedAppend(target, path, (current) => {
-      const heading = kind === "followup" ? "Follow-ups" : "Notes";
-      const inserted = appendSectionItem(current ?? NEW_INBOX_NOTE, heading, text);
-      const items = extractInboxItems(inserted.content, date, path);
-      return { ...inserted, items: items.filter((item) => item.kind === kind) };
+    return datedAppend(target, path, {
+      base: NEW_INBOX_NOTE,
+      heading: followup ? "Follow-ups" : "Notes",
+      items: (content) => extractInboxItems(content, date, path),
+      text,
     });
   }
   return {
@@ -565,28 +567,41 @@ function appendPlan(params: NotesParams, text: string, date: string): AppendPlan
   };
 }
 
+type PositionedItem = NoteItem & { readonly position: number };
+
+/** What an item read shows, apart from where the item sits in its note. */
+function itemKey({ position: _position, ...item }: PositionedItem): string {
+  return JSON.stringify(item);
+}
+
 /**
- * Check the inserted item in the note about to be saved: surrounding content, such as an
- * unclosed code fence or indented lines below a reused placeholder, decides what readers see.
+ * Check the candidate note before saving: surrounding content, such as an unclosed code fence or
+ * indented lines below a reused placeholder, decides what readers see, and the new text can change
+ * how later items parse. Require the new item, whole, plus every item that was already visible.
  */
 function datedAppend(
   target: "inbox" | "records",
   path: string,
-  insert: (current: string | undefined) => {
-    readonly content: string;
-    readonly line: number;
-    readonly items: readonly (NoteItem & { readonly position: number })[];
+  section: {
+    readonly base: string;
+    readonly heading: "Follow-ups" | "Notes" | "Worklog";
+    readonly items: (content: string) => readonly PositionedItem[];
+    readonly text: string;
   },
 ): AppendPlan {
   return {
     path,
     apply: (current) => {
-      const { content, line, items } = insert(current);
-      const item = items.find((candidate) => candidate.position === line);
-      if (item === undefined) {
+      const before = current ?? section.base;
+      const { content, line } = appendSectionItem(before, section.heading, section.text);
+      const after = section.items(content);
+      const item = after.find((candidate) => candidate.position === line);
+      const others = after.filter((candidate) => candidate !== item).map(itemKey);
+      const existing = section.items(before).map(itemKey);
+      if (item === undefined || others.join("\n") !== existing.join("\n")) {
         throw new NotesProviderError({
           code: "invalid-path",
-          message: `read ${target} would not show this item, for example because ${path} has an unclosed code fence or the text starts like a checkbox. Fix the note or the text, then append again.`,
+          message: `Appending this text would change what read ${target} shows, for example because ${path} or the text has an unclosed code fence, or the text starts like a checkbox. Fix the note or the text, then append again.`,
         });
       }
       if (Buffer.byteLength(JSON.stringify(item)) > MAX_ITEM_BYTES) {
