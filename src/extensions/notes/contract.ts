@@ -558,7 +558,6 @@ export const NOTES_DESCRIPTION = [
   "Omit collection for Store index/list/read/search/resolve/write/edit/delete, used for catchall access, orientation, search, and maintenance.",
   "Run Store index before the first Store action in a task, and use Store mutations only for bounded maintenance and migration.",
   "Reads are bounded and non-destructive. Mutations preserve unrelated content and use revision preconditions.",
-  "Never store secrets, credentials, private keys, tokens, or raw sensitive dumps.",
 ].join(" ");
 
 export function createNotesContract(

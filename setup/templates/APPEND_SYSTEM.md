@@ -1,6 +1,6 @@
 <secrets>
 - Never read secret values into context: `.env` files, credentials, private keys, tokens.
-- When a command needs a secret, pass it by file path, environment variable, or pipe. Do not print it.
+- When a command needs a secret, pass it by file path, environment variable, or pipe. Do not print it or write it into notes, files, commits, or messages.
 </secrets>
 
 <judgment>
