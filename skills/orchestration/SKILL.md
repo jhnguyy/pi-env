@@ -19,7 +19,7 @@ A repeatable workflow makes sense when the inputs and steps are already known. F
 
 These shapes can change as the work develops. Evidence from a first pass can reveal a better split or show that two tracks should converge on one candidate. When a finding invalidates an assumption, revise the work that depends on it and leave unrelated work moving. If a run spans sessions, retain the current decision, verified artifacts, and what can start next so a fresh session can pick it up.
 
-If two jobs need to run at the same time, check whether the runtime will queue them. Use separate worktrees when edits or builds would interfere.
+If two jobs need to run at the same time, check whether the runtime will queue them. Use separate worktrees when edits or builds would interfere. Use [swarming](../swarming/SKILL.md) when workers' findings repeatedly change what their peers should do next.
 
 ## When full evaluation is the bottleneck
 
