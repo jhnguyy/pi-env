@@ -92,3 +92,35 @@ it("surfaces failure diagnostics in formatted job status and result text", () =>
   expect(resultText).toContain("error:Provider returned 503");
   expect(resultText).toContain("Subagent error: Provider returned 503");
 });
+
+it("bounds oversized failure diagnostics in job status and result text", () => {
+  const hugeError = `Provider failed: ${"E".repeat(DEFAULT_SUBAGENT_CONFIG.maxResultBytes + 4_096)}`;
+  const hugeResult = `Subagent error: ${"R".repeat(DEFAULT_SUBAGENT_CONFIG.maxResultBytes + 4_096)}`;
+  const job: SubagentJob = {
+    id: "job-failed-oversized",
+    name: "audit",
+    task: "inspect",
+    cwd: "/tmp/project",
+    status: SubagentJobStatus.Failed,
+    errorMessage: hugeError,
+    resultText: hugeResult,
+    done: Deferred.makeUnsafe<void>(),
+    controller: new AbortController(),
+    createdAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+  };
+
+  const statusText = formatJobMetadata(job);
+  expect(statusText).toContain("error:Provider failed:");
+  expect(statusText).toContain("[Output truncated.");
+  expect(Buffer.byteLength(statusText, "utf8")).toBeLessThan(
+    DEFAULT_SUBAGENT_CONFIG.maxResultBytes + 256,
+  );
+
+  const resultText = formatJobResult(job);
+  expect(resultText).toContain("error:Provider failed:");
+  expect(resultText).toContain("[Output truncated.");
+  expect(Buffer.byteLength(resultText, "utf8")).toBeLessThanOrEqual(
+    DEFAULT_SUBAGENT_CONFIG.maxResultBytes,
+  );
+});

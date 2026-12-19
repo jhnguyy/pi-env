@@ -114,13 +114,25 @@ function throwIfAborted(signal: AbortSignal): void {
   if (signal.aborted) throw signal.reason ?? new Error("Web fetch aborted");
 }
 
+function resolveMaxResponseBytes(maxResponseBytes: number | undefined): number {
+  if (
+    maxResponseBytes === undefined ||
+    !Number.isFinite(maxResponseBytes) ||
+    maxResponseBytes <= 0
+  ) {
+    return DEFAULT_MAX_RESPONSE_BYTES;
+  }
+  return Math.max(1, Math.min(Math.floor(maxResponseBytes), DEFAULT_MAX_RESPONSE_BYTES));
+}
+
 async function readResponseBytes(
   response: WebFetchResponse,
   signal: AbortSignal,
   maxBytes: number,
 ): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const ceiling = resolveMaxResponseBytes(maxBytes);
   throwIfAborted(signal);
-  if (!response.body) return clipBytes(new Uint8Array(await response.arrayBuffer()), maxBytes);
+  if (!response.body) return clipBytes(new Uint8Array(await response.arrayBuffer()), ceiling);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
   let totalBytes = 0;
@@ -135,8 +147,8 @@ async function readResponseBytes(
       const { done, value } = await reader.read();
       throwIfAborted(signal);
       if (done) break;
-      if (totalBytes + value.byteLength > maxBytes) {
-        const remaining = maxBytes - totalBytes;
+      if (totalBytes + value.byteLength > ceiling) {
+        const remaining = ceiling - totalBytes;
         if (remaining > 0) {
           chunks.push(value.subarray(0, remaining));
           totalBytes += remaining;
@@ -167,10 +179,7 @@ export function fetchWebTextEffect(
   { fetch, signal: callerSignal }: WebFetchDependencies,
 ): Effect.Effect<WebFetchResult, WebFetchFailure> {
   const mode = options.mode ?? WebFetchMode.Text;
-  const maxResponseBytes = Math.max(
-    1,
-    Math.min(options.maxResponseBytes ?? DEFAULT_MAX_RESPONSE_BYTES, DEFAULT_MAX_RESPONSE_BYTES),
-  );
+  const maxResponseBytes = resolveMaxResponseBytes(options.maxResponseBytes);
   return Effect.gen(function* () {
     const url = yield* Effect.try({
       try: () => parseWebUrl(rawUrl),

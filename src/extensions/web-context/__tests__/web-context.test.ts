@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import webContextExtension from "../index";
 import {
   createWebFetchContract,
+  DEFAULT_MAX_RESPONSE_BYTES,
   WebFetchFailureKind,
   WebFetchMode,
   fetchWebText,
@@ -361,6 +362,42 @@ describe("web fetch", () => {
     expect(result.text).toBe("a".repeat(100));
     expect(body.locked).toBe(false);
   });
+
+  it.each([Number.NaN, 0, -10, Number.POSITIVE_INFINITY])(
+    "falls back to the default response ceiling when maxResponseBytes is %s",
+    async (invalidCeiling) => {
+      let chunksEmitted = 0;
+      let bodyCancelled!: () => void;
+      const cancelled = new Promise<void>((resolve) => {
+        bodyCancelled = resolve;
+      });
+      const chunk = new Uint8Array(1024 * 1024).fill(97);
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            chunksEmitted++;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            bodyCancelled();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+
+      const result = await fetchWebText(
+        "https://example.com/huge-default",
+        { mode: WebFetchMode.Raw, maxBytes: 128, maxResponseBytes: invalidCeiling },
+        { fetch: async () => new Response(body, { headers: { "content-type": "text/plain" } }) },
+      );
+
+      await expect(cancelled).resolves.toBeUndefined();
+      expect(chunksEmitted).toBe(6);
+      expect(result.rawBytes).toBe(DEFAULT_MAX_RESPONSE_BYTES);
+      expect(result.truncated).toBe(true);
+      expect(body.locked).toBe(false);
+    },
+  );
 
   it("clips bodyless arrayBuffer responses to the raw response ceiling", async () => {
     const oversized = new TextEncoder().encode("b".repeat(120)).buffer;
