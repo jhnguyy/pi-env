@@ -30,7 +30,7 @@ import { scopedChildProcess } from "../process/platform.js";
 
 const MAX_REQUEST_BYTES = 64 * 1024;
 
-export class AnalyzeSupervisorError extends Error {
+class AnalyzeSupervisorError extends Error {
   constructor(
     readonly kind: "timeout" | "cancelled" | "protocol" | "process" | "configuration",
     message: string,

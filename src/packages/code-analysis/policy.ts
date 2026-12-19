@@ -63,12 +63,12 @@ interface SafeAnalyzeRequestFields {
 
 export type SafeAnalyzeRequest = SafeAnalyzeRequestFields & SafeScopeSelection;
 
-export type AnalyzePolicy = Data.TaggedEnum<{
+type AnalyzePolicy = Data.TaggedEnum<{
   safe: { readonly request: SafeAnalyzeRequest };
   strict: { readonly reason: string };
   invalid: { readonly reason: string };
 }>;
-export const AnalyzePolicy = Data.taggedEnum<AnalyzePolicy>();
+const AnalyzePolicy = Data.taggedEnum<AnalyzePolicy>();
 
 type RejectedPolicy = Exclude<AnalyzePolicy, { readonly _tag: "safe" }>;
 const invalid = (reason: string): RejectedPolicy => AnalyzePolicy.invalid({ reason });
@@ -143,16 +143,14 @@ function parseScopeSelection(input: PublicAnalyzeRequest): ScopeSelection | Reje
 }
 
 const analyzerNames: readonly string[] = Object.values(AnalyzerName);
-export const isAnalyzerName = (value: unknown): value is AnalyzerName =>
+const isAnalyzerName = (value: unknown): value is AnalyzerName =>
   typeof value === "string" && analyzerNames.includes(value);
 export const isSafeAnalyzerName = (value: unknown): value is SafeAnalyzerName =>
   typeof value === "string" && SAFE_CHECKS.some((check) => check === value);
 
 function parseChecks(value: unknown): NonEmptyReadonlyArray<SafeAnalyzerName> | RejectedPolicy {
   if (!Array.isArray(value) || value.length === 0) {
-    return invalid(
-      "checks must explicitly select async-risk, duplicates, and/or test-duplicates",
-    );
+    return invalid("checks must explicitly select async-risk, duplicates, and/or test-duplicates");
   }
   if (value.length > analyzerNames.length) return invalid("too many analysis checks");
   if (new Set(value).size !== value.length) return invalid("checks must be unique");
@@ -173,7 +171,9 @@ function parseCwd(value: unknown): { readonly cwd: string } | RejectedPolicy {
     : invalid("cwd must be a bounded absolute path");
 }
 
-function parseSafeLimits(input: PublicAnalyzeRequest): { readonly timeoutMs: number } | RejectedPolicy {
+function parseSafeLimits(
+  input: PublicAnalyzeRequest,
+): { readonly timeoutMs: number } | RejectedPolicy {
   if (
     input.maxMemoryMb !== undefined &&
     (!Number.isInteger(input.maxMemoryMb) || input.maxMemoryMb < 1)

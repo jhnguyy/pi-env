@@ -56,16 +56,16 @@ interface AnalyzeOptionFields {
   externalTimeoutMs?: number;
 }
 
-export type AnalyzeOptions = AnalyzeOptionFields & ScopeSelection;
+type AnalyzeOptions = AnalyzeOptionFields & ScopeSelection;
 
 /** The only runtime dependency of the analysis workflow: suitable for deterministic tests. */
-export interface AnalysisRuntime {
+interface AnalysisRuntime {
   now(): number;
   memory(): MemorySnapshot;
   wallTime?(): number;
 }
 
-export const AnalysisRuntime = Context.Service<AnalysisRuntime>("pi-env/AnalysisRuntime");
+const AnalysisRuntime = Context.Service<AnalysisRuntime>("pi-env/AnalysisRuntime");
 
 const liveAnalysisRuntime: AnalysisRuntime = {
   now: () => performance.now(),
@@ -76,7 +76,7 @@ const liveAnalysisRuntime: AnalysisRuntime = {
   wallTime: () => Date.now(),
 };
 
-export interface EngineSeams {
+interface EngineSeams {
   processRunner?: ProcessService["Service"]["run"];
   runtime?: AnalysisRuntime;
   diagnostics?: AnalysisDiagnostics;

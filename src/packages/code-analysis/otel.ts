@@ -8,16 +8,16 @@ import {
   resolveBoundedOtelConfig,
 } from "../telemetry/otel.js";
 
-export const ANALYZE_OTEL_ENV = {
+const ANALYZE_OTEL_ENV = {
   Enabled: "PI_ENV_ANALYZE_OTEL_ENABLED",
   Endpoint: "PI_ENV_ANALYZE_OTEL_ENDPOINT",
 } as const;
 
 const ANALYZE_OTEL_BOUNDS = DEFAULT_BOUNDED_OTEL_BOUNDS;
 
-export interface AnalyzeOtelConfig extends BoundedOtelConfig {}
+interface AnalyzeOtelConfig extends BoundedOtelConfig {}
 
-export class AnalyzeOtelConfigError extends Data.TaggedError("AnalyzeOtelConfigError")<{
+class AnalyzeOtelConfigError extends Data.TaggedError("AnalyzeOtelConfigError")<{
   readonly message: string;
 }> {}
 
