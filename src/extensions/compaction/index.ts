@@ -11,8 +11,8 @@ const Settings = Schema.Struct({
   minContextTokens: Schema.optionalKey(Schema.Int.pipe(Schema.check(Schema.isGreaterThan(0)))),
 });
 
-function readSettings(cwd: string): IdleCompactionSettings {
-  const settings = decodeSettingsBlockSync("idleCompaction", Settings, cwd);
+function readSettings(pi: Pick<ExtensionAPI, "getSettings">): IdleCompactionSettings {
+  const settings = decodeSettingsBlockSync(pi.getSettings(), "idleCompaction", Settings);
   return {
     enabled: settings.enabled ?? false,
     minContextTokens: settings.minContextTokens ?? DEFAULT_MIN_CONTEXT_TOKENS,
@@ -20,6 +20,6 @@ function readSettings(cwd: string): IdleCompactionSettings {
 }
 
 export default function (pi: ExtensionAPI): void {
-  const idle = bindIdleCompaction(pi, { settings: readSettings, now: Date.now });
+  const idle = bindIdleCompaction(pi, { settings: () => readSettings(pi), now: Date.now });
   bindCompactionSummary(pi, idle.warmConversation);
 }

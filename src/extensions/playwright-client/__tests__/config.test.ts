@@ -1,26 +1,18 @@
-import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 
 import { BrowserClient } from "../browser";
 import { loadBrowserClientConfig } from "../config";
-import * as TempDir from "../../../packages/test-support/temp-dir";
 
 const BROWSER_ENV_KEYS = [
   "PI_BROWSER_PROFILE",
   "PI_BROWSER_PROFILE_PATH",
   "PI_BROWSER_ARTIFACT_DIR",
 ] as const;
-const ENV_KEYS = ["PI_CODING_AGENT_DIR", ...BROWSER_ENV_KEYS] as const;
 
-const savedEnv = Object.fromEntries(ENV_KEYS.map((key) => [key, process.env[key]]));
-
-beforeEach(() => {
-  process.env.PI_CODING_AGENT_DIR = tempProject();
-});
+const savedEnv = Object.fromEntries(BROWSER_ENV_KEYS.map((key) => [key, process.env[key]]));
 
 afterEach(() => {
-  for (const key of ENV_KEYS) {
+  for (const key of BROWSER_ENV_KEYS) {
     const value = savedEnv[key];
     if (value === undefined) delete process.env[key];
     else process.env[key] = value;
@@ -31,7 +23,7 @@ describe("playwright-client config", () => {
   it("falls back to a local CDP target when settings do not define targets", () => {
     clearBrowserEnv();
 
-    const config = loadBrowserClientConfig(tempProject());
+    const config = loadBrowserClientConfig({});
 
     expect(config.profileName).toBe("pi-browser-default");
     expect(config.targets).toHaveLength(1);
@@ -44,9 +36,9 @@ describe("playwright-client config", () => {
     });
   });
 
-  it("loads named targets from project settings instead of hardcoded host lists", () => {
+  it("loads named targets from effective settings instead of hardcoded host lists", () => {
     clearBrowserEnv();
-    const cwd = tempProject({
+    const config = loadBrowserClientConfig({
       playwrightClient: {
         targets: {
           daily: { host: "127.0.0.1", port: 9222, description: "SSH reverse-forward" },
@@ -59,8 +51,6 @@ describe("playwright-client config", () => {
         },
       },
     });
-
-    const config = loadBrowserClientConfig(cwd);
 
     expect(config.targets.map((target) => target.name)).toEqual(["daily", "mac"]);
     expect(config.targets.find((target) => target.name === "daily")).toMatchObject({
@@ -79,7 +69,7 @@ describe("playwright-client config", () => {
     process.env.PI_BROWSER_PROFILE_PATH = "/tmp/pi-browser-profile";
     process.env.PI_BROWSER_ARTIFACT_DIR = "/tmp/pi-browser-artifacts-test";
 
-    expect(loadBrowserClientConfig(tempProject())).toMatchObject({
+    expect(loadBrowserClientConfig({})).toMatchObject({
       profileName: "pi-browser-test",
       profilePath: "/tmp/pi-browser-profile",
       artifactDir: "/tmp/pi-browser-artifacts-test",
@@ -88,21 +78,21 @@ describe("playwright-client config", () => {
 
   it("rejects malformed target settings with a configuration error", () => {
     clearBrowserEnv();
-    const cwd = tempProject({
+    const settings = {
       playwrightClient: { targets: { bad: { host: "127.0.0.1", protocol: "ftp" } } },
-    });
+    };
 
-    expect(() => loadBrowserClientConfig(cwd)).toThrow(/playwrightClient\.targets/);
-    expect(() => loadBrowserClientConfig(cwd)).toThrow(/protocol/);
+    expect(() => loadBrowserClientConfig(settings)).toThrow(/playwrightClient\.targets/);
+    expect(() => loadBrowserClientConfig(settings)).toThrow(/protocol/);
   });
 });
 
 describe("BrowserClient targets", () => {
   it("lists configured targets without active target state", () => {
     clearBrowserEnv();
-    const cwd = tempProject({ playwrightClient: { targets: { lab: { host: "browser.local" } } } });
+    const settings = { playwrightClient: { targets: { lab: { host: "browser.local" } } } };
 
-    const client = new BrowserClient(loadBrowserClientConfig(cwd));
+    const client = new BrowserClient(loadBrowserClientConfig(settings));
     const targets = client.listTargets();
 
     expect(targets.map((target) => target.name)).toEqual(["lab"]);
@@ -111,7 +101,7 @@ describe("BrowserClient targets", () => {
 
   it("returns recorded history and its latest entry", () => {
     clearBrowserEnv();
-    const client = new BrowserClient(loadBrowserClientConfig(tempProject()));
+    const client = new BrowserClient(loadBrowserClientConfig({}));
 
     client.recordHistory({
       action: "navigate",
@@ -133,13 +123,4 @@ describe("BrowserClient targets", () => {
 
 function clearBrowserEnv(): void {
   for (const key of BROWSER_ENV_KEYS) delete process.env[key];
-}
-
-function tempProject(settings?: Record<string, unknown>): string {
-  const dir = TempDir.forTestSync("pi-env-browser-config-");
-  if (settings) {
-    mkdirSync(join(dir, ".pi"), { recursive: true });
-    writeFileSync(join(dir, ".pi", "settings.json"), JSON.stringify(settings));
-  }
-  return dir;
 }

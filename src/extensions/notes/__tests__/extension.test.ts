@@ -4,11 +4,10 @@ import * as TempDir from "../../../packages/test-support/temp-dir";
 import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 
-import { activateNotesExtension, NotesProviderEvent } from "../index";
+import notesExtension, { NotesProviderEvent } from "../index";
 import type { NotesProvider } from "../domain";
 import { resolveNotesProvider } from "../provider-registry";
 import * as AgentTools from "../../../packages/pi/tool-adapter/agent-tools";
-import type { SettingsEnv } from "../../../packages/pi/settings/settings";
 
 const shutdowns: Array<() => void> = [];
 
@@ -24,25 +23,22 @@ afterEach(async () => {
   if (failures.length) throw new AggregateError(failures, "Notes extension fixture cleanup failed");
 });
 
-function settingsEnv(document: unknown): SettingsEnv {
-  return {
-    globalSettingsPath: () => "/global/settings.json",
-    projectSettingsPath: () => "/repo/.pi/settings.json",
-    readFile: (filePath) => {
-      if (filePath === "/global/settings.json") return JSON.stringify(document);
-      throw Object.assign(new Error("missing"), { code: "ENOENT" });
-    },
-  };
-}
-
-function harness() {
+function harness(settings: Record<string, unknown>) {
   const tools: any[] = [];
-  const sessionHandlers: Array<(event: unknown, ctx: ExtensionContext) => void> = [];
+  const sessionHandlers: Array<(event: unknown, ctx: ExtensionContext) => Promise<void> | void> =
+    [];
   const shutdownHandlers: Array<(event: unknown, ctx: ExtensionContext) => void> = [];
   const eventHandlers = new Map<string, Array<(payload: unknown) => void>>();
+  let runtimeReady = false;
   const testHarness = {
     tools,
     pi: {
+      getSettings() {
+        if (!runtimeReady) {
+          throw new Error("Extension runtime not initialized.");
+        }
+        return settings;
+      },
       registerTool(tool: any) {
         tools.push(tool);
       },
@@ -60,14 +56,15 @@ function harness() {
           for (const handler of eventHandlers.get(event) ?? []) handler(payload);
         },
       },
-      on(event: string, handler: (event: unknown, ctx: ExtensionContext) => void) {
+      on(event: string, handler: (event: unknown, ctx: ExtensionContext) => Promise<void> | void) {
         if (event === AgentTools.PiEvent.SessionStart) sessionHandlers.push(handler);
         if (event === AgentTools.PiEvent.SessionShutdown) shutdownHandlers.push(handler);
       },
     },
-    startSession() {
+    async startSession() {
+      runtimeReady = true;
       for (const handler of sessionHandlers) {
-        handler({ type: AgentTools.PiEvent.SessionStart, reason: "startup" }, {
+        await handler({ type: AgentTools.PiEvent.SessionStart, reason: "startup" }, {
           cwd: "/repo",
         } as ExtensionContext);
       }
@@ -80,6 +77,7 @@ function harness() {
       }
     },
   };
+  notesExtension(testHarness.pi as any);
   shutdowns.push(() => testHarness.shutdownSession());
   return testHarness;
 }
@@ -97,20 +95,16 @@ function externalProvider(id: string): NotesProvider {
 
 describe("notes extension", () => {
   it("does not register a tool without notes settings", async () => {
-    const testHarness = harness();
+    const testHarness = harness({});
 
-    await activateNotesExtension(testHarness.pi as any, "/repo", settingsEnv({}));
+    await testHarness.startSession();
 
     expect(testHarness.tools).toEqual([]);
   });
 
   it("resolves an external provider registered after activation", async () => {
-    const testHarness = harness();
-    await activateNotesExtension(
-      testHarness.pi as any,
-      "/repo",
-      settingsEnv({ notes: { provider: "notes-assistant" } }),
-    );
+    const testHarness = harness({ notes: { provider: "notes-assistant" } });
+    await testHarness.startSession();
     const tool = testHarness.tools[0];
     await expect(
       tool.execute("call", { action: "read" }, undefined, undefined, { cwd: "/repo" }),
@@ -132,7 +126,7 @@ describe("notes extension", () => {
   });
 
   it("discovers a provider registered through the discovery event", async () => {
-    const testHarness = harness();
+    const testHarness = harness({ notes: { provider: "notes-assistant" } });
     const external: NotesProvider = {
       id: "notes-assistant",
       list: async () => ({ entries: [] }),
@@ -145,11 +139,7 @@ describe("notes extension", () => {
       testHarness.pi.events.emit(NotesProviderEvent.Register, { provider: external });
     });
 
-    await activateNotesExtension(
-      testHarness.pi as any,
-      "/repo",
-      settingsEnv({ notes: { provider: "notes-assistant" } }),
-    );
+    await testHarness.startSession();
 
     await expect(
       testHarness.tools[0].execute("call", { action: "read" }, undefined, undefined, {
@@ -158,12 +148,8 @@ describe("notes extension", () => {
     ).resolves.toMatchObject({ details: { items: [] } });
   });
   it("replaces reloaded event providers and removes the bridge on shutdown", async () => {
-    const testHarness = harness();
-    await activateNotesExtension(
-      testHarness.pi as any,
-      "/repo",
-      settingsEnv({ notes: { provider: "notes-assistant" } }),
-    );
+    const testHarness = harness({ notes: { provider: "notes-assistant" } });
+    await testHarness.startSession();
     const first = externalProvider("notes-assistant");
     const second = externalProvider("notes-assistant");
 
@@ -181,16 +167,11 @@ describe("notes extension", () => {
     const root = await TempDir.forTest("pi-notes-extension-");
     const vault = path.join(root, "vault");
     await mkdir(vault);
-    const testHarness = harness();
+    const testHarness = harness({
+      notes: { provider: "obsidian", vaultPath: vault },
+    });
 
-    await activateNotesExtension(
-      testHarness.pi as any,
-      "/repo",
-      settingsEnv({
-        notes: { provider: "obsidian", vaultPath: vault },
-      }),
-    );
-    testHarness.startSession();
+    await testHarness.startSession();
 
     expect(testHarness.tools).toHaveLength(1);
     expect(testHarness.tools[0].name).toBe("notes");

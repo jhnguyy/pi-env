@@ -2,7 +2,7 @@ import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { expect, it } from "vitest";
-import { SessionManager } from "@earendil-works/pi-coding-agent";
+import { SessionManager, SettingsManager } from "@earendil-works/pi-coding-agent";
 import * as ChildContext from "../../../packages/pi/child-context/child-context";
 import * as SessionRuntime from "../session-runtime";
 import { settleOperations, testCleanup } from "./cleanup";
@@ -17,6 +17,8 @@ it.each(["deadline", "shutdown"] as const)(
     const runtime = new SessionRuntime.SubagentSessionRuntime({
       appendEntry: () => {},
       appendUsage: () => {},
+      getSettings: () =>
+        SettingsManager.create(root, join(root, "agent"), { projectTrusted: true }).getSettings(),
       events: { emit: () => {} },
     } as any);
     const operations: Promise<unknown>[] = [];

@@ -26,7 +26,9 @@ type BrowserCommandContext = {
 };
 
 export default function playwrightClientExtension(pi: ExtensionAPI) {
-  const browser = new BrowserClient(loadBrowserClientConfig());
+  let browser: BrowserClient | undefined;
+  const getBrowser = () =>
+    (browser ??= new BrowserClient(loadBrowserClientConfig(pi.getSettings())));
 
   const browserTool = {
     name: "browser",
@@ -115,16 +117,17 @@ export default function playwrightClientExtension(pi: ExtensionAPI) {
       _toolCallId: string,
       params: { action: unknown; target?: unknown; args?: unknown },
     ) {
+      const client = getBrowser();
       const action = params.action as BrowserAction;
       const args = (params.args ?? {}) as BrowserArgs;
       const target = typeof params.target === "string" ? params.target : undefined;
       try {
-        const result = await executeBrowserAction(browser, action, target, args);
+        const result = await executeBrowserAction(client, action, target, args);
         const page = target
-          ? await browser.currentPageSummary(target).catch(() => undefined)
+          ? await client.currentPageSummary(target).catch(() => undefined)
           : undefined;
         if (action !== "history")
-          browser.recordHistory({
+          client.recordHistory({
             action,
             target,
             pageTitle: page?.title,
@@ -134,11 +137,11 @@ export default function playwrightClientExtension(pi: ExtensionAPI) {
         return { content: [txt(result.text), ...(result.content ?? [])], details: result.details };
       } catch (error) {
         const page = target
-          ? await browser.currentPageSummary(target).catch(() => undefined)
+          ? await client.currentPageSummary(target).catch(() => undefined)
           : undefined;
         const message = translateBrowserError(error);
         if (action !== "history")
-          browser.recordHistory({
+          client.recordHistory({
             action,
             target,
             pageTitle: page?.title,
@@ -168,21 +171,21 @@ export default function playwrightClientExtension(pi: ExtensionAPI) {
   pi.registerCommand("browser-targets", {
     description: "Show configured browser/CDP targets",
     handler: async (_args: string, ctx: BrowserCommandContext) => {
-      ctx.ui.notify(formatTargets(browser.listTargets()), "info");
+      ctx.ui.notify(formatTargets(getBrowser().listTargets()), "info");
     },
   });
 
   pi.registerCommand("browser-connect", {
     description: "Show Chrome launch guidance and configured targets",
     handler: async (_args: string, ctx: BrowserCommandContext) => {
-      ctx.ui.notify(`${launchGuidance()}\n\n${formatTargets(browser.listTargets())}`, "info");
+      ctx.ui.notify(`${launchGuidance()}\n\n${formatTargets(getBrowser().listTargets())}`, "info");
     },
   });
 
   pi.registerCommand("browser-pause", {
     description: "Set browser control state to human",
     handler: async (_args: string, ctx: BrowserCommandContext) => {
-      browser.setControlState("human");
+      getBrowser().setControlState("human");
       ctx.ui.notify("Browser control state: human", "info");
     },
   });
@@ -190,7 +193,7 @@ export default function playwrightClientExtension(pi: ExtensionAPI) {
   pi.registerCommand("browser-resume", {
     description: "Set browser control state to agent",
     handler: async (_args: string, ctx: BrowserCommandContext) => {
-      browser.setControlState("agent");
+      getBrowser().setControlState("agent");
       ctx.ui.notify("Browser control state: agent", "info");
     },
   });

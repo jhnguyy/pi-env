@@ -317,7 +317,7 @@ export default function (
 
   pi.on(AgentTools.PiEvent.SessionStart, async (_event, ctx) => {
     if (!(await runtime.startSession(ctx))) return;
-    const modelAnnotations = AgentSettings.readModelAnnotations(ctx.cwd);
+    const modelAnnotations = AgentSettings.readModelAnnotations(pi.getSettings());
     const scoped = ctx.scopedModels.length > 0;
     const models = scoped
       ? ctx.scopedModels.map((entry) => entry.model)

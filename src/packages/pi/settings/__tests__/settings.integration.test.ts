@@ -12,7 +12,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect } from "vitest";
-import { updateGlobalSettingsBlockEffect, type SettingsEnv } from "../settings";
+import { updateGlobalSettingsBlockEffect, type GlobalSettingsEnv } from "../settings";
 
 const temporaryDirectory = () =>
   Effect.acquireRelease(
@@ -20,12 +20,9 @@ const temporaryDirectory = () =>
     (directory) => Effect.sync(() => rmSync(directory, { recursive: true, force: true })),
   );
 
-function settingsEnv(globalSettingsPath: () => string): SettingsEnv {
+function settingsEnv(globalSettingsPath: () => string): GlobalSettingsEnv {
   return {
     globalSettingsPath,
-    projectSettingsPath: () => {
-      throw new Error("global updates must not resolve project settings");
-    },
     readFile: readFileSync,
   };
 }

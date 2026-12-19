@@ -6,9 +6,9 @@ import { Effect, Schema } from "effect";
 import { execEffect } from "../../packages/pi/tool-adapter/exec";
 import {
   decodeSettingsBlockEffect,
-  defaultSettingsEnv,
+  defaultGlobalSettingsEnv,
+  type GlobalSettingsEnv,
   SettingsDecodeError,
-  type SettingsEnv,
   SettingsReadError,
   SettingsWriteError,
   updateGlobalSettingsBlockEffect,
@@ -204,12 +204,38 @@ function manage(
   });
 }
 
+interface SavedShareDefault {
+  readonly repo: RepositoryName;
+  readonly branch: string;
+}
+
+function resolveShareSettings(pi: ExtensionAPI, savedDefault: SavedShareDefault | undefined) {
+  return decodeSettingsBlockEffect(pi.getSettings(), "share", ShareSettings).pipe(
+    Effect.map((effective) => ({
+      repo: effective.repo ?? savedDefault?.repo,
+      branch: effective.branch ?? savedDefault?.branch,
+    })),
+  );
+}
+
+function promptRepository(ctx: ExtensionCommandContext) {
+  return io("Could not prompt for a repository.", () =>
+    ctx.ui.input("Private GitHub repository (saved as your default)", "owner/repo"),
+  ).pipe(
+    Effect.flatMap((input) =>
+      input === undefined ? Effect.void : Schema.decodeUnknownEffect(RepositoryName)(input.trim()),
+    ),
+  );
+}
+
 function runShare(
   args: string,
   pi: ExtensionAPI,
   ctx: ExtensionCommandContext,
-  env: SettingsEnv,
+  env: GlobalSettingsEnv,
   files: ShareFiles,
+  savedDefault: SavedShareDefault | undefined,
+  onSavedDefault: (value: SavedShareDefault) => void,
 ) {
   return Effect.gen(function* () {
     const action = args.trim() || "upload";
@@ -223,23 +249,25 @@ function runShare(
     const sessionFile = ctx.sessionManager.getSessionFile();
     if (action === "upload" && !sessionFile)
       return yield* shareFailure("This session has no saved session file to export.");
-    const settings = yield* decodeSettingsBlockEffect("share", ShareSettings, ctx.cwd, env);
-    const repo =
-      settings.repo ??
-      (yield* io("Could not prompt for a repository.", () =>
-        ctx.ui.input("Private GitHub repository (saved as your default)", "owner/repo"),
-      ).pipe(
-        Effect.flatMap((input) =>
-          input === undefined
-            ? Effect.void
-            : Schema.decodeUnknownEffect(RepositoryName)(input.trim()),
-        ),
-      ));
+    const settings = yield* resolveShareSettings(pi, savedDefault);
+    const repo = settings.repo ?? (yield* promptRepository(ctx));
     if (repo === undefined) return;
     const target = yield* inspectTarget(pi.exec, ctx.cwd, repo, settings.branch);
     if (action === "upload") yield* privatePagesBase(pi.exec, ctx.cwd, target);
     if (!settings.repo) {
-      yield* updateGlobalSettingsBlockEffect("share", { repo, branch: target.branch }, env);
+      yield* updateGlobalSettingsBlockEffect("share", { repo, branch: target.branch }, env, {
+        validate: (current) => {
+          if ("repo" in current && current.repo !== undefined) {
+            const existing =
+              typeof current.repo === "string" && current.repo.trim()
+                ? current.repo.trim()
+                : "another repository";
+            return `Global share default is already set to ${existing}. Reload settings before retrying.`;
+          }
+          return undefined;
+        },
+      });
+      onSavedDefault({ repo, branch: target.branch });
       ctx.ui.notify(`Default share destination saved: ${repo}@${target.branch}`, "info");
     }
     if (action === "upload" && sessionFile) yield* publish(pi, ctx, target, sessionFile, files);
@@ -250,17 +278,20 @@ function runShare(
 function failureMessage(error: unknown): string {
   if (error instanceof SettingsReadError)
     return `Could not read ${error.source} settings at ${error.path}.`;
-  if (error instanceof SettingsDecodeError)
-    return `Invalid ${error.source} settings at ${error.path}${error.key ? ` (${error.key})` : ""}.`;
+  if (error instanceof SettingsDecodeError) {
+    const location = error.path ? ` at ${error.path}` : "";
+    return `Invalid ${error.source} settings${location}${error.key ? ` (${error.key})` : ""}.`;
+  }
   if (error instanceof ShareError || error instanceof SettingsWriteError) return error.message;
   return "Invalid share settings or GitHub response. Check the repository, branch, Pages visibility, and push access.";
 }
 
 export default function share(
   pi: ExtensionAPI,
-  env: SettingsEnv = defaultSettingsEnv,
+  env: GlobalSettingsEnv = defaultGlobalSettingsEnv,
   files: ShareFiles = nodeFiles,
 ): void {
+  let savedDefault: SavedShareDefault | undefined;
   pi.registerCommand("share-private", {
     description: "Publish, list, or delete session exports in a private GitHub repository",
     getArgumentCompletions: (prefix) =>
@@ -269,7 +300,9 @@ export default function share(
       ),
     handler: async (args, ctx) => {
       await Effect.runPromise(
-        runShare(args, pi, ctx, env, files).pipe(
+        runShare(args, pi, ctx, env, files, savedDefault, (value) => {
+          savedDefault = value;
+        }).pipe(
           Effect.catch((error) =>
             Effect.sync(() => {
               if (error instanceof ShareError && error.mutationOutcome)

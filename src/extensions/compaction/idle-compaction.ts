@@ -8,7 +8,7 @@ export interface IdleCompactionSettings {
 }
 
 export interface IdleCompactionDeps {
-  readonly settings: (cwd: string) => IdleCompactionSettings;
+  readonly settings: () => IdleCompactionSettings;
   readonly now: () => number;
 }
 
@@ -98,7 +98,7 @@ export function bindIdleCompaction(
     drop();
     if (event.aborted) return;
     const tipId = conversationTip(ctx.sessionManager);
-    const settings = deps.settings(ctx.cwd);
+    const settings = deps.settings();
     const ttlMs = ctx.model ? getPromptCacheTtlMs(ctx.model, undefined) : undefined;
     if (!settings.enabled || !tipId || ttlMs === undefined) return;
     // A compacted context is mostly its summary; compacting again would only re-summarize the summary.

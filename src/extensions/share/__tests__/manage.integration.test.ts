@@ -5,13 +5,21 @@ import { exampleShare, fixture, privateRepository } from "./fixture";
 describe("manage private shares", () => {
   it("lists names, paths, and view links from the configured branch without exporting", async () => {
     const f = fixture();
-    writeFileSync(f.settings, JSON.stringify({ share: { repo: "owner/private-exports", branch: "feature/test" } }));
+    writeFileSync(
+      f.settings,
+      JSON.stringify({ share: { repo: "owner/private-exports", branch: "feature/test" } }),
+    );
+    await f.reloadSettings();
     await f.invoke(undefined, "list");
     const text = f.notices.join("\n");
     expect(text).toContain(exampleShare.name);
     expect(text).toContain(exampleShare.path);
     expect(text).toContain("https://github.com/");
-    expect(f.requests.some((args) => args.some((arg) => arg.includes("contents/sessions?ref=feature%2Ftest")))).toBe(true);
+    expect(
+      f.requests.some((args) =>
+        args.some((arg) => arg.includes("contents/sessions?ref=feature%2Ftest")),
+      ),
+    ).toBe(true);
     expect(f.events).not.toContain("export");
     expect(f.uploads).toEqual([]);
   });
@@ -23,13 +31,24 @@ describe("manage private shares", () => {
       exampleShare,
     ];
     f.select(exampleShare.path);
-    writeFileSync(f.settings, JSON.stringify({ share: { repo: "owner/private-exports", branch: "shares" } }));
+    writeFileSync(
+      f.settings,
+      JSON.stringify({ share: { repo: "owner/private-exports", branch: "shares" } }),
+    );
+    await f.reloadSettings();
     await f.invoke(undefined, "delete");
-    expect(f.deletions).toEqual([{ path: exampleShare.path, body: expect.objectContaining({ branch: "shares", sha: exampleShare.sha }) }]);
+    expect(f.deletions).toEqual([
+      {
+        path: exampleShare.path,
+        body: expect.objectContaining({ branch: "shares", sha: exampleShare.sha }),
+      },
+    ]);
     expect(f.confirmations[0]).toContain(exampleShare.path);
     expect(f.confirmations[0]).toContain("shares");
     expect(f.notices.join("\n")).toMatch(/history/i);
-    expect(f.notices.join("\n")).toContain(`Deleted ${exampleShare.path} from owner/private-exports@shares.`);
+    expect(f.notices.join("\n")).toContain(
+      `Deleted ${exampleShare.path} from owner/private-exports@shares.`,
+    );
     expect(f.events).not.toContain("export");
   });
 
@@ -40,7 +59,12 @@ describe("manage private shares", () => {
     expect(f.deletions).toEqual([]);
   });
 
-  it.each(["README.md", "sessions/../README.html", "sessions/nested/file.html", "sessions/different-name.html"])("does not delete an unsafe or inconsistent listed path: %s", async (path) => {
+  it.each([
+    "README.md",
+    "sessions/../README.html",
+    "sessions/nested/file.html",
+    "sessions/different-name.html",
+  ])("does not delete an unsafe or inconsistent listed path: %s", async (path) => {
     const f = fixture();
     f.github.shares = [{ ...exampleShare, path }];
     await f.invoke(undefined, "delete");
@@ -70,7 +94,11 @@ describe("manage private shares", () => {
 
   it("keeps takedown available when Pages has become public", async () => {
     const f = fixture();
-    f.github.pages = { public: true, html_url: "https://public.example.test/", source: { branch: "main", path: "/" } };
+    f.github.pages = {
+      public: true,
+      html_url: "https://public.example.test/",
+      source: { branch: "main", path: "/" },
+    };
     await f.invoke(undefined, "delete");
     expect(f.deletions).toHaveLength(1);
     expect(f.notices.join("\n")).not.toContain("https://public.example.test");
@@ -117,7 +145,11 @@ describe("manage private shares", () => {
 
   it("does not present a capped contents response as a complete list", async () => {
     const f = fixture();
-    f.github.shares = Array.from({ length: 1000 }, (_, index) => ({ ...exampleShare, name: `${index}.html`, path: `sessions/${index}.html` }));
+    f.github.shares = Array.from({ length: 1000 }, (_, index) => ({
+      ...exampleShare,
+      name: `${index}.html`,
+      path: `sessions/${index}.html`,
+    }));
     await f.invoke(undefined, "list");
     expect(f.notices.join("\n")).toMatch(/limit|incomplete|too many/i);
   });

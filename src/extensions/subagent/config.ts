@@ -69,7 +69,7 @@ export function resolveSubagentRuntimeConfig(
   };
 }
 
-export function loadSubagentRuntimeConfig(cwd: string): SubagentRuntimeConfig {
-  const settings = decodeSettingsBlockSync("subagent", SubagentSettingsSchema, cwd);
-  return resolveSubagentRuntimeConfig(settings);
+export function loadSubagentRuntimeConfig(settings: unknown): SubagentRuntimeConfig {
+  const decoded = decodeSettingsBlockSync(settings, "subagent", SubagentSettingsSchema);
+  return resolveSubagentRuntimeConfig(decoded);
 }

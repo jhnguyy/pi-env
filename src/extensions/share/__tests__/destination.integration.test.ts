@@ -15,6 +15,7 @@ describe("share destination", () => {
     const f = fixture();
     const branch = "feature/test";
     writeFileSync(f.settings, JSON.stringify({ share: { repo: "owner/private-exports", branch } }));
+    await f.reloadSettings();
     await f.invoke();
     expect(
       f.requests.some((args) =>
@@ -34,6 +35,7 @@ describe("share destination", () => {
       f.settings,
       JSON.stringify({ share: { repo: "owner/private-exports", branch: "missing" } }),
     );
+    await f.reloadSettings();
     await f.invoke();
     expect(f.confirmations).toEqual([]);
     expect(f.uploads).toEqual([]);
@@ -93,6 +95,7 @@ describe("share destination", () => {
       f.settings,
       JSON.stringify({ share: { repo: "owner/private-exports", branch: "shares" } }),
     );
+    await f.reloadSettings();
     await f.invoke();
     expect(f.uploads).toHaveLength(1);
     expect(f.notices.join("\n")).toContain("https://github.com/owner/private-exports/blob/");

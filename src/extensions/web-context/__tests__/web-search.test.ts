@@ -27,7 +27,7 @@ async function fixture() {
     api: "openai-responses",
   };
   const appendUsage = vi.fn();
-  const tool = registerWebSearch({ registerTool() {}, appendUsage });
+  const tool = registerWebSearch({ registerTool() {}, appendUsage, getSettings: () => ({}) });
   const response = fauxAssistantMessage("The release is available.");
   const runtime = await ModelRuntime.create({
     authPath: join(cwd, "auth.json"),
@@ -61,7 +61,7 @@ it.each([
 ])("honors the %s search opt-out", async (api, variable) => {
   const f = await fixture();
   vi.stubEnv(variable, "false");
-  expect(() => searchPayload({ ...f.model, api }, f.ctx.cwd)).toThrow(/disabled/);
+  expect(() => searchPayload({ ...f.model, api }, {})).toThrow(/disabled/);
 });
 
 it("does not pass off an unsearched model answer as search results", async () => {

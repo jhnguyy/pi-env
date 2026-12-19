@@ -1,5 +1,4 @@
 import { Effect, Schema } from "effect";
-import { defaultSettingsEnv, loadSettingsSnapshotEffect, type SettingsEnv } from "./settings";
 
 const StringArraySchema = Schema.mutable(Schema.Array(Schema.String));
 const AgentSettingsSchema = Schema.Struct({
@@ -7,13 +6,9 @@ const AgentSettingsSchema = Schema.Struct({
   extensions: Schema.optionalKey(StringArraySchema),
 });
 
-export function readModelAnnotations(
-  cwd = process.cwd(),
-  env: SettingsEnv = defaultSettingsEnv,
-): Record<string, string[]> {
+export function readModelAnnotations(settings: unknown): Record<string, string[]> {
   return Effect.runSync(
-    loadSettingsSnapshotEffect(cwd, env).pipe(
-      Effect.flatMap(({ merged }) => Schema.decodeUnknownEffect(AgentSettingsSchema)(merged)),
+    Schema.decodeUnknownEffect(AgentSettingsSchema)(settings).pipe(
       Effect.map(({ modelAnnotations }) => modelAnnotations ?? {}),
       Effect.orElseSucceed(() => ({})),
     ),

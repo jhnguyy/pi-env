@@ -1,10 +1,9 @@
 import { Effect, Schema } from "effect";
 
 import {
-  decodeSettingsBlockFromSnapshotEffect,
-  loadSettingsSnapshotEffect,
-  type SettingsEnv,
-  type SettingsError,
+  decodeSettingsBlockEffect,
+  hasSettingsBlock,
+  type SettingsDecodeError,
 } from "../../packages/pi/settings/settings";
 
 export const NOTES_SETTINGS_KEY = "notes";
@@ -19,13 +18,8 @@ export const NotesSettingsSchema = Schema.Struct({
 export type NotesSettings = typeof NotesSettingsSchema.Type;
 
 export function loadNotesSettingsEffect(
-  cwd = process.cwd(),
-  env?: SettingsEnv,
-): Effect.Effect<NotesSettings | null, SettingsError> {
-  return Effect.flatMap(loadSettingsSnapshotEffect(cwd, env), (snapshot) => {
-    const configured =
-      NOTES_SETTINGS_KEY in snapshot.global || NOTES_SETTINGS_KEY in snapshot.project;
-    if (!configured) return Effect.succeed(null);
-    return decodeSettingsBlockFromSnapshotEffect(snapshot, NOTES_SETTINGS_KEY, NotesSettingsSchema);
-  });
+  settings: unknown,
+): Effect.Effect<NotesSettings | null, SettingsDecodeError> {
+  if (!hasSettingsBlock(settings, NOTES_SETTINGS_KEY)) return Effect.succeed(null);
+  return decodeSettingsBlockEffect(settings, NOTES_SETTINGS_KEY, NotesSettingsSchema);
 }
