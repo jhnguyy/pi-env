@@ -1,9 +1,17 @@
+import { Deferred } from "effect";
 import { SessionManager } from "@earendil-works/pi-coding-agent";
 import { expect, it, vi } from "vitest";
 import { noopToolingTelemetryRuntime } from "../../../packages/telemetry/tooling";
 import { DEFAULT_SUBAGENT_CONFIG } from "../config";
 import { SubagentRunSupervisor } from "../control";
-import { SubagentJobManager, SubagentJobStatus } from "../jobs";
+import {
+  formatJobMetadata,
+  formatJobResult,
+  SubagentJobManager,
+  SubagentJobStatus,
+  type SubagentJob,
+} from "../jobs";
+import { zeroUsage } from "../usage";
 
 it("settles wait and shutdown when terminal job notification throws", async () => {
   const warning = vi.spyOn(console, "warn").mockImplementation(() => {});
@@ -47,4 +55,72 @@ it("settles wait and shutdown when terminal job notification throws", async () =
     storage.mockRestore();
     await supervisor.shutdown();
   }
+});
+
+it("surfaces failure diagnostics in formatted job status and result text", () => {
+  const job: SubagentJob = {
+    id: "job-failed-1",
+    name: "audit",
+    task: "inspect",
+    cwd: "/tmp/project",
+    status: SubagentJobStatus.Failed,
+    resultText: "Subagent error: Provider returned 503",
+    latestDetails: {
+      name: "audit",
+      task: "inspect",
+      toolNames: [],
+      modelOverride: undefined,
+      finalOutput: "Subagent error: Provider returned 503",
+      toolCallCount: 0,
+      usage: zeroUsage(),
+      stopReason: "error",
+      errorMessage: "Provider returned 503",
+      isError: true,
+      turnLimitExceeded: false,
+    },
+    done: Deferred.makeUnsafe<void>(),
+    controller: new AbortController(),
+    createdAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+  };
+
+  const statusText = formatJobMetadata(job);
+  expect(statusText).toContain("[failed] job-failed-1 audit");
+  expect(statusText).toContain("error:Provider returned 503");
+
+  const resultText = formatJobResult(job);
+  expect(resultText).toContain("error:Provider returned 503");
+  expect(resultText).toContain("Subagent error: Provider returned 503");
+});
+
+it("bounds oversized failure diagnostics in job status and result text", () => {
+  const hugeError = `Provider failed: ${"E".repeat(DEFAULT_SUBAGENT_CONFIG.maxResultBytes + 4_096)}`;
+  const hugeResult = `Subagent error: ${"R".repeat(DEFAULT_SUBAGENT_CONFIG.maxResultBytes + 4_096)}`;
+  const job: SubagentJob = {
+    id: "job-failed-oversized",
+    name: "audit",
+    task: "inspect",
+    cwd: "/tmp/project",
+    status: SubagentJobStatus.Failed,
+    errorMessage: hugeError,
+    resultText: hugeResult,
+    done: Deferred.makeUnsafe<void>(),
+    controller: new AbortController(),
+    createdAt: new Date().toISOString(),
+    finishedAt: new Date().toISOString(),
+  };
+
+  const statusText = formatJobMetadata(job);
+  expect(statusText).toContain("error:Provider failed:");
+  expect(statusText).toContain("[Output truncated.");
+  expect(Buffer.byteLength(statusText, "utf8")).toBeLessThan(
+    DEFAULT_SUBAGENT_CONFIG.maxResultBytes + 256,
+  );
+
+  const resultText = formatJobResult(job);
+  expect(resultText).toContain("error:Provider failed:");
+  expect(resultText).toContain("[Output truncated.");
+  expect(Buffer.byteLength(resultText, "utf8")).toBeLessThanOrEqual(
+    DEFAULT_SUBAGENT_CONFIG.maxResultBytes,
+  );
 });

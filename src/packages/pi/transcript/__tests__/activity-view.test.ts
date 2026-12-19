@@ -584,7 +584,18 @@ it("keeps prose reading position anchored when thinking toggle reuses Markdown s
   const initialLines = view.text().split("\n");
   const firstProseLine = initialLines.findIndex((line) => line.includes("First prose 1."));
   expect(firstProseLine).toBeGreaterThan(0);
-  const container = (row as unknown as { contentContainer: Container }).contentContainer;
+  const readContentContainer = (value: unknown): Container => {
+    if (
+      typeof value === "object" &&
+      value !== null &&
+      "contentContainer" in value &&
+      value.contentContainer instanceof Container
+    ) {
+      return value.contentContainer;
+    }
+    throw new Error("Expected AssistantMessageComponent.contentContainer to be a Container");
+  };
+  const container = readContentContainer(row);
   const markdownChildren = () =>
     container.children.filter((child) => child.constructor.name === "Markdown");
   const [firstBefore] = markdownChildren();

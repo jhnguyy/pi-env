@@ -38,9 +38,12 @@ export interface WebFetchResponse {
   arrayBuffer(): Promise<ArrayBuffer>;
 }
 
+export const DEFAULT_MAX_RESPONSE_BYTES = 5 * 1024 * 1024;
+
 export type WebFetch = (input: URL, init?: RequestInit) => Promise<WebFetchResponse>;
 export interface WebFetchOptions {
   maxBytes?: number;
+  maxResponseBytes?: number;
   mode?: WebFetchMode;
 }
 
@@ -91,25 +94,71 @@ function webFetchFailure(kind: WebFetchFailureKind, url: string, cause: unknown)
   return new WebFetchFailure({ kind, url, message: `${label}: ${errorMessage(cause)}`, cause });
 }
 
+function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {
+  const bytes = new Uint8Array(totalBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return bytes;
+}
+
+function clipBytes(bytes: Uint8Array, maxBytes: number): { bytes: Uint8Array; truncated: boolean } {
+  return bytes.byteLength > maxBytes
+    ? { bytes: bytes.subarray(0, maxBytes), truncated: true }
+    : { bytes, truncated: false };
+}
+
+function throwIfAborted(signal: AbortSignal): void {
+  if (signal.aborted) throw signal.reason ?? new Error("Web fetch aborted");
+}
+
+function resolveMaxResponseBytes(maxResponseBytes: number | undefined): number {
+  if (
+    maxResponseBytes === undefined ||
+    !Number.isFinite(maxResponseBytes) ||
+    maxResponseBytes <= 0
+  ) {
+    return DEFAULT_MAX_RESPONSE_BYTES;
+  }
+  return Math.max(1, Math.min(Math.floor(maxResponseBytes), DEFAULT_MAX_RESPONSE_BYTES));
+}
+
 async function readResponseBytes(
   response: WebFetchResponse,
   signal: AbortSignal,
-): Promise<Uint8Array> {
-  if (signal.aborted) throw signal.reason ?? new Error("Web fetch aborted");
-  if (!response.body) return new Uint8Array(await response.arrayBuffer());
+  maxBytes: number,
+): Promise<{ bytes: Uint8Array; truncated: boolean }> {
+  const ceiling = resolveMaxResponseBytes(maxBytes);
+  throwIfAborted(signal);
+  if (!response.body) return clipBytes(new Uint8Array(await response.arrayBuffer()), ceiling);
   const reader = response.body.getReader();
   const chunks: Uint8Array[] = [];
+  let totalBytes = 0;
+  let truncated = false;
   const onAbort = () => {
     void reader.cancel(signal.reason).catch(() => undefined);
   };
   signal.addEventListener("abort", onAbort, { once: true });
   try {
     while (true) {
-      if (signal.aborted) throw signal.reason ?? new Error("Web fetch aborted");
+      throwIfAborted(signal);
       const { done, value } = await reader.read();
-      if (signal.aborted) throw signal.reason ?? new Error("Web fetch aborted");
+      throwIfAborted(signal);
       if (done) break;
+      if (totalBytes + value.byteLength > ceiling) {
+        const remaining = ceiling - totalBytes;
+        if (remaining > 0) {
+          chunks.push(value.subarray(0, remaining));
+          totalBytes += remaining;
+        }
+        truncated = true;
+        await reader.cancel("Response body exceeded size limit").catch(() => undefined);
+        break;
+      }
       chunks.push(value);
+      totalBytes += value.byteLength;
     }
   } catch (cause) {
     throw signal.reason ?? cause;
@@ -121,14 +170,7 @@ async function readResponseBytes(
       // The lock may already be released by cancellation; ignore cleanup errors.
     }
   }
-  const length = chunks.reduce((total, chunk) => total + chunk.byteLength, 0);
-  const bytes = new Uint8Array(length);
-  let offset = 0;
-  for (const chunk of chunks) {
-    bytes.set(chunk, offset);
-    offset += chunk.byteLength;
-  }
-  return bytes;
+  return { bytes: concatChunks(chunks, totalBytes), truncated };
 }
 
 export function fetchWebTextEffect(
@@ -137,6 +179,7 @@ export function fetchWebTextEffect(
   { fetch, signal: callerSignal }: WebFetchDependencies,
 ): Effect.Effect<WebFetchResult, WebFetchFailure> {
   const mode = options.mode ?? WebFetchMode.Text;
+  const maxResponseBytes = resolveMaxResponseBytes(options.maxResponseBytes);
   return Effect.gen(function* () {
     const url = yield* Effect.try({
       try: () => parseWebUrl(rawUrl),
@@ -152,24 +195,25 @@ export function fetchWebTextEffect(
       catch: (cause) => webFetchFailure(WebFetchFailureKind.Request, url.toString(), cause),
     });
     const contentType = response.headers.get("content-type");
-    const bytes = yield* Effect.tryPromise({
+    const { bytes, truncated: bodyTruncated } = yield* Effect.tryPromise({
       try: (effectSignal) =>
         readResponseBytes(
           response,
           callerSignal ? AbortSignal.any([effectSignal, callerSignal]) : effectSignal,
+          maxResponseBytes,
         ),
       catch: (cause) => webFetchFailure(WebFetchFailureKind.Body, url.toString(), cause),
     });
     const decoded = new TextDecoder("utf-8", { fatal: false }).decode(bytes);
     const transformed = transformFetchedText(decoded, contentType, mode);
     const limit = Math.max(1, Math.min(options.maxBytes ?? 100_000, 1_000_000));
-    const { text, bytes: outputBytes, truncated } = utf8Prefix(transformed, limit);
+    const { text, bytes: outputBytes, truncated: outputTruncated } = utf8Prefix(transformed, limit);
     return {
       text,
       url: response.url,
       status: response.status,
       contentType,
-      truncated,
+      truncated: bodyTruncated || outputTruncated,
       mode,
       rawBytes: bytes.byteLength,
       outputBytes,
@@ -294,6 +338,14 @@ function firstMatch(text: string, pattern: RegExp): string | undefined {
   return match?.[1];
 }
 
+function decodeNumericEntity(match: string, raw: string, radix: 10 | 16): string {
+  const codePoint = Number.parseInt(raw, radix);
+  if (!Number.isInteger(codePoint) || codePoint < 0 || codePoint > 0x10ffff) {
+    return match;
+  }
+  return String.fromCodePoint(codePoint);
+}
+
 function decodeEntities(value: string): string {
   return value
     .replace(/&nbsp;/g, " ")
@@ -302,12 +354,8 @@ function decodeEntities(value: string): string {
     .replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"')
     .replace(/&#39;/g, "'")
-    .replace(/&#x([0-9a-f]+);/gi, (_match, hex: string) =>
-      String.fromCodePoint(Number.parseInt(hex, 16)),
-    )
-    .replace(/&#(\d+);/g, (_match, decimal: string) =>
-      String.fromCodePoint(Number.parseInt(decimal, 10)),
-    );
+    .replace(/&#x([0-9a-f]+);/gi, (match, hex: string) => decodeNumericEntity(match, hex, 16))
+    .replace(/&#(\d+);/g, (match, decimal: string) => decodeNumericEntity(match, decimal, 10));
 }
 
 function normalizeWhitespace(value: string): string {
@@ -337,8 +385,9 @@ const parameters = Type.Object({
 });
 
 /**
- * The host transport must enforce request policy, including on redirects, honor cancellation,
- * and bound the incoming body. maxBytes limits returned text, not bytes read from the transport.
+ * The host transport must enforce request policy, including on redirects, and honor cancellation.
+ * Incoming response bodies are bounded by maxResponseBytes (default 5 MiB); maxBytes limits
+ * returned text after extraction.
  */
 export function createWebFetchContract(fetch: WebFetch) {
   return defineToolContract({

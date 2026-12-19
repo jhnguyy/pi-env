@@ -1,8 +1,8 @@
-import {
-  type AgentToolResult,
-  type Theme,
-  type ToolRenderers,
-  type ToolRendererResolver,
+import type {
+  AgentToolResult,
+  Theme,
+  ToolRenderers,
+  ToolRendererResolver,
 } from "@earendil-works/pi-coding-agent";
 import {
   Container,

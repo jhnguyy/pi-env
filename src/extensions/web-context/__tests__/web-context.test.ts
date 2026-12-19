@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from "vitest";
 import webContextExtension from "../index";
 import {
   createWebFetchContract,
+  DEFAULT_MAX_RESPONSE_BYTES,
   WebFetchFailureKind,
   WebFetchMode,
   fetchWebText,
@@ -326,5 +327,116 @@ describe("web fetch", () => {
     await Effect.runPromise(Fiber.interrupt(fiber));
     await expect(cancelled).resolves.toBeUndefined();
     await vi.waitFor(() => expect(body.locked).toBe(false));
+  });
+
+  it("cancels the response stream once the raw response body ceiling is exceeded", async () => {
+    let chunksEmitted = 0;
+    let bodyCancelled!: () => void;
+    const cancelled = new Promise<void>((resolve) => {
+      bodyCancelled = resolve;
+    });
+    const chunk = new TextEncoder().encode("a".repeat(40));
+    const body = new ReadableStream<Uint8Array>(
+      {
+        pull(controller) {
+          chunksEmitted++;
+          controller.enqueue(chunk);
+        },
+        cancel() {
+          bodyCancelled();
+        },
+      },
+      { highWaterMark: 0 },
+    );
+    const result = await fetchWebText(
+      "https://example.com/huge",
+      { mode: WebFetchMode.Raw, maxResponseBytes: 100 },
+      { fetch: async () => new Response(body, { headers: { "content-type": "text/plain" } }) },
+    );
+
+    await expect(cancelled).resolves.toBeUndefined();
+    expect(chunksEmitted).toBe(3);
+    expect(result.rawBytes).toBe(100);
+    expect(result.outputBytes).toBe(100);
+    expect(result.truncated).toBe(true);
+    expect(result.text).toBe("a".repeat(100));
+    expect(body.locked).toBe(false);
+  });
+
+  it.each([Number.NaN, 0, -10, Number.POSITIVE_INFINITY])(
+    "falls back to the default response ceiling when maxResponseBytes is %s",
+    async (invalidCeiling) => {
+      let chunksEmitted = 0;
+      let bodyCancelled!: () => void;
+      const cancelled = new Promise<void>((resolve) => {
+        bodyCancelled = resolve;
+      });
+      const chunk = new Uint8Array(1024 * 1024).fill(97);
+      const body = new ReadableStream<Uint8Array>(
+        {
+          pull(controller) {
+            chunksEmitted++;
+            controller.enqueue(chunk);
+          },
+          cancel() {
+            bodyCancelled();
+          },
+        },
+        { highWaterMark: 0 },
+      );
+
+      const result = await fetchWebText(
+        "https://example.com/huge-default",
+        { mode: WebFetchMode.Raw, maxBytes: 128, maxResponseBytes: invalidCeiling },
+        { fetch: async () => new Response(body, { headers: { "content-type": "text/plain" } }) },
+      );
+
+      await expect(cancelled).resolves.toBeUndefined();
+      expect(chunksEmitted).toBe(6);
+      expect(result.rawBytes).toBe(DEFAULT_MAX_RESPONSE_BYTES);
+      expect(result.truncated).toBe(true);
+      expect(body.locked).toBe(false);
+    },
+  );
+
+  it("clips bodyless arrayBuffer responses to the raw response ceiling", async () => {
+    const oversized = new TextEncoder().encode("b".repeat(120)).buffer;
+    const result = await fetchWebText(
+      "https://example.com/buffered",
+      { mode: WebFetchMode.Raw, maxResponseBytes: 50 },
+      {
+        fetch: async () => ({
+          headers: new Headers({ "content-type": "text/plain" }),
+          status: 200,
+          url: "https://example.com/buffered",
+          body: null,
+          arrayBuffer: async () => oversized,
+        }),
+      },
+    );
+
+    expect(result.rawBytes).toBe(50);
+    expect(result.outputBytes).toBe(50);
+    expect(result.truncated).toBe(true);
+    expect(result.text).toBe("b".repeat(50));
+  });
+
+  it("preserves out-of-range numeric HTML entities without throwing", async () => {
+    const html =
+      "<title>Title &#x110000; &#65;</title><p>Valid &#x1f600; invalid &#99999999999999999999999999999999; &#xFFFFFFFF;</p>";
+    const fetch: WebFetch = async () =>
+      new Response(html, { headers: { "content-type": "text/html" } });
+
+    const textResult = await fetchWebText("https://example.com/entities", {}, { fetch });
+    expect(textResult.text).toContain("Valid 😀 invalid");
+    expect(textResult.text).toContain("&#99999999999999999999999999999999;");
+    expect(textResult.text).toContain("&#xFFFFFFFF;");
+
+    const metadataResult = await fetchWebText(
+      "https://example.com/entities",
+      { mode: WebFetchMode.Metadata },
+      { fetch },
+    );
+    expect(metadataResult.text).toBe("# Title &#x110000; A");
   });
 });

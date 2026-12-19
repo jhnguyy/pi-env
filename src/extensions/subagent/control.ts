@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { Data } from "effect";
 import { createEventBus } from "@earendil-works/pi-coding-agent";
 
-import type { SubagentRuntimeConfig } from "./config";
+import { MAX_SUBAGENT_RUN_MS, type SubagentRuntimeConfig } from "./config";
 import * as ChildTypes from "./child-types";
 
 export class SubagentAdmissionError extends Data.TaggedError("SubagentAdmissionError")<{
@@ -267,9 +267,10 @@ export class SubagentRunSupervisor {
       finish,
       released: false,
     };
+    const maxRunMs = Math.max(1, Math.min(this.config.maxRunMs, MAX_SUBAGENT_RUN_MS));
     active.timeout = setTimeout(
       () => controller.abort(new Error("Subagent run deadline exceeded.")),
-      this.config.maxRunMs,
+      maxRunMs,
     );
     this.active.set(runId, active);
     this.activeWorkspaces.add(request.cwd);
@@ -314,6 +315,9 @@ export async function disposeSubagentRunSupervisor(sessionId: string): Promise<v
   const store = registry().supervisors;
   const supervisor = store.get(sessionId);
   if (!supervisor) return;
-  await supervisor.shutdown();
-  if (store.get(sessionId) === supervisor) store.delete(sessionId);
+  try {
+    await supervisor.shutdown();
+  } finally {
+    if (store.get(sessionId) === supervisor) store.delete(sessionId);
+  }
 }

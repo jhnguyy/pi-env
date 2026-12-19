@@ -70,19 +70,16 @@ export function isActiveJobStatus(status: SubagentJobStatusValue): boolean {
   );
 }
 
-function boundedText(
-  text: string,
-  config: SubagentRuntimeConfig,
-): { text: string; truncated: boolean } {
-  if (Buffer.byteLength(text, "utf8") <= config.maxResultBytes) {
+function boundedBytes(text: string, maxBytes: number): { text: string; truncated: boolean } {
+  if (Buffer.byteLength(text, "utf8") <= maxBytes) {
     return { text, truncated: false };
   }
   const suffix = "\n\n[Output truncated. Read the child session for the complete transcript.]";
   const suffixBytes = Buffer.byteLength(suffix, "utf8");
-  if (config.maxResultBytes <= suffixBytes) {
-    return { text: utf8Prefix(suffix.trimStart(), config.maxResultBytes).text, truncated: true };
+  if (maxBytes <= suffixBytes) {
+    return { text: utf8Prefix(suffix.trimStart(), maxBytes).text, truncated: true };
   }
-  const contentBudget = config.maxResultBytes - suffixBytes;
+  const contentBudget = maxBytes - suffixBytes;
   const bounded = truncateHead(text, { maxBytes: contentBudget, maxLines: 2_000 });
   const content = bounded.firstLineExceedsLimit
     ? utf8Prefix(text, contentBudget).text
@@ -93,16 +90,30 @@ function boundedText(
   };
 }
 
+function boundedText(
+  text: string,
+  config: SubagentRuntimeConfig,
+): { text: string; truncated: boolean } {
+  return boundedBytes(text, config.maxResultBytes);
+}
+
 function boundedTask(task: string): string {
   const bounded = truncateHead(task, { maxBytes: 4 * 1024, maxLines: 100 });
   return bounded.firstLineExceedsLimit ? utf8Prefix(task, 4 * 1024).text : bounded.content;
 }
 
-function sanitizeDetails(details: SubagentDetails, resultText: string): SubagentDetails {
+function sanitizeDetails(
+  details: SubagentDetails,
+  resultText: string,
+  config: SubagentRuntimeConfig,
+): SubagentDetails {
   return {
     ...details,
     task: boundedTask(details.task),
     finalOutput: resultText,
+    errorMessage: details.errorMessage
+      ? boundedBytes(details.errorMessage, config.maxResultBytes).text
+      : details.errorMessage,
   };
 }
 
@@ -240,7 +251,7 @@ export class SubagentJobManager {
       this.notifyJobsChanged();
     };
     const onUsage = (details: SubagentDetails) => {
-      job.latestDetails = sanitizeDetails(details, job.resultText ?? "");
+      job.latestDetails = sanitizeDetails(details, job.resultText ?? "", this.config);
     };
     const options: RunSubagentOptions = {
       signal: job.controller.signal,
@@ -271,13 +282,18 @@ export class SubagentJobManager {
           job.resultText = bounded.text;
           job.resultTruncated = bounded.truncated;
           const { details } = result;
-          job.latestDetails = sanitizeDetails(details, bounded.text);
+          job.latestDetails = sanitizeDetails(details, bounded.text, this.config);
           if (job.controller.signal.aborted) {
             job.status = SubagentJobStatus.Cancelled;
           } else if (details.stopReason === "aborted") {
             job.status = SubagentJobStatus.Interrupted;
+            if (job.latestDetails.errorMessage) job.errorMessage = job.latestDetails.errorMessage;
           } else if (details.isError) {
             job.status = SubagentJobStatus.Failed;
+            job.errorMessage = boundedBytes(
+              details.errorMessage || details.stopReason || "SubagentJobFailed",
+              this.config.maxResultBytes,
+            ).text;
           } else {
             job.status = SubagentJobStatus.Completed;
           }
@@ -333,15 +349,26 @@ export class SubagentJobManager {
   }
 }
 
-export function formatJobMetadata(job: SubagentJob): string {
+export function formatJobMetadata(
+  job: SubagentJob,
+  maxBytes: number = DEFAULT_SUBAGENT_CONFIG.maxResultBytes,
+): string {
   const details = job.latestDetails;
   const session = details?.sessionFile ? ` session:${details.sessionFile}` : "";
   const usage = details?.usage ? ` usage:${formatUsageCompact(details.usage)}` : "";
-  const error = job.errorMessage ? ` error:${job.errorMessage}` : "";
+  const rawError = job.errorMessage ?? details?.errorMessage;
+  const errorMessage = rawError ? boundedBytes(rawError, maxBytes).text : undefined;
+  const error = errorMessage ? ` error:${errorMessage}` : "";
   return `[${job.status}] ${job.id} ${job.name}${session}${usage}${error}`;
 }
 
-export function formatJobResult(job: SubagentJob): string {
+export function formatJobResult(
+  job: SubagentJob,
+  maxBytes: number = DEFAULT_SUBAGENT_CONFIG.maxResultBytes,
+): string {
   if (job.status === SubagentJobStatus.Completed) return job.resultText ?? "";
-  return formatJobMetadata(job);
+  const metadata = formatJobMetadata(job, maxBytes);
+  const resultText = job.resultText?.trim();
+  if (!resultText) return metadata;
+  return boundedBytes(`${metadata}\n${resultText}`, maxBytes).text;
 }
