@@ -22,6 +22,14 @@ const SAMPLE_CUSTOM_PROMPT = [
   "</pi_docs>",
 ].join("\n");
 
+const DEFAULT_SNIPPETS: Record<string, string> = {
+  read: "Read file contents",
+  edit: "Make surgical edits to files",
+  write: "Create or overwrite files",
+  bash: "Execute bash commands",
+  codemode: "Run JavaScript in a sandbox with access to tools",
+};
+
 function makeOptions(
   overrides: Partial<NormalizedBuildSystemPromptOptions> = {},
 ): NormalizedBuildSystemPromptOptions {
@@ -29,7 +37,7 @@ function makeOptions(
     customPrompt: SAMPLE_CUSTOM_PROMPT,
     selectedTools: ["read", "edit", "write", "bash", "codemode"],
     hiddenTools: [],
-    toolSnippets: {},
+    toolSnippets: { ...DEFAULT_SNIPPETS },
     toolGuidelines: {},
     promptGuidelines: [],
     appendSystemPrompt: "",
@@ -100,12 +108,12 @@ describe("system-guidance", () => {
     ]);
   });
 
-  it("derives <tools> bullets for restricted read-only subagents without mentioning unavailable tools", () => {
+  it("derives <tools> bullets from Pi toolSnippets for restricted read-only subagents", () => {
     const readOnly = SystemGuidance.applyToolsSection(
       SAMPLE_CUSTOM_PROMPT,
       makeOptions({ selectedTools: ["read"] }),
     );
-    expect(readOnly).toContain("<tools>\n- Use read to inspect files.\n</tools>");
+    expect(readOnly).toContain("<tools>\n- read: Read file contents\n</tools>");
     expect(readOnly).not.toMatch(/\b(edit|write|bash|codemode)\b/);
 
     const readAndBash = SystemGuidance.applyToolsSection(
@@ -113,7 +121,7 @@ describe("system-guidance", () => {
       makeOptions({ selectedTools: ["read", "bash"] }),
     );
     expect(readAndBash).toContain(
-      "<tools>\n- Use read to inspect files.\n- Use bash for other command-line work.\n</tools>",
+      "<tools>\n- read: Read file contents\n- bash: Execute bash commands\n</tools>",
     );
     expect(readAndBash).not.toMatch(/\b(edit|write|codemode)\b/);
   });
@@ -127,7 +135,7 @@ describe("system-guidance", () => {
       }),
     );
     expect(codemodeOnly).toContain(
-      "<tools>\n- Use codemode to batch independent calls, chain them, or filter large output.\n</tools>",
+      "<tools>\n- codemode: Run JavaScript in a sandbox with access to tools\n</tools>",
     );
     expect(codemodeOnly).not.toMatch(/\b(read|edit|write|bash)\b/);
 
@@ -142,14 +150,18 @@ describe("system-guidance", () => {
     );
   });
 
-  it("preserves non-builtin toolGuidelines and promptGuidelines including literal $& and $$", () => {
+  it("includes toolGuidelines and promptGuidelines for non-hidden tools including literal $& and $$", () => {
     const rendered = SystemGuidance.applyToolsSection(
       SAMPLE_CUSTOM_PROMPT,
       makeOptions({
         selectedTools: ["read", "notes", "hidden_custom"],
         hiddenTools: ["hidden_custom"],
+        toolSnippets: {
+          read: "Read file contents",
+          hidden_custom: "Should not appear",
+        },
         toolGuidelines: {
-          read: ["Verbose builtin read guideline."],
+          read: ["Use read before editing files."],
           notes: [
             "Call index before mutating notes ($& and $$ literal).",
             "- Call index before mutating notes ($& and $$ literal).",
@@ -163,13 +175,14 @@ describe("system-guidance", () => {
     expect(rendered).toContain(
       [
         "<tools>",
-        "- Use read to inspect files.",
+        "- read: Read file contents",
+        "- Use read before editing files.",
         "- Call index before mutating notes ($& and $$ literal).",
         "- Preserve $$ and $& verbatim.",
         "</tools>",
       ].join("\n"),
     );
-    expect(rendered).not.toContain("Verbose builtin read guideline.");
+    expect(rendered).not.toContain("Should not appear");
     expect(rendered).not.toContain("Hidden tool guideline must not appear.");
   });
 
@@ -211,9 +224,11 @@ describe("system-guidance", () => {
     expect(options.customPrompt).toContain(
       [
         "<tools>",
-        "- Use read, edit, and write for files: edit for targeted changes, write for new files or full rewrites.",
-        "- Use bash for other command-line work.",
-        "- Use codemode to batch independent calls, chain them, or filter large output.",
+        "- read: Read file contents",
+        "- edit: Make surgical edits to files",
+        "- write: Create or overwrite files",
+        "- bash: Execute bash commands",
+        "- codemode: Run JavaScript in a sandbox with access to tools",
         "</tools>",
       ].join("\n"),
     );

@@ -73,7 +73,7 @@ registerContractTool(pi, {
 });
 ```
 
-Put a tool's usage guidance and preconditions in its `description`. Because `SYSTEM.md` replaces Pi's default tool list, `promptSnippet` never reaches the model; see [system instructions](../setup.md#system-instructions) for how non-builtin `promptGuidelines` are included.
+Put a tool's primary usage guidance and preconditions in its `description`; see [system instructions](../setup.md#system-instructions) for how `promptSnippet` and `promptGuidelines` are expanded into `{{tools}}`.
 
 Import schema builders and types from `typebox` in library and bundled code. Pi's extension loader maps `@earendil-works/pi-ai` to a compatibility entry that also supplies TypeBox, but ordinary Node imports do not use that mapping. Use native `Type.Enum(values, { type: "string", ...annotations })` for string enums to preserve literal inference and a provider-compatible flat enum. Do not depend on loader-only exports or private compatibility paths.
 
