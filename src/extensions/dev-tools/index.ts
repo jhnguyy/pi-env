@@ -16,17 +16,12 @@ import { registerPublicTool } from "../../packages/pi/tool-rendering/tool-render
 import { formatError } from "../../packages/errors/errors";
 import * as Request from "./request";
 import { devToolsParameters } from "./action-contract";
-import { registerCleanupCommand } from "./cleanup";
-import { registerCloseout } from "./closeout";
 
 // ─── Extension ────────────────────────────────────────────────────────────────
 
-type DevToolsRegistrationApi = Pick<ExtensionAPI, "exec" | "registerCommand" | "registerTool">;
+type DevToolsRegistrationApi = Pick<ExtensionAPI, "registerTool">;
 
 export function registerDevTools(pi: DevToolsRegistrationApi, client = new LspClient()) {
-  registerCleanupCommand(pi);
-  registerCloseout(pi);
-
   // ─── dev-tools tool ───────────────────────────────────────────────────────
 
   const description =

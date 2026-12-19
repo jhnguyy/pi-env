@@ -32,10 +32,6 @@ function registeredTool(client: LspClient) {
       registerTool: (tool) => {
         tools.set(tool.name, tool);
       },
-      registerCommand: () => {},
-      exec: async () => {
-        throw new Error("Definition lookup must not run unrelated commands");
-      },
     },
     client,
   );

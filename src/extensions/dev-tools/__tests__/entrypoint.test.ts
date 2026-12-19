@@ -7,9 +7,8 @@ describe("native dev-tools", () => {
     const tools: any[] = [];
     registerDevTools(
       {
-        registerCommand() {},
         registerTool: (tool: any) => tools.push(tool),
-      } as any,
+      },
       {
         call: async () => {
           throw new Error("daemon unavailable");
