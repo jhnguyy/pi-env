@@ -1,20 +1,33 @@
 import { stripTerminalSequences, type Component, type ScrollView } from "@earendil-works/pi-tui";
 
-export type ReadingSpan = { block: Component; start: number; height: number };
+export type ReadingSpan = { owner: Component; index: number; start: number; height: number };
 type ProsePaint = { width: number; spans: readonly ReadingSpan[] };
-type ReadingLayout = ProsePaint & { documentStart: number };
+type ReadingLayout = { prose: ProsePaint; documentStart: number };
+
+function sameReadingLayout(
+  previous: ReadingLayout | undefined,
+  prose: ProsePaint | undefined,
+  documentStart: number,
+): boolean {
+  if (!previous) return !prose;
+  return previous.prose === prose && previous.documentStart === documentStart;
+}
 
 function readingTop(
   previous: ReadingLayout | undefined,
   next: ReadingLayout | undefined,
   top: number,
 ): number {
-  if (!previous || !next || previous.width !== next.width) return top;
+  if (!previous || !next || previous.prose.width !== next.prose.width) return top;
   const local = top - previous.documentStart;
-  const from = previous.spans.find(({ start, height }) => start <= local && local < start + height);
+  const from = previous.prose.spans.find(
+    ({ start, height }) => start <= local && local < start + height,
+  );
   if (!from) return top;
   const within = local - from.start;
-  const to = next.spans.find(({ block, height }) => block === from.block && within < height);
+  const to = next.prose.spans.find(
+    ({ owner, index, height }) => owner === from.owner && index === from.index && within < height,
+  );
   return to ? next.documentStart + to.start + within : top;
 }
 
@@ -40,12 +53,13 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
     const lastLine = realHeight - trailingBlanks - 1;
     const naturalTop = Math.max(0, realHeight - height);
     const following = scroll.isFollowingEnd;
-    const layout = prose && { ...prose, documentStart: realHeight - chatHeight };
-    const top =
-      following || resume
-        ? scroll.scrollTop
-        : readingTop(lastReadingLayout, layout, scroll.scrollTop);
-    lastReadingLayout = layout;
+    const documentStart = realHeight - chatHeight;
+    let top = scroll.scrollTop;
+    if (!sameReadingLayout(lastReadingLayout, prose, documentStart)) {
+      const layout = prose ? { prose, documentStart } : undefined;
+      if (!following && !resume) top = readingTop(lastReadingLayout, layout, top);
+      lastReadingLayout = layout;
+    }
     // If a large fold removed the anchor, recover the last page, not just its final line.
     const keepTop = !resume && (top < lastLine || (top === lastLine && !following));
     const extra = keepTop && top > naturalTop ? top + height - realHeight : 0;

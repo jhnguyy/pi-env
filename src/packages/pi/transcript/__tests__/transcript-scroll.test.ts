@@ -1,6 +1,6 @@
 import { ScrollView, Text } from "@earendil-works/pi-tui";
 import { expect, it } from "vitest";
-import { attachTranscriptScroll } from "../transcript-scroll";
+import { attachTranscriptScroll, type ReadingSpan } from "../transcript-scroll";
 
 function transcript(rows: string[]) {
   const scroll = new ScrollView(new Text(), { follow: "end" });
@@ -107,4 +107,41 @@ it("keeps surviving history from sliding down through an automatic fold and dock
     "more 3",
     "more 4",
   ]);
+});
+
+it("skips prose-anchor reconciliation on unchanged view-only scroll frames", () => {
+  const scroll = new ScrollView(new Text(), { follow: "end" });
+  const repaint = () => {};
+  const viewport = attachTranscriptScroll(scroll, repaint);
+  const owner = new Text();
+  const lines = ["a", "b", "prose 1", "prose 2", "prose 3", "c", "d", "e"];
+  let scans = 0;
+  const baseSpans: ReadingSpan[] = [{ owner, index: 1, start: 2, height: 3 }];
+  const trackedSpans = new Proxy(baseSpans, {
+    get(target, prop, receiver) {
+      if (prop === "find") scans++;
+      return Reflect.get(target, prop, receiver);
+    },
+  });
+
+  const document = viewport.paint(lines, { width: 80, spans: trackedSpans });
+  scroll.updateLayout(document.length, 4, repaint);
+  scroll.scrollTo(3, { disableFollow: true });
+  scans = 0;
+
+  // View-only wheel scroll updates layout without repainting prose.
+  scroll.scrollBy(-1);
+  scroll.updateLayout(document.length, 4, repaint);
+  expect(scroll.scrollTop).toBe(2);
+  expect(scans).toBe(0);
+
+  // When a new prose layout is painted, anchor reconciliation runs and tracks { owner, index }.
+  const shiftedLines = ["prose 1", "prose 2", "prose 3", "c", "d", "e"];
+  const nextDocument = viewport.paint(shiftedLines, {
+    width: 80,
+    spans: [{ owner, index: 1, start: 0, height: 3 }],
+  });
+  scroll.updateLayout(nextDocument.length, 4, repaint);
+  expect(scroll.scrollTop).toBe(0);
+  expect(scans).toBe(1);
 });

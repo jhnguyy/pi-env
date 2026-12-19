@@ -1,5 +1,4 @@
 import {
-  highlightCode,
   type AgentToolResult,
   type Theme,
   type ToolRenderers,
@@ -7,7 +6,6 @@ import {
 } from "@earendil-works/pi-coding-agent";
 import {
   Container,
-  Spacer,
   Text,
   getCapabilities,
   imageFallback,
@@ -79,10 +77,6 @@ function callSummary(calls: readonly CodemodeChild[], theme: Theme): string {
   return parts.join(theme.fg("muted", " · "));
 }
 
-function dollars(cost: number): string {
-  return `$${cost >= 0.01 ? cost.toFixed(2) : cost.toPrecision(2)}`;
-}
-
 function fallbackOutput(result: AgentToolResult<unknown>, showImages: boolean): string {
   const imagesVisible = showImages && Boolean(getCapabilities().images);
   return result.content
@@ -104,71 +98,6 @@ function fallbackResult(
 ): Component {
   const text = fallbackOutput(result, context.showImages);
   return new Text(theme.fg(context.isError ? "error" : "toolOutput", text), 0, 0);
-}
-
-function appendChildren(
-  container: ReturnType<typeof toolDetailPanel>,
-  calls: readonly CodemodeChild[],
-  theme: Theme,
-): void {
-  let priced = 0;
-  let total = 0;
-  for (const [index, call] of calls.entries()) {
-    const last = index === calls.length - 1;
-    const branch = last ? "└─" : "├─";
-    const row = {
-      ...call,
-      name: shortDescription(call.name),
-      // Pi captures a bounded preview, not necessarily valid JSON. The row clips it to fit.
-      args: theme.fg("muted", displayToolTextLines(call.args).join(" ")),
-    };
-    const tree = `  ${branch} `;
-    container.addChild(summaryRow(() => row, tree, 0, theme, PANEL_INSET));
-    const childPad = tree.length + 2;
-    if (call.error) {
-      const message = displayToolTextLines(call.error).map((line) => theme.fg("error", line));
-      container.addChild(new Text(message.join("\n"), childPad, 0));
-    }
-    if (call.cost && Number.isFinite(call.cost)) {
-      priced++;
-      total += call.cost;
-      container.addChild(new Text(theme.fg("muted", dollars(call.cost)), childPad, 0));
-    }
-  }
-  if (priced > 1) {
-    container.addChild(new Text(theme.fg("muted", `Model calls: ${dollars(total)}`), 0, 0));
-  }
-}
-
-// Codemode returns this envelope as a distinct text block; the compact row already shows its status and time.
-const codemodeHeader = /^Script (?:completed|failed)\nWall time [\d.]+ seconds\nOutput:\n$/u;
-
-function appendCodemodeDetails(
-  panel: ReturnType<typeof toolDetailPanel>,
-  calls: readonly CodemodeChild[],
-  result: AgentToolResult<unknown>,
-  theme: Theme,
-  context: NativeToolRenderContext,
-): void {
-  appendChildren(panel, calls, theme);
-  const args: unknown = context.args;
-  const script =
-    isObject(args) && typeof args.code === "string"
-      ? displayToolTextLines(args.code).join("\n").trimEnd()
-      : "";
-  const [first, ...rest] = result.content;
-  const content = first?.type === "text" && codemodeHeader.test(first.text) ? rest : result.content;
-  const output = fallbackOutput({ ...result, content }, context.showImages).trimEnd();
-  const sections = [
-    ["Script", script && highlightCode(script, "javascript").join("\n")],
-    ["Output", output && theme.fg(context.isError ? "error" : "toolOutput", output)],
-  ] as const;
-  for (const [label, text] of sections) {
-    if (!text) continue;
-    if (panel.children.length) panel.addChild(new Spacer(1));
-    const heading = theme.fg("toolTitle", theme.bold(label));
-    panel.addChild(new Text(`${heading}\n${text}`, 0, 0));
-  }
 }
 
 function anchoredCall(header: Component, detail: Component, showHeader: () => boolean): Component {
@@ -235,8 +164,8 @@ export function compactToolRows(
       // Pi calls renderCall before renderResult. Keep both native components in one shell,
       // rather than framing each slot separately, and leave self-framed renderers alone.
       groups.removeSummary(context.toolCallId);
-      const detail = toolDetailPanel(theme, context, !codemode && renderShell === "self");
-      if (!codemode && nativeCall) {
+      const detail = toolDetailPanel(theme, context, renderShell === "self");
+      if (nativeCall) {
         try {
           state.nativeCall = nativeCall(args, theme, {
             ...context,
@@ -252,7 +181,7 @@ export function compactToolRows(
       return anchoredCall(
         component,
         insetComponent(detail, PANEL_INSET),
-        () => codemode || !state.nativeCall || groups.isProjecting(),
+        () => !state.nativeCall || groups.isProjecting(),
       );
     },
     renderResult(result, options, theme, context) {
@@ -265,10 +194,7 @@ export function compactToolRows(
       );
 
       if (codemode) {
-        const calls = codemodeCalls(result.details);
-        state.summary = callSummary(calls, theme);
-        if (state.detail) appendCodemodeDetails(state.detail, calls, result, theme, context);
-        return empty;
+        state.summary = callSummary(codemodeCalls(result.details), theme);
       }
 
       // A partial renderer can acquire resources even if its display fails.

@@ -137,11 +137,9 @@ describe("compact tool transcript", () => {
       const lines = text(row).split("\n");
       expect(lines[1].trimEnd()).toBe(collapsed.replace("▸", "▾"));
       expect(lines[2].trim()).toBe("");
-      expect(lines[3].trimEnd()).toBe(name === "codemode" ? "     Script" : "     Native heading");
+      expect(lines[3].trimEnd()).toBe("     Native heading");
       if (!selfFramed) {
-        expect(lines[4].trimEnd()).toBe(
-          name === "codemode" ? "     text(1)" : "     Native result",
-        );
+        expect(lines[4].trimEnd()).toBe("     Native result");
       } else {
         // The self-framed renderer owns the heading box and the spacing before its result.
         expect(lines[4].trim()).toBe("");
@@ -167,19 +165,53 @@ describe("compact tool transcript", () => {
     expect(text(row)).not.toContain("Saved output");
   });
 
-  it("counts Codemode calls and shows their captured arguments in the expanded tree", () => {
-    const row = tool("codemode", { code: 'text("from script")' });
+  it("keeps compact Codemode summaries collapsed and delegates expanded rendering to native renderers", () => {
+    const nativeCalls: Array<{ slot: "call" | "result"; expanded?: boolean; isPartial?: boolean }> =
+      [];
+    const row = tool(
+      "codemode",
+      { code: 'text("from script")' },
+      {
+        renderCall(_args, _theme, ctx) {
+          nativeCalls.push({ slot: "call", expanded: ctx.expanded });
+          return new Text("native codemode script", 0, 0);
+        },
+        renderResult(_result, options) {
+          nativeCalls.push({
+            slot: "result",
+            expanded: options.expanded,
+            isPartial: options.isPartial,
+          });
+          return new Text(
+            options.isPartial ? "native codemode partial" : "native codemode result",
+            0,
+            0,
+          );
+        },
+      },
+    );
     const search = { name: "search", args: '{"query":"tool rows","limit":2}', status: "running" };
     const bash = {
       name: "bash",
-      args: `{"command":"npm test -- ${"窓".repeat(120)}...`,
+      args: '{"command":"npm test"}',
       status: "error",
-      error: "exit 1: test failed because the expected record was unavailable",
+      error: "exit 1",
       durationMs: 132,
     };
     const invalid = { name: "invalid", args: "{}", status: "unrecognized" };
+
     row.updateResult({ content: [], isError: false, details: { calls: [search, invalid] } }, true);
     expect(text(row)).toMatch(/… codemode +search: 1$/);
+    expect(nativeCalls).toEqual([]);
+
+    // Expanding while partial delegates to native renderers and tracks awaitingNativeCompletion.
+    expect(clickRow(row)?.handled).toBe(true);
+    expect(text(row)).toContain("native codemode script");
+    expect(text(row)).toContain("native codemode partial");
+    expect(text(row)).not.toMatch(/[✓✗…] codemode/);
+
+    // Collapsing before completion still notifies the native result renderer on final completion.
+    expect(clickRow(row)?.handled).toBe(true);
     row.updateResult({
       content: [
         { type: "text", text: "Script completed\nWall time 0.2 seconds\nOutput:\n" },
@@ -194,45 +226,17 @@ describe("compact tool transcript", () => {
     expect(text(row, 110)).toMatch(
       /✓ codemode +search: 2 · bash: 1 · 1 failed · 1 cancelled +158 ms$/,
     );
+    expect(text(row)).not.toContain("native codemode result");
+    expect(nativeCalls).toEqual([
+      { slot: "call", expanded: true },
+      { slot: "result", expanded: true, isPartial: true },
+      { slot: "result", expanded: false, isPartial: false },
+    ]);
+
+    // Re-expanding after completion shows the native expanded result.
     expect(clickRow(row)?.handled).toBe(true);
-    const expanded = text(row);
-    expect(expanded).toMatch(/\n {5}├─ ⊘ search +\{"query":"tool rows","limit":2\}/u);
-    expect(expanded).toMatch(/\n {5}└─ ✗ bash +\{"command":"npm test -- 窓+… +132 ms/u);
-    expect(expanded).toMatch(/└─ ✗ bash[^\n]*\n +exit 1/);
-    expect(expanded).toMatch(
-      /exit 1[\s\S]*\n {3}Script[^\n]*\n {3}text\("from script"\)[\s\S]*\n {3}Output[^\n]*\n {3}script output/,
-    );
-    expect(expanded).not.toMatch(/Wall time|^\s*codemode\s*$|invalid/m);
-    expect(text(row, 42)).toMatch(/\n {10}exit 1[^\n]*\n {10}\S/);
-
-    for (const width of [42, defaultWidth, 100]) {
-      const lines = text(row, width).split("\n");
-      const parent = lines.find((line) => line.includes("158 ms"))!;
-      const child = lines.find((line) => line.includes("132 ms"))!;
-      expect(parent.indexOf("search: 2")).toBeGreaterThan(0);
-      expect(child.indexOf('{"command":')).toBe(parent.indexOf("search: 2"));
-      expect(visibleWidth(parent)).toBe(width);
-      expect(visibleWidth(child)).toBe(width);
-    }
-  });
-
-  it.each([0, 1])("keeps a Codemode child error under its row at narrow widths (pad %s)", (pad) => {
-    const row = tool("codemode", {}, undefined, pad);
-    row.updateResult({
-      content: [],
-      isError: false,
-      details: { calls: [{ name: "bash", args: "{}", status: "error", error: "E" }] },
-    });
-    row.setExpanded(true);
-    for (const width of [6, 7, 8, 12]) {
-      const lines = text(row, width)
-        .split("\n")
-        .filter((line) => line.trim());
-      const [, child, error] = lines;
-      expect(error.trim()).toBe("E");
-      expect(error.indexOf("E")).toBeGreaterThanOrEqual(child.search(/\S/u));
-      expect(lines.every((line) => visibleWidth(line) <= width)).toBe(true);
-    }
+    expect(text(row)).toContain("native codemode script");
+    expect(text(row)).toContain("native codemode result");
   });
 
   it("uses a registered tool's summary without calling its expanded renderer", () => {
@@ -243,45 +247,6 @@ describe("compact tool transcript", () => {
     expect(text(row)).toContain("types + dependencies");
     row.updateArgs({ checks: null });
     expect(text(row)).toMatch(/… custom +checks$/);
-  });
-
-  it("makes room for long model tool names without moving the duration column", () => {
-    const row = tool("codemode", {}, undefined, 3);
-    row.updateResult({
-      content: [],
-      isError: false,
-      durationMs: 20,
-      details: {
-        calls: [
-          {
-            name: "models.classify",
-            args: "provider/decision",
-            status: "ok",
-            durationMs: 8,
-            cost: 0.01,
-          },
-          {
-            name: "models.generateImages",
-            args: "provider/image",
-            status: "ok",
-            durationMs: 15,
-            cost: 0.02,
-          },
-        ],
-      },
-    });
-    row.setExpanded(true);
-    const lines = text(row).split("\n");
-    const parent = lines.find((line) => line.includes("20 ms"))!;
-    const child = lines.find((line) => line.includes("8 ms"))!;
-    expect(parent).toMatch(/^ {6}✓ codemode/);
-    expect(child).toMatch(/^ {8}├─ ✓ models\.classify provider\/decision/);
-    expect(lines.join("\n")).toContain("models.generateImages provider/image");
-    expect(visibleWidth(parent)).toBe(defaultWidth - 3);
-    expect(visibleWidth(child.trimEnd())).toBe(defaultWidth - 3);
-    expect(lines.join("\n")).toMatch(/provider\/decision.*\n.*\$0\.01/);
-    expect(lines.join("\n")).toMatch(/provider\/image.*\n.*\$0\.02/);
-    expect(lines.join("\n")).toContain("Model calls: $0.03");
   });
 
   it("shows an image placeholder and sanitizes control-bearing fallback output", () => {

@@ -158,7 +158,10 @@ function assistantWork(
 ): ActivityRow<NativeRow>[] {
   return blocks.map((block) => {
     if (block.name === "update")
-      return { kind: "update", row: { key: row, display: () => block.child } };
+      return {
+        kind: "update",
+        row: { key: row, blockIndex: block.start, display: () => block.child },
+      };
     const thought = {
       key: row,
       blockIndex: block.start,
@@ -453,8 +456,16 @@ export function bindActivityTranscript(
         slot: ActivityRow<NativeRow>,
         nativeRow: Component,
       ) => {
-        if (slot.kind === "update") prose.set(header, { block: nativeRow, height: updateHeight });
-        else if (slot.row.proseContainer) prose.set(header, { container: slot.row.proseContainer });
+        if (slot.kind === "update") {
+          prose.set(header, {
+            owner: slot.row.key,
+            index: slot.row.blockIndex ?? 0,
+            block: nativeRow,
+            height: updateHeight,
+          });
+        } else if (slot.row.proseContainer) {
+          prose.set(header, { owner: slot.row.key, container: slot.row.proseContainer });
+        }
       };
       const project = (native: readonly Component[]) => {
         const expanded = sessionView.toolsExpanded();

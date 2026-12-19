@@ -19,7 +19,7 @@ import { attachTranscriptScroll, type ReadingSpan } from "./transcript-scroll";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
 
-// Private Pi 1.7 shapes. Keep host discovery and projection fallback at this boundary.
+// Private Pi 1.10 shapes. Keep host discovery and projection fallback at this boundary.
 export type AssistantView = {
   lastMessage?: Assistant;
   isStreaming?: boolean;
@@ -213,8 +213,13 @@ export function pinTranscriptViewport(tui: TUI): void {
 }
 
 export type ProseSource =
-  | { block: Component; height: (block: Component) => number | undefined }
-  | { container: Container };
+  | {
+      owner: Component;
+      index: number;
+      block: Component;
+      height: (block: Component) => number | undefined;
+    }
+  | { owner: Component; container: Container };
 
 export type ActivityFrame = {
   rows: Component[];
@@ -241,6 +246,17 @@ function paintedChildren(container: Container, width: number): PaintedChildren |
     return layout;
 }
 
+function textBlockIndices(owner: Component): number[] | undefined {
+  const message = assistant(owner)?.lastMessage;
+  if (!message) return;
+  const indices: number[] = [];
+  for (let i = 0; i < message.content.length; i++) {
+    const block = message.content[i];
+    if (block.type === "text" && block.text.trim()) indices.push(i);
+  }
+  return indices;
+}
+
 function appendProseSpans(
   spans: ReadingSpan[],
   source: ProseSource,
@@ -251,15 +267,21 @@ function appendProseSpans(
   if ("block" in source) {
     const height = source.height(source.block) ?? 0;
     if (height && height <= end - top)
-      spans.push({ block: source.block, start: end - height, height });
+      spans.push({ owner: source.owner, index: source.index, start: end - height, height });
     return;
   }
   const layout = paintedChildren(source.container, width);
   if (!layout || layout.lines.length > end - top) return;
+  const indices = textBlockIndices(source.owner);
   let start = end - layout.lines.length;
+  let proseIndex = 0;
   for (const [i, block] of layout.children.entries()) {
     const height = layout.parts[i].length;
-    if (height && isHost(block, Markdown)) spans.push({ block, start, height });
+    if (isHost(block, Markdown)) {
+      const index = indices?.[proseIndex] ?? proseIndex;
+      proseIndex++;
+      if (height) spans.push({ owner: source.owner, index, start, height });
+    }
     start += height;
   }
 }
@@ -300,11 +322,7 @@ export function attachActivityHost(
   const attachScroll = () => {
     if (viewport || !attached || tui.mode !== "fullscreen") return;
     const scroll = transcriptScrollView(tui);
-    if (
-      scroll &&
-      hostShape<{ child: Component }>(scroll).child === tui.children[0] &&
-      scroll.viewportHeight > 0
-    )
+    if (scroll && scroll.children[0] === tui.children[0] && scroll.viewportHeight > 0)
       viewport = attachTranscriptScroll(scroll, () => tui.requestRender());
   };
   const detach = () => {
