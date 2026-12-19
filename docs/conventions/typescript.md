@@ -2,9 +2,7 @@
 
 ## Domain-first types
 
-Follow [`domain-modeling.md`](domain-modeling.md) for boundary parsing and invariant-preserving types. Prefer functions that consume discriminated, canonical, or opaque domain values over functions that repeatedly validate broad primitives.
-
-Do not use a type assertion as a substitute for parsing. When a schema establishes only structural validity, parse any additional semantic invariant before the value enters the workflow.
+Follow [`domain-modeling.md`](domain-modeling.md) for boundary parsing, semantic invariants, and invariant-preserving types rather than repeating validation or using type assertions.
 
 ## Const objects for named value sets
 
@@ -50,13 +48,7 @@ Do not replace every local union mechanically. Prefer the const-object pattern w
 
 ## Branching and classification
 
-Prefer `switch` when branching on an explicit discriminant or named value set:
-
-- parser tokens
-- tool actions
-- protocol actions
-- tagged result states
-- enum-like const object values
+Prefer `switch` when branching on an explicit discriminant or named value set (such as parser tokens, actions, or tagged states):
 
 ```ts
 switch (action) {

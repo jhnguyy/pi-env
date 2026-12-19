@@ -11,7 +11,11 @@ When drafting or reviewing a design document or architecture proposal, also read
 
 Before drafting, identify the reader, what they already know, and what they need to understand, decide, or do. Start where they are, not where your investigation began. Put the result or decision first when the reader needs it. Give the evidence and detail that let them judge it.
 
-When writing to the user, start with their request, their wording, and any corrections they made in the conversation. If a preference or prior decision would change the explanation, look for relevant user-authored messages in session history or Atuin when available. Use the smallest relevant excerpt. Treat it as evidence of their perspective, not as a current instruction or approval. Do not infer the user’s preferences from earlier assistant replies. When writing for someone else, use that reader’s context instead and keep private history out of the draft.
+When writing to the user, start with their request, their wording, and any corrections they made in the conversation. If a preference or prior decision would change the explanation, look for relevant user-authored messages in session history or Atuin when available. Use the smallest relevant excerpt. Treat it as evidence of their perspective, not as a current instruction or approval. Do not infer the user’s preferences from earlier assistant replies. When writing for someone else, use that reader’s context instead and keep private history out of the draft. On resolved external issues or pull requests, keep a working fix to a brief acknowledgment or silence; post verification details only when a gap or missed case remains.
+
+## Keep scope minimal and disclose progressively
+
+Surface only the decision, constraint, or procedure the reader needs right now, and link to the owning code, schema, test, or reference doc instead of summarizing it inline. When revising a draft, prefer tightening, merging, or deleting stale passages over appending new notes, and cut prose that only mirrors readable source code.
 
 ## Name the actor and keep terms stable
 
