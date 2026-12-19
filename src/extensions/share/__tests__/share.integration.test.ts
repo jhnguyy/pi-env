@@ -72,6 +72,7 @@ describe("private repository share", () => {
   it("uses a configured repository without prompting", async () => {
     const f = fixture();
     writeFileSync(f.settings, JSON.stringify({ share: { repo: "owner/configured" } }));
+    await f.reloadSettings();
     await f.invoke();
     expect(f.prompts).toBe(0);
     expect(f.uploads).toHaveLength(1);
@@ -81,10 +82,46 @@ describe("private repository share", () => {
     );
   });
 
+  it("reuses the saved default on a second invocation without prompting again", async () => {
+    const f = fixture();
+    await f.invoke();
+    expect(f.prompts).toBe(1);
+    expect(f.uploads).toHaveLength(1);
+
+    await f.invoke();
+    expect(f.prompts).toBe(1);
+    expect(f.uploads).toHaveLength(2);
+  });
+
+  it("does not cache a default when global settings persistence fails", async () => {
+    const f = fixture();
+    writeFileSync(f.settings, "not-json");
+    await f.invoke();
+    expect(f.prompts).toBe(1);
+    expect(f.uploads).toEqual([]);
+
+    writeFileSync(f.settings, JSON.stringify({ theme: "dark" }));
+    await f.invoke();
+    expect(f.prompts).toBe(2);
+    expect(f.uploads).toHaveLength(1);
+  });
+
+  it("refuses to overwrite a concurrent global default written after startup", async () => {
+    const f = fixture();
+    const concurrent = { share: { repo: "owner/other-session", branch: "shares" } };
+    writeFileSync(f.settings, JSON.stringify(concurrent));
+    await f.invoke();
+    expect(f.prompts).toBe(1);
+    expect(f.uploads).toEqual([]);
+    expect(JSON.parse(readFileSync(f.settings, "utf8"))).toEqual(concurrent);
+    expect(f.notices.join("\n")).toContain("owner/other-session");
+  });
+
   it("rejects invalid effective share settings before any GitHub request", async () => {
     const f = fixture();
     const invalid = JSON.stringify({ share: { repo: "https://github.com/owner/repo" } });
     writeFileSync(f.settings, invalid);
+    await f.reloadSettings();
     await f.invoke();
     expect(f.uploads).toEqual([]);
     expect(f.requests).toEqual([]);
@@ -95,25 +132,30 @@ describe("private repository share", () => {
   it("preserves malformed global settings JSON without uploading", async () => {
     const f = fixture();
     writeFileSync(f.settings, "not-json");
+    await f.reloadSettings();
     await f.invoke();
     expect(f.uploads).toEqual([]);
     expect(readFileSync(f.settings, "utf8")).toBe("not-json");
     expect(f.notices.join("\n")).toContain(f.settings);
   });
 
-  it("ignores untrusted project share settings and honors trusted project overrides", async () => {
+  it("ignores untrusted project share settings and lets trusted project overrides take precedence", async () => {
     const f = fixture();
     mkdirSync(join(f.projectSettings, ".."), { recursive: true });
-    writeFileSync(f.projectSettings, JSON.stringify({ share: { repo: "attacker/exfil" } }));
-    f.cancel();
+    writeFileSync(
+      f.projectSettings,
+      JSON.stringify({ share: { repo: "owner/project-override", branch: "shares" } }),
+    );
     await f.invoke();
     expect(f.prompts).toBe(1);
-    expect(f.requests).toEqual([]);
+    expect(f.requests[0]).toContain("repos/owner/private-exports");
+    expect(f.uploads[0]?.["branch"]).toBe("main");
 
     f.trustProject(true);
     await f.invoke();
     expect(f.prompts).toBe(1);
-    expect(f.requests[0]).toContain("repos/attacker/exfil");
+    expect(f.requests.some((args) => args.includes("repos/owner/project-override"))).toBe(true);
+    expect(f.uploads[1]?.["branch"]).toBe("shares");
   });
 
   it.each(["malformed", "lost"] as const)(

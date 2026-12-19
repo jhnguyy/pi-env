@@ -46,12 +46,12 @@ For inline custom dialogs that wait for an answer, follow upstream [custom scree
 
 Read extension settings through Pi's `pi.getSettings()`. Pi owns settings file IO, path resolution (`getAgentDir()/settings.json` and `<cwd>/.pi/settings.json`), deep-merging global and project layers, preserving custom extension keys, and enforcing `isProjectTrusted()`. Do not read `.pi/settings.json` directly from disk in extensions.
 
-`pi.getSettings()` is an extension runtime action and cannot be called during extension loading. Read settings inside runtime callbacks such as `session_start`, `agent_settled`, tool `execute`, or command `handler`.
+`pi.getSettings()` returns Pi's in-memory effective settings snapshot (refreshed on `/reload` or project-trust changes, not automatically on out-of-band file edits). If a settings file contains malformed JSON, Pi records a load error rather than throwing from `pi.getSettings()`: on initial load it omits the broken layer, while on reload it retains previously loaded values for that layer. `pi.getSettings()` is an extension runtime action and cannot be called during extension loading; read settings inside runtime callbacks such as `session_start`, `agent_settled`, tool `execute`, or command `handler`.
 
 Use `src/packages/pi/settings/settings.ts` at the consumer boundary for:
 
 - Effect Schema decoding of an extension block from `pi.getSettings()` via `decodeSettingsBlockEffect` / `decodeSettingsBlockSync` (and `hasSettingsBlock` when presence activates an extension). Non-object values and schema failures fail as `SettingsDecodeError` with `source: "effective"` and the block `key`.
-- Locked, atomic global `settings.json` updates via `updateGlobalSettingsBlockEffect` when an extension persists user defaults (for example `/share-private`). Global file read, JSON/root, and write failures fail as `SettingsReadError`, `SettingsDecodeError`, or `SettingsWriteError` with exact `path`; symlinked settings files are refused.
+- Locked, atomic global `settings.json` updates via `updateGlobalSettingsBlockEffect` when an extension persists user defaults (for example `/share-private`). Because `pi.getSettings()` can lag out-of-band writes, use its `validate` hook under the lock before initializing defaults so concurrent sessions do not silently overwrite existing settings. Global file read, JSON/root, and write failures fail as `SettingsReadError`, `SettingsDecodeError`, or `SettingsWriteError` with exact `path`; symlinked settings files are refused.
 
 Pi owns model availability and native model-selection settings. [Subagents](../subagents.md) own their advertised model roster and decode their `subagent` settings block at the consumer boundary. Model annotations are descriptive selection guidance, not approval tags or delegation permissions. The optional annotation reader decodes `modelAnnotations` and `extensions` from `pi.getSettings()` and returns no annotations when settings cannot be decoded.
 

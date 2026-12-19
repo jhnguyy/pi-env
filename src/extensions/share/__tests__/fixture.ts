@@ -60,8 +60,8 @@ export function fixture(...repositories: unknown[]) {
   const root = TempDir.forTestSync("pi-share-test-");
   const settings = join(root, "settings.json");
   const projectSettings = join(root, ".pi", "settings.json");
-  let projectTrusted = false;
   writeFileSync(settings, JSON.stringify({ theme: "dark" }));
+  const settingsManager = SettingsManager.create(root, root, { projectTrusted: false });
   const session = SessionManager.create(root, join(root, "sessions"));
   session.appendMessage({
     role: "user",
@@ -97,7 +97,7 @@ export function fixture(...repositories: unknown[]) {
   const files: ShareFiles = { ...nodeFiles };
   const api: Partial<ExtensionAPI> = {
     getSettings() {
-      return SettingsManager.create(root, root, { projectTrusted }).getSettings();
+      return settingsManager.getSettings();
     },
     registerCommand(name: string, value: RegisteredCommand) {
       expect(name).toBe("share-private");
@@ -284,7 +284,10 @@ export function fixture(...repositories: unknown[]) {
       selected = value;
     },
     trustProject(trusted = true) {
-      projectTrusted = trusted;
+      settingsManager.setProjectTrusted(trusted);
+    },
+    reloadSettings() {
+      return settingsManager.reload();
     },
     invoke: (signal?: AbortSignal, args = "") => {
       context.signal = signal;

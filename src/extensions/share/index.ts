@@ -255,7 +255,18 @@ function runShare(
     const target = yield* inspectTarget(pi.exec, ctx.cwd, repo, settings.branch);
     if (action === "upload") yield* privatePagesBase(pi.exec, ctx.cwd, target);
     if (!settings.repo) {
-      yield* updateGlobalSettingsBlockEffect("share", { repo, branch: target.branch }, env);
+      yield* updateGlobalSettingsBlockEffect("share", { repo, branch: target.branch }, env, {
+        validate: (current) => {
+          if ("repo" in current && current.repo !== undefined) {
+            const existing =
+              typeof current.repo === "string" && current.repo.trim()
+                ? current.repo.trim()
+                : "another repository";
+            return `Global share default is already set to ${existing}. Reload settings before retrying.`;
+          }
+          return undefined;
+        },
+      });
       onSavedDefault({ repo, branch: target.branch });
       ctx.ui.notify(`Default share destination saved: ${repo}@${target.branch}`, "info");
     }

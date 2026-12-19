@@ -10,7 +10,7 @@ import { getAgentDir } from "@earendil-works/pi-coding-agent";
 import { Data, Effect, Schema, type Scope } from "effect";
 import { isObject } from "../../values/object";
 
-export type SettingsBlock = Record<string, unknown>;
+type SettingsBlock = Record<string, unknown>;
 
 export const SettingsSource = {
   Effective: "effective",
@@ -36,7 +36,11 @@ export class SettingsDecodeError extends Data.TaggedError("SettingsDecodeError")
   readonly path?: string;
 }> {}
 
-export type SettingsError = SettingsReadError | SettingsDecodeError;
+type SettingsError = SettingsReadError | SettingsDecodeError;
+
+export interface UpdateGlobalSettingsOptions {
+  readonly validate?: (currentBlock: SettingsBlock) => string | undefined;
+}
 
 export class SettingsWriteError extends Data.TaggedError("SettingsWriteError")<{
   readonly path: string;
@@ -99,6 +103,7 @@ export const updateGlobalSettingsBlockEffect = Effect.fnUntraced(function* (
   key: string,
   patch: SettingsBlock,
   env: GlobalSettingsEnv = defaultGlobalSettingsEnv,
+  options?: UpdateGlobalSettingsOptions,
 ): Effect.fn.Return<void, SettingsError | SettingsWriteError, Scope.Scope> {
   const path = env.globalSettingsPath();
   const failure = (cause: unknown) =>
@@ -134,10 +139,19 @@ export const updateGlobalSettingsBlockEffect = Effect.fnUntraced(function* (
       cause: document[key],
     });
   }
+  const currentBlock = objectAt(document, key);
+  const conflict = options?.validate?.(currentBlock);
+  if (conflict !== undefined) {
+    return yield* new SettingsWriteError({
+      path,
+      message: conflict,
+      cause: currentBlock,
+    });
+  }
   yield* Effect.try({
     try: () => {
       const temporary = `${path}.${randomUUID()}.tmp`;
-      const updated = { ...document, [key]: { ...objectAt(document, key), ...patch } };
+      const updated = { ...document, [key]: { ...currentBlock, ...patch } };
       try {
         writeFileSync(temporary, `${JSON.stringify(updated, null, 2)}\n`, {
           mode: 0o600,
