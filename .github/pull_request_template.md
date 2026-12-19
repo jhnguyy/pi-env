@@ -8,4 +8,4 @@
 
 ## Validation
 
-<!-- What behavior did the checks establish? Include commands, outcomes, and material gaps. -->
+<!-- Run the local checks in CONTRIBUTING.md#verification that apply to this change. What behavior did they establish? Include commands, outcomes, and material gaps. -->

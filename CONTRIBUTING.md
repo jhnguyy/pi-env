@@ -32,7 +32,7 @@ Keep tests and setup experiments isolated from personal homes, agent directories
 
 ## Verification
 
-Inspect the change-scoped plan, then run it:
+GitHub Actions run on pushes to `main`, not on pull requests. Before opening a pull request, inspect the change-scoped plan against an up-to-date base branch, then run it:
 
 ```bash
 nub run verify --list
@@ -52,11 +52,11 @@ Local verification selects related unit tests. An integration-only edit may sele
 | Setup shell workflows           | `nub run test:setup`              |
 | Regular native SDK and LSP E2Es | `nub run test:workflows`          |
 | Real-workspace canary           | `nub run test:canary`             |
-| Broader CI integration pipeline | `nub run verify:full`             |
+| Full repository verification    | `nub run verify:full`             |
 
 Vitest aliases invoke the runner directly; Vitest owns selection, workers, and test lifecycle. `typecheck` runs the Effect-patched compiler; `lint:type` runs Oxlint with type-aware rules. Standalone test, typecheck, and full-lint commands do not acquire the cross-worktree heavyweight lock or use the supervisor's command timeout and process-group cleanup. `verify` retains its outer lock, and `verify:full` retains both locking and command supervision. `PI_ENV_TEST_TIMEOUT_MS` and `PI_ENV_TEST_KILL_GRACE_MS` apply only to supervised commands.
 
-CI runs `verify:full`; select the canary and Docker qualification separately when relevant.
+For workflow changes, run `actionlint` if available. For image changes, see [local Docker qualification](docs/container-image.md). Run the canary separately when you need real-workspace coverage.
 
 [Testing conventions](docs/conventions/testing.md) cover organization, fixtures, and qualification boundaries. [`package.json#scripts`](package.json) owns executable commands.
 
