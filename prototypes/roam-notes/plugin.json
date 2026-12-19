@@ -1,7 +1,7 @@
 {
-  "name": "fixture.notes",
-  "title": "Notes fixture",
-  "description": "Reads a single in-memory example note by path.",
+  "name": "workbench.notes",
+  "title": "Notes",
+  "description": "Read and change notes through an explicitly configured service and separate place grants.",
   "version": "0.0.0",
   "icon": "description",
   "requires": ["pi.harness"]

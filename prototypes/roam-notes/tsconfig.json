@@ -1,0 +1,5 @@
+{
+  "extends": "@earendil-works/p4/tsconfig.plugin.json",
+  "compilerOptions": { "module": "Preserve", "moduleResolution": "Bundler" },
+  "include": ["./*.ts", "./*.tsx"]
+}
