@@ -13,8 +13,7 @@
     "@opentelemetry/exporter-trace-otlp-http",
     "@opentelemetry/sdk-trace-node",
     "effect",
-    "esbuild",
-    "playwright"
+    "esbuild"
   ],
   "libraries": {
     "pi-durable-contract": {

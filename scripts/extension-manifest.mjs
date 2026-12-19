@@ -9,8 +9,6 @@ export const ExtensionRuntime = Object.freeze({
   PackageRuntimeEntry: "./dist/index.js",
 });
 
-const DEFAULT_DISABLED_EXTENSIONS = Object.freeze(["playwright-client"]);
-
 function loadJson(path) {
   return JSON.parse(readFileSync(path, "utf8"));
 }
@@ -53,7 +51,6 @@ function createExtensionRecord(root, config, registration) {
         buildArtifact(absPath, { ...sidecar, kind: "sidecar" }),
       ),
     ],
-    defaultDisabled: DEFAULT_DISABLED_EXTENSIONS.includes(name),
     sourceIssue: existsSync(bundle.absEntry)
       ? undefined
       : `${name}: missing source entry ${relativeFromRepo(bundle.absEntry, root)}`,

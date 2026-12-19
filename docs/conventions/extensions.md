@@ -16,7 +16,7 @@ Add permanent tests only when they protect a capability, regression, or safety i
 
 ## Lifecycle contract
 
-Use `scripts/extension-manifest.mjs` as the shared lifecycle contract. It normalizes package paths, source entries, runtime bundles, sidecars, default-disabled state, workspace membership, and active extension sets for build, cleanup, and install verification.
+Use `scripts/extension-manifest.mjs` as the shared lifecycle contract. It normalizes package paths, source entries, runtime bundles, sidecars, workspace membership, and active extension sets for build, cleanup, and install verification.
 
 `pi-build.config.json` holds build-only details such as external packages and sidecar bundles. Pi peer packages are externalized so the runtime copies provided by pi are used instead of bundled duplicates.
 

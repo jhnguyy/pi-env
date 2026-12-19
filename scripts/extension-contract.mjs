@@ -17,16 +17,6 @@ function requireUniqueActiveExtensions(manifest, errors) {
   }
 }
 
-function rejectDefaultDisabledActiveExtensions(manifest, errors) {
-  for (const ext of manifest.extensions) {
-    if (ext.defaultDisabled) {
-      errors.push(
-        `${ext.name}: extension must stay disabled by default; do not register it in package pi.extensions`,
-      );
-    }
-  }
-}
-
 function requireBuiltExtension(ext, errors, root) {
   if (
     ext.runtimeEntries !== undefined &&
@@ -95,7 +85,6 @@ function rejectStaleIgnoredArtifacts(manifest, errors) {
 export function validateExtensionInstall(manifest) {
   const errors = [];
   requireUniqueActiveExtensions(manifest, errors);
-  rejectDefaultDisabledActiveExtensions(manifest, errors);
   for (const ext of manifest.extensions) requireBuiltExtension(ext, errors, manifest.repoRoot);
   requireRegisteredPackageFiles(manifest, errors);
   requireWorkspaceParity(manifest, errors);
