@@ -98,6 +98,9 @@ function transcriptHarness(live = new LiveToolTail()) {
         viewport.updateLayout(lines.length, height, () => {});
         return lines.slice(viewport.scrollTop, viewport.scrollTop + height).join("\n");
       },
+      scrollTo(top: number) {
+        viewport.scrollTo(top, { disableFollow: true });
+      },
       thinkingStarted: () =>
         listeners.get("message_update")?.({
           assistantMessageEvent: { type: "thinking_delta", contentIndex: 0 },
@@ -564,4 +567,36 @@ it("retries a failed projection with normal tool grouping restored", () => {
   isPainting = view.isPainting;
   expect(view.text()).toBe("first tool\nsecond tool\nnative gap");
   expect(seen).toEqual([true, false]);
+});
+
+it("keeps prose reading position anchored when thinking toggle reuses Markdown slots", () => {
+  const message = fauxAssistantMessage([
+    fauxThinking("Thought A1.\n\nThought A2.\n\nThought A3."),
+    fauxText("First prose 1.\n\nFirst prose 2.\n\nFirst prose 3."),
+    fauxThinking("Thought B1.\n\nThought B2."),
+    fauxText("Second prose 1.\n\nSecond prose 2.\n\nSecond prose 3."),
+  ]);
+  const row = new AssistantMessageComponent(message, false);
+  const view = transcript(row, new UserMessageComponent("Follow up."));
+
+  // Paint initial frame and scroll to the start of the first prose block.
+  view.screen(6);
+  const initialLines = view.text().split("\n");
+  const firstProseLine = initialLines.findIndex((line) => line.includes("First prose 1."));
+  expect(firstProseLine).toBeGreaterThan(0);
+  const container = (row as unknown as { contentContainer: Container }).contentContainer;
+  const markdownChildren = () =>
+    container.children.filter((child) => child.constructor.name === "Markdown");
+  const [firstBefore] = markdownChildren();
+
+  view.scrollTo(firstProseLine);
+  expect(view.screen(6).split("\n")[0]).toContain("First prose 1.");
+
+  // Hiding thinking shifts Pi 1.10's markdownSlots so the first text block's Markdown instance
+  // is reused for the second text block.
+  row.setHideThinkingBlock(true);
+  const afterToggle = view.screen(6).split("\n");
+  const [, secondAfter] = markdownChildren();
+  expect(secondAfter).toBe(firstBefore);
+  expect(afterToggle[0]).toContain("First prose 1.");
 });
