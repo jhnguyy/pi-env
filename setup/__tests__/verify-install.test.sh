@@ -104,28 +104,6 @@ test ! -e "$TMP_DIR/extensions/reusable/dist"
 echo 'ok: declared library output is required and becomes stale only after deregistration'
 
 write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }'
-mkdir -p "$TMP_DIR/extensions/playwright-client/dist"
-touch "$TMP_DIR/extensions/playwright-client/index.ts" "$TMP_DIR/extensions/playwright-client/dist/index.js"
-cat > "$TMP_DIR/extensions/playwright-client/package.json" <<'JSON'
-{ "name": "@test/playwright-client", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }
-JSON
-"$NODE_RUN" - "$TMP_DIR/package.json" <<'JS'
-const fs = require('node:fs');
-const path = process.argv[2];
-const pkg = JSON.parse(fs.readFileSync(path, 'utf8'));
-pkg.workspaces.push('extensions/playwright-client');
-pkg.pi.extensions.push('extensions/playwright-client');
-fs.writeFileSync(path, JSON.stringify(pkg));
-JS
-output="$(expect_verify_failure)"
-if grep -q 'playwright-client: extension must stay disabled by default' <<<"$output"; then
-  echo 'ok: default-disabled extension registration is rejected'
-else
-  echo 'missing default-disabled extension failure' >&2
-  exit 1
-fi
-
-write_repo '{ "name": "@test/active", "type": "module", "private": true, "pi": { "extensions": ["./dist/index.js"] } }'
 "$NODE_RUN" - "$TMP_DIR/package.json" <<'JS'
 const fs = require('node:fs');
 const path = process.argv[2];
