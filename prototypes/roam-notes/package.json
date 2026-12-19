@@ -1,8 +1,11 @@
 {
-  "name": "roam-notes-fixture",
+  "name": "roam-notes-prototype",
   "version": "0.0.0",
   "private": true,
   "type": "module",
+  "devDependencies": {
+    "@earendil-works/p4": "1.10.0"
+  },
   "peerDependencies": {
     "@earendil-works/p4": "1.10.0"
   }
