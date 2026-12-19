@@ -12,14 +12,14 @@ import {
 import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/p4/v1/worker";
 import { reader, writer } from "../plugin.ts";
 
+assert.ok(
+  !Object.hasOwn(process.env, "ROAM_NOTES_URL") &&
+    !Object.hasOwn(process.env, "ROAM_NOTES_TOKEN_FILE"),
+  "Run in an unconfigured test environment",
+);
 const plugin = fileURLToPath(new URL("../", import.meta.url));
 
-test("a reader cannot select or invoke a mutation; granted verbs require a configured service", async () => {
-  assert.ok(
-    !Object.hasOwn(process.env, "ROAM_NOTES_URL") &&
-      !Object.hasOwn(process.env, "ROAM_NOTES_TOKEN_FILE"),
-    "Run in an unconfigured test environment",
-  );
+await test("Code Mode rejects mutations through the Notes reader", async () => {
   const server = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, ctx);
   try {
     const harness = await testHarness(server, { plugins: [plugin] }, ctx);
@@ -61,6 +61,7 @@ test("a reader cannot select or invoke a mutation; granted verbs require a confi
         assert.equal(result.isError, true);
         return result.text;
       }
+      assert.match(await call("reader__read", {}), /reader__read does not exist/);
       await place(reader);
       assert.match(await call("reader__read", { action: "delete" }), /action: unknown field/);
       const path = "wiki/example.md";
@@ -72,6 +73,10 @@ test("a reader cannot select or invoke a mutation; granted verbs require a confi
         /writer__delete does not exist/,
       );
       await place(writer);
+      assert.match(
+        await call("writer__delete", { path, revision: null }),
+        /revision: expected at least 1 character/,
+      );
       assert.match(await call("writer__delete", { path, revision: "r1" }), missing);
       assert.match(await call("writer__write", { path, revision: null, content: "new" }), missing);
       assert.match(

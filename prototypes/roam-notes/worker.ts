@@ -6,6 +6,7 @@ import {
   NOTES_PARAMETERS,
   type NotesParams,
 } from "../../src/extensions/notes/contract.ts";
+import { MAX_REVISION_LENGTH } from "../../src/extensions/notes/domain.ts";
 import { createServiceProvider } from "./service.ts";
 import { mutations, reader, reads, writer } from "./plugin.ts";
 
@@ -21,13 +22,24 @@ function parameters(required: Field[], optional: Field[] = []) {
     ),
   };
 }
+function existingFile(...extra: Field[]) {
+  const schema = parameters(["path", "revision", ...extra]);
+  return {
+    ...schema,
+    properties: {
+      ...schema.properties,
+      // On the pinned nightly a scalar string schema coerces JSON null to the revision "null".
+      revision: { type: ["string"], minLength: 1, maxLength: MAX_REVISION_LENGTH },
+    },
+  };
+}
 const schemas = {
   read: parameters([], ["path", "cursor", "limit"]),
   search: parameters(["query"], ["limit"]),
   write: parameters(["path", "content", "revision"]),
-  edit: parameters(["path", "revision", "edits"]),
+  edit: existingFile("edits"),
   append: parameters(["path", "text"], ["kind"]),
-  delete: parameters(["path", "revision"]),
+  delete: existingFile(),
 };
 
 function verb(action: NotesParams["action"]) {

@@ -3,6 +3,7 @@ import { isAbsolute } from "node:path";
 import {
   MAX_NOTE_BYTES,
   MAX_NOTE_COUNT,
+  MAX_REVISION_LENGTH,
   NotesProviderError,
   type NotesProvider,
 } from "../../src/extensions/notes/domain.ts";
@@ -46,9 +47,19 @@ function rows(text: string): { path: string; size?: number; snippet?: string }[]
 function file(path: string) {
   return `files/${path.split("/").map(encodeURIComponent).join("/")}`;
 }
+function isRevision(value: unknown): value is string {
+  return (
+    typeof value === "string" &&
+    value.length > 0 &&
+    value.length <= MAX_REVISION_LENGTH &&
+    value !== "*" &&
+    !value.startsWith("W/") &&
+    !/[^\x21-\x7e]|[",]/.test(value)
+  );
+}
 function guard(revision: string | null): Record<string, string> {
   if (revision === null) return { "If-None-Match": "*" };
-  if (!/^[A-Za-z0-9._~-]+$/.test(revision)) throw new Error("Expected one concrete Notes revision");
+  if (!isRevision(revision)) throw new Error("Expected one concrete Notes revision");
   return { "If-Match": `"${revision}"` };
 }
 
@@ -95,15 +106,18 @@ export function createServiceProvider(): NotesProvider {
       file(path),
       {
         method: content === undefined ? "DELETE" : "PUT",
-        headers: { ...guard(revision), "Content-Type": "text/markdown; charset=utf-8" },
+        headers: {
+          ...guard(revision),
+          ...(content !== undefined && { "Content-Type": "text/markdown; charset=utf-8" }),
+        },
         body: content,
       },
       signal,
     );
     const receipt = JSON.parse(await body(response, 8192));
-    if (receipt?.ok !== true || receipt.path !== path || typeof receipt.revision !== "string")
+    if (receipt?.ok !== true || receipt.path !== path || !isRevision(receipt.revision))
       throw new Error("Invalid Notes mutation receipt; read back before retrying");
-    return { path, revision: receipt.revision as string };
+    return { path, revision: receipt.revision };
   }
   let inventory: ReturnType<typeof rows> | undefined;
   return {
@@ -124,7 +138,7 @@ export function createServiceProvider(): NotesProvider {
       const response = await request(file(path), {}, signal);
       const content = await body(response, MAX_NOTE_BYTES);
       const revision = response.headers.get("X-Note-Rev");
-      if (response.headers.get("X-Note-Path") !== path || !revision)
+      if (response.headers.get("X-Note-Path") !== path || !isRevision(revision))
         throw new Error("Invalid Notes read receipt");
       return { path, revision, content };
     },
