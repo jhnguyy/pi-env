@@ -7,7 +7,7 @@ import { fauxAssistantMessage, fauxText, fauxToolCall } from "@earendil-works/p4
 
 const plugin = fileURLToPath(new URL("../", import.meta.url));
 
-test("Code Mode can read the fixture by path but cannot select a mutation", async () => {
+await test("Code Mode rejects mutations through the Notes reader", async () => {
   const server = await testServer({ plugins: [plugin, TEST_MODEL_PROVIDER] }, ctx);
   try {
     const harness = await testHarness(server, { plugins: [plugin] }, ctx);
