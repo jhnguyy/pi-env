@@ -25,7 +25,7 @@ async function verify(args) {
   const change = changedFiles({ base });
   const steps = changedVerificationPlan(change, { checksOnly });
   console.log(`Verification scope: ${change.files.length} changed paths since ${change.base}.`);
-  console.log("Local feedback does not replace CI's changed-file policy and integration checks.");
+  console.log("Scoped verification does not replace full integration checks.");
   const unqualified = unqualifiedGlobalInputs(change.files);
   if (unqualified.length) {
     console.log(
