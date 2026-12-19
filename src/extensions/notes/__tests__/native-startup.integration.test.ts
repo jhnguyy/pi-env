@@ -68,7 +68,7 @@ it("keeps simultaneous native owners' configured vaults independent through shut
         createAgentSessionServices({
           cwd,
           agentDir,
-          settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: false }),
+          settingsManager: SettingsManager.create(cwd, agentDir, { projectTrusted: true }),
           resourceLoaderOptions: {
             extensionFactories: [
               {
@@ -146,4 +146,41 @@ it("keeps simultaneous native owners' configured vaults independent through shut
     }
   }
   if (failures.length) throw new AggregateError(failures, "Native notes owner scenario failed");
+});
+
+it("ignores untrusted project notes settings during native session startup", async () => {
+  const root = await TempDir.forTest("native-notes-untrusted-");
+  const agentDir = join(root, "agent");
+  const vault = join(root, "vault");
+  await mkdir(agentDir, { recursive: true });
+  await mkdir(vault);
+  await mkdir(join(root, ".pi"));
+  await writeFile(
+    join(root, ".pi", "settings.json"),
+    JSON.stringify({ notes: { provider: "obsidian", vaultPath: vault } }),
+  );
+  const provider = fauxProvider({ provider: "notes-untrusted" });
+  const services = await createAgentSessionServices({
+    cwd: root,
+    agentDir,
+    settingsManager: SettingsManager.create(root, agentDir, { projectTrusted: false }),
+    resourceLoaderOptions: {
+      extensionFactories: [
+        { name: "test-provider", factory: (pi) => pi.registerProvider(provider.provider) },
+        { name: "notes", factory: notesExtension },
+      ],
+    },
+  });
+  const { session } = await createAgentSessionFromServices({
+    services,
+    model: provider.getModel(),
+    sessionManager: SessionManager.inMemory(root),
+  });
+  try {
+    await session.bindExtensions({ mode: "print" });
+    expect(session.getAllTools().some((tool) => tool.name === "notes")).toBe(false);
+  } finally {
+    await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+    session.dispose();
+  }
 });

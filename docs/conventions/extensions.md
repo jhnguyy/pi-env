@@ -44,20 +44,16 @@ For inline custom dialogs that wait for an answer, follow upstream [custom scree
 
 ## Settings boundary
 
-Use `src/packages/pi/settings/settings.ts` as the single settings boundary. It owns path resolution, file IO, JSON/root validation, missing-file semantics, shallow overlay precedence, and Effect Schema decode.
+Read extension settings through Pi's `pi.getSettings()`. Pi owns settings file IO, path resolution (`getAgentDir()/settings.json` and `<cwd>/.pi/settings.json`), deep-merging global and project layers, preserving custom extension keys, and enforcing `isProjectTrusted()`. Do not read `.pi/settings.json` directly from disk in extensions.
 
-Settings paths are:
+`pi.getSettings()` is an extension runtime action and cannot be called during extension loading. Read settings inside runtime callbacks such as `session_start`, `agent_settled`, tool `execute`, or command `handler`.
 
-- global: `getAgentDir()/settings.json`
-- project: `<cwd>/.pi/settings.json`
+Use `src/packages/pi/settings/settings.ts` at the consumer boundary for:
 
-Missing files are empty layers. Non-`ENOENT` read failures fail as `SettingsReadError` with exact `source` and `path`. Malformed JSON and non-object JSON roots fail as `SettingsDecodeError` with exact local `source` and `path`.
+- Effect Schema decoding of an extension block from `pi.getSettings()` via `decodeSettingsBlockEffect` / `decodeSettingsBlockSync` (and `hasSettingsBlock` when presence activates an extension). Non-object values and schema failures fail as `SettingsDecodeError` with `source: "effective"` and the block `key`.
+- Locked, atomic global `settings.json` updates via `updateGlobalSettingsBlockEffect` when an extension persists user defaults (for example `/share-private`). Global file read, JSON/root, and write failures fail as `SettingsReadError`, `SettingsDecodeError`, or `SettingsWriteError` with exact `path`; symlinked settings files are refused.
 
-Overlay order is global then project with shallow replacement only. `readSettingsBlock(key)` overlays matching keys inside that block. Nested objects are replaced, not deep-merged. Whole agent settings overlay top-level keys the same way.
-
-Schema decoding should happen once at the consumer boundary with `decodeSettingsBlockEffect`/`decodeSettingsBlockSync` or a snapshot decode helper. Block schema failures are overlay errors that include the block `key` and both participating paths. JSON or root failures remain exact-source local errors. Compatibility sync wrappers may throw these typed errors. Let them reach existing rendering boundaries.
-
-Pi owns model availability and native model-selection settings. [Subagents](../subagents.md) own their advertised model roster and decode their `subagent` settings block at the consumer boundary. Model annotations are descriptive selection guidance, not approval tags or delegation permissions. The optional annotation reader validates `modelAnnotations` and `extensions` from one settings snapshot and returns no annotations when settings cannot be read or decoded.
+Pi owns model availability and native model-selection settings. [Subagents](../subagents.md) own their advertised model roster and decode their `subagent` settings block at the consumer boundary. Model annotations are descriptive selection guidance, not approval tags or delegation permissions. The optional annotation reader decodes `modelAnnotations` and `extensions` from `pi.getSettings()` and returns no annotations when settings cannot be decoded.
 
 ## Native tool registration
 

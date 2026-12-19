@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import {
   SessionManager,
+  SettingsManager,
   type ExtensionAPI,
   type ExtensionCommandContext,
   type RegisteredCommand,
@@ -58,7 +59,8 @@ export function fixture(...repositories: unknown[]) {
   let checks = 0;
   const root = TempDir.forTestSync("pi-share-test-");
   const settings = join(root, "settings.json");
-  const projectSettings = join(root, "project-settings.json");
+  const projectSettings = join(root, ".pi", "settings.json");
+  let projectTrusted = false;
   writeFileSync(settings, JSON.stringify({ theme: "dark" }));
   const session = SessionManager.create(root, join(root, "sessions"));
   session.appendMessage({
@@ -94,6 +96,9 @@ export function fixture(...repositories: unknown[]) {
   let selected: string | undefined;
   const files: ShareFiles = { ...nodeFiles };
   const api: Partial<ExtensionAPI> = {
+    getSettings() {
+      return SettingsManager.create(root, root, { projectTrusted }).getSettings();
+    },
     registerCommand(name: string, value: RegisteredCommand) {
       expect(name).toBe("share-private");
       command = value;
@@ -228,7 +233,6 @@ export function fixture(...repositories: unknown[]) {
     api as ExtensionAPI,
     {
       globalSettingsPath: () => settings,
-      projectSettingsPath: () => projectSettings,
       readFile: readFileSync,
     },
     files,
@@ -278,6 +282,9 @@ export function fixture(...repositories: unknown[]) {
     },
     select(value: string) {
       selected = value;
+    },
+    trustProject(trusted = true) {
+      projectTrusted = trusted;
     },
     invoke: (signal?: AbortSignal, args = "") => {
       context.signal = signal;

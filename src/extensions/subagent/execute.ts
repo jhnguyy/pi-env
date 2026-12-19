@@ -91,29 +91,15 @@ function executionError(
     message: cause instanceof Error ? cause.message : `Subagent ${phase} failed`,
   });
 }
-function resolveSessionStorage(
-  ctx: ExecutionTypes.SubagentParentContext,
-): Config.SubagentSessionStorage {
-  try {
-    return Config.loadSubagentRuntimeConfig(ctx.cwd).sessionStorage;
-  } catch {
-    return Config.SubagentSessionStorage.Nested;
-  }
-}
-
 function resolveSupervisor(
   ctx: ExecutionTypes.SubagentParentContext,
   options: ExecutionTypes.RunSubagentOptions,
 ): Control.SubagentRunSupervisor {
   if (options.supervisor) return options.supervisor;
-  const sessionId = ctx.sessionManager.getSessionId();
-  let config;
-  try {
-    config = Config.loadSubagentRuntimeConfig(ctx.cwd);
-  } catch {
-    config = Config.resolveSubagentRuntimeConfig({});
-  }
-  return Control.getOrCreateSubagentRunSupervisor(sessionId, config);
+  return Control.getOrCreateSubagentRunSupervisor(
+    ctx.sessionManager.getSessionId(),
+    Config.DEFAULT_SUBAGENT_CONFIG,
+  );
 }
 
 function withSubagentTelemetry(
@@ -168,7 +154,7 @@ export function runResolvedSubagentEffect(
             run.name,
             ctx,
             run.cwd,
-            options.sessionStorage ?? resolveSessionStorage(ctx),
+            options.sessionStorage ?? Config.SubagentSessionStorage.Nested,
           );
           const supervisor = resolveSupervisor(ctx, options);
           child = new NativeChild.NativeChildOwner(

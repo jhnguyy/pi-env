@@ -23,27 +23,27 @@ const AnthropicSettings = Schema.Struct({
   ),
 });
 
-function openAISearchTool(cwd: string): Record<string, unknown> {
-  const settings =
-    decodeSettingsBlockSync("webContext", OpenAISettings, cwd).openaiHostedTools ?? {};
-  if (!booleanSetting(settings.enabled, process.env.PI_OPENAI_WEB_TOOLS, true)) {
+function openAISearchTool(settings: unknown): Record<string, unknown> {
+  const hosted =
+    decodeSettingsBlockSync(settings, "webContext", OpenAISettings).openaiHostedTools ?? {};
+  if (!booleanSetting(hosted.enabled, process.env.PI_OPENAI_WEB_TOOLS, true)) {
     throw new Error("Web search is disabled by openaiHostedTools.enabled or PI_OPENAI_WEB_TOOLS.");
   }
   return {
     type: "web_search",
-    search_context_size: settings.searchContextSize ?? "low",
-    ...(settings.externalWebAccess !== undefined
-      ? { external_web_access: settings.externalWebAccess }
+    search_context_size: hosted.searchContextSize ?? "low",
+    ...(hosted.externalWebAccess !== undefined
+      ? { external_web_access: hosted.externalWebAccess }
       : {}),
   };
 }
 
-function anthropicSearchTool(cwd: string): Record<string, unknown> {
-  const settings =
-    decodeSettingsBlockSync("webContext", AnthropicSettings, cwd).anthropicHostedTools ?? {};
+function anthropicSearchTool(settings: unknown): Record<string, unknown> {
+  const hosted =
+    decodeSettingsBlockSync(settings, "webContext", AnthropicSettings).anthropicHostedTools ?? {};
   if (
-    !booleanSetting(settings.enabled, process.env.PI_ANTHROPIC_WEB_TOOLS, true) ||
-    (settings.tools && !settings.tools.includes("web_search"))
+    !booleanSetting(hosted.enabled, process.env.PI_ANTHROPIC_WEB_TOOLS, true) ||
+    (hosted.tools && !hosted.tools.includes("web_search"))
   ) {
     throw new Error(
       "Web search is disabled by anthropicHostedTools settings or PI_ANTHROPIC_WEB_TOOLS.",
@@ -52,11 +52,14 @@ function anthropicSearchTool(cwd: string): Record<string, unknown> {
   return {
     type: "web_search_20250305",
     name: "web_search",
-    ...(settings.maxUses !== undefined ? { max_uses: settings.maxUses } : {}),
+    ...(hosted.maxUses !== undefined ? { max_uses: hosted.maxUses } : {}),
   };
 }
 
-export function searchPayload(model: Model<Api>, cwd: string): (payload: unknown) => unknown {
+export function searchPayload(
+  model: Model<Api>,
+  settings: unknown = {},
+): (payload: unknown) => unknown {
   const unsupported = () => new Error(`Web search is not supported for ${model.provider}.`);
   if (model.provider === "github-copilot") throw unsupported();
   const anthropic = model.api === "anthropic-messages";
@@ -66,7 +69,7 @@ export function searchPayload(model: Model<Api>, cwd: string): (payload: unknown
   ) {
     throw unsupported();
   }
-  const tool = anthropic ? anthropicSearchTool(cwd) : openAISearchTool(cwd);
+  const tool = anthropic ? anthropicSearchTool(settings) : openAISearchTool(settings);
   return (payload) => {
     if (!isObject(payload)) throw new Error("Invalid provider search payload");
     return {

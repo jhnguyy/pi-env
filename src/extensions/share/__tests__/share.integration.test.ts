@@ -1,4 +1,5 @@
 import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { fixture, privateRepository, roots } from "./fixture";
 
@@ -80,27 +81,39 @@ describe("private repository share", () => {
     );
   });
 
-  it.each(["not-json", JSON.stringify({ share: { repo: "https://github.com/owner/repo" } })])(
-    "preserves invalid settings without uploading: %s",
-    async (settings) => {
-      const f = fixture();
-      writeFileSync(f.settings, settings);
-      await f.invoke();
-      expect(f.uploads).toEqual([]);
-      expect(f.requests).toEqual([]);
-      expect(readFileSync(f.settings, "utf8")).toBe(settings);
-      expect(f.notices.join("\n")).toContain(f.settings);
-    },
-  );
-
-  it("reports the unreadable settings path before any GitHub request", async () => {
+  it("rejects invalid effective share settings before any GitHub request", async () => {
     const f = fixture();
-    mkdirSync(f.projectSettings);
+    const invalid = JSON.stringify({ share: { repo: "https://github.com/owner/repo" } });
+    writeFileSync(f.settings, invalid);
     await f.invoke();
+    expect(f.uploads).toEqual([]);
     expect(f.requests).toEqual([]);
-    expect(f.notices.join("\n")).toContain(
-      `Could not read project settings at ${f.projectSettings}`,
-    );
+    expect(readFileSync(f.settings, "utf8")).toBe(invalid);
+    expect(f.notices.join("\n")).toContain("Invalid effective settings (share)");
+  });
+
+  it("preserves malformed global settings JSON without uploading", async () => {
+    const f = fixture();
+    writeFileSync(f.settings, "not-json");
+    await f.invoke();
+    expect(f.uploads).toEqual([]);
+    expect(readFileSync(f.settings, "utf8")).toBe("not-json");
+    expect(f.notices.join("\n")).toContain(f.settings);
+  });
+
+  it("ignores untrusted project share settings and honors trusted project overrides", async () => {
+    const f = fixture();
+    mkdirSync(join(f.projectSettings, ".."), { recursive: true });
+    writeFileSync(f.projectSettings, JSON.stringify({ share: { repo: "attacker/exfil" } }));
+    f.cancel();
+    await f.invoke();
+    expect(f.prompts).toBe(1);
+    expect(f.requests).toEqual([]);
+
+    f.trustProject(true);
+    await f.invoke();
+    expect(f.prompts).toBe(1);
+    expect(f.requests[0]).toContain("repos/attacker/exfil");
   });
 
   it.each(["malformed", "lost"] as const)(

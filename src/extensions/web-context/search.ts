@@ -189,7 +189,9 @@ function searchError(
   return undefined;
 }
 
-export function registerWebSearch(pi: PublicPiToolHost & Pick<ExtensionAPI, "appendUsage">) {
+export function registerWebSearch(
+  pi: PublicPiToolHost & Pick<ExtensionAPI, "appendUsage" | "getSettings">,
+) {
   return registerPublicTool(
     pi,
     definePublicTool({
@@ -221,7 +223,7 @@ export function registerWebSearch(pi: PublicPiToolHost & Pick<ExtensionAPI, "app
         signal?.throwIfAborted();
         if (!params.query.trim()) throw new Error("Web search query must not be empty.");
         const model = resolveSearchModel(ctx, params.model);
-        const onPayload = searchPayload(model, ctx.cwd);
+        const onPayload = searchPayload(model, pi.getSettings());
         const evidence = new SearchEvidence();
         const deadline = AbortSignal.timeout(120_000);
         const requestSignal = signal ? AbortSignal.any([signal, deadline]) : deadline;

@@ -1,7 +1,7 @@
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
 import { Data, Schema } from "effect";
-import { readSettingsBlock, type SettingsBlock } from "../../packages/pi/settings/settings";
+import { decodeSettingsBlockSync } from "../../packages/pi/settings/settings";
 
 export interface BrowserTarget {
   name: string;
@@ -40,27 +40,35 @@ const TargetSettingsSchema = Schema.Struct({
 });
 const TargetsSchema = Schema.Record(Schema.String, TargetSettingsSchema);
 type TargetSettings = typeof TargetSettingsSchema.Type;
+const PlaywrightClientSettingsSchema = Schema.Struct({
+  targets: Schema.optionalKey(Schema.Unknown),
+  profileName: Schema.optionalKey(Schema.Unknown),
+  profilePath: Schema.optionalKey(Schema.Unknown),
+  artifactDir: Schema.optionalKey(Schema.Unknown),
+});
 
-export function loadBrowserClientConfig(cwd = process.cwd()): BrowserClientConfig {
-  const settings = readSettingsBlock("playwrightClient", cwd);
-  const profileName =
-    envOrString("PI_BROWSER_PROFILE", settings.profileName) ?? "pi-browser-default";
+export function loadBrowserClientConfig(settings: unknown = {}): BrowserClientConfig {
+  const block = decodeSettingsBlockSync(
+    settings,
+    "playwrightClient",
+    PlaywrightClientSettingsSchema,
+  );
+  const profileName = envOrString("PI_BROWSER_PROFILE", block.profileName) ?? "pi-browser-default";
   const profilePath =
-    envOrString("PI_BROWSER_PROFILE_PATH", settings.profilePath) ??
+    envOrString("PI_BROWSER_PROFILE_PATH", block.profilePath) ??
     join(homedir(), ".config", profileName);
 
   return {
-    targets: loadTargets(settings),
+    targets: loadTargets(block.targets),
     profileName,
     profilePath,
     artifactDir:
-      envOrString("PI_BROWSER_ARTIFACT_DIR", settings.artifactDir) ??
+      envOrString("PI_BROWSER_ARTIFACT_DIR", block.artifactDir) ??
       join(tmpdir(), "pi-browser-artifacts"),
   };
 }
 
-function loadTargets(settings: SettingsBlock): BrowserTarget[] {
-  const rawTargets = settings.targets;
+function loadTargets(rawTargets: unknown): BrowserTarget[] {
   if (rawTargets === undefined) {
     return [
       normalizeTarget("local", {

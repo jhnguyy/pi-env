@@ -13,7 +13,7 @@ Authenticate `gh` with an account that can push to the destination GitHub.com re
 }
 ```
 
-Create the branch before using it. An explicit `branch` takes precedence. Otherwise, a verified private, branch-based Pages site with a root source supplies the destination branch; the repository default is the fallback. The repository prompt saves both the repository and chosen branch as global defaults. Project settings can override them. For a symlinked settings file, edit its managed source instead.
+Create the branch before using it. An explicit `branch` takes precedence. Otherwise, a verified private, branch-based Pages site with a root source supplies the destination branch; the repository default is the fallback. The repository prompt saves both the repository and chosen branch as global defaults. Trusted project settings can override them. For a symlinked settings file, edit its managed source instead.
 
 ## Viewing and privacy
 
@@ -33,4 +33,4 @@ List and delete remain available if Pages becomes public, so you can remove expo
 
 After an interrupted or uncertain upload/delete, verify the named file with list or GitHub before retrying. A lost response does not mean the write failed.
 
-See the [GitHub adapter](../src/extensions/share/github.ts) for destination validation and listing limits, the [commands](../src/extensions/share/index.ts) for confirmation and export behavior, and the [settings boundary](../src/packages/pi/settings/settings.ts) for configuration precedence.
+See the [GitHub adapter](../src/extensions/share/github.ts) for destination validation and listing limits, the [commands](../src/extensions/share/index.ts) for confirmation and export behavior, and the [settings boundary](../src/packages/pi/settings/settings.ts) for schema decoding and global default persistence.

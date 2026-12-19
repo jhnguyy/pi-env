@@ -6,6 +6,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   ModelRegistry,
   ModelRuntime,
+  SettingsManager,
   type ExtensionToolContext,
 } from "@earendil-works/pi-coding-agent";
 import * as TempDir from "../../../packages/test-support/temp-dir";
@@ -212,7 +213,14 @@ it.each(["openai-responses", "anthropic-messages"] as const)(
     const model = registry.find("search-fixture", modelId);
     if (!model) throw new Error("Missing fixture model");
     const appendUsage = vi.fn();
-    const tool = registerWebSearch({ registerTool() {}, appendUsage });
+    const settingsManager = SettingsManager.create(root, join(root, "agent"), {
+      projectTrusted: true,
+    });
+    const tool = registerWebSearch({
+      registerTool() {},
+      appendUsage,
+      getSettings: () => settingsManager.getSettings(),
+    });
     const current = { ...model, provider: "other", api: "other" };
     const ctx = { cwd: root, model: current, modelRegistry: registry } as ExtensionToolContext;
     const result = await tool.execute(

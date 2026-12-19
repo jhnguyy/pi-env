@@ -123,7 +123,7 @@ export class SubagentSessionRuntime {
   private transitionTail: Promise<void> = Promise.resolve();
 
   constructor(
-    pi: Pick<ExtensionAPI, "appendEntry" | "appendUsage">,
+    private readonly pi: Pick<ExtensionAPI, "appendEntry" | "appendUsage" | "getSettings">,
     private readonly dependencies: SubagentSessionRuntimeDependencies = {},
   ) {
     this.accounting = new SubagentUsageAccounting(pi);
@@ -224,7 +224,7 @@ export class SubagentSessionRuntime {
 
       let config: SubagentRuntimeConfig;
       try {
-        config = loadSubagentRuntimeConfig(ctx.cwd);
+        config = loadSubagentRuntimeConfig(this.pi.getSettings());
       } catch {
         config = resolveSubagentRuntimeConfig({});
       }

@@ -1,11 +1,8 @@
-import { join } from "node:path";
-import * as ChildContext from "../../packages/pi/child-context/child-context";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Text } from "@earendil-works/pi-tui";
 import { Effect } from "effect";
 
 import { loadNotesSettingsEffect } from "./config";
-import * as Settings from "../../packages/pi/settings/settings";
 import type * as Contract from "./contract";
 import * as CodingAgent from "./coding-agent";
 import * as Provider from "./provider";
@@ -33,28 +30,25 @@ export type {
   NotesWriteRequest,
 } from "./domain";
 
-export default function (pi: ExtensionAPI) {
-  return activateNotesExtension(pi);
+export default function (pi: ExtensionAPI): void {
+  let unregisterExternal: (() => void) | undefined;
+  const disposeExternal = () => {
+    unregisterExternal?.();
+    unregisterExternal = undefined;
+  };
+  pi.on(AgentTools.PiEvent.SessionStart, async () => {
+    disposeExternal();
+    unregisterExternal = await activateNotesExtension(pi);
+  });
+  pi.on(AgentTools.PiEvent.SessionShutdown, disposeExternal);
 }
 
-export async function activateNotesExtension(
-  pi: ExtensionAPI,
-  cwd = ChildContext.getChildContext()?.cwd ?? process.cwd(),
-  settingsEnv?: Settings.SettingsEnv,
-): Promise<void> {
-  const child = ChildContext.getChildContext();
-  settingsEnv ??= child
-    ? {
-        ...Settings.defaultSettingsEnv,
-        globalSettingsPath: () => join(child.agentDir, "settings.json"),
-      }
-    : undefined;
-  const settings = await Effect.runPromise(loadNotesSettingsEffect(cwd, settingsEnv));
-  if (settings === null) return;
+export async function activateNotesExtension(pi: ExtensionAPI): Promise<(() => void) | undefined> {
+  const settings = await Effect.runPromise(loadNotesSettingsEffect(pi.getSettings()));
+  if (settings === null) return undefined;
 
   const builtin = await Provider.createConfiguredBuiltinProvider(settings);
   const unregisterExternal = registerNotesProviderEventBridge(pi);
-  pi.on(AgentTools.PiEvent.SessionShutdown, unregisterExternal);
   const contract = CodingAgent.createCodingAgentNotesContract(
     () => builtin ?? resolveNotesProvider(settings.provider),
   );
@@ -89,4 +83,6 @@ export async function activateNotesExtension(
       },
     },
   });
+
+  return unregisterExternal;
 }

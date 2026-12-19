@@ -24,7 +24,9 @@ it("advertises the native scoped roster with descriptive tags, or every availabl
   mkdirSync(join(cwd, ".pi"), { recursive: true });
   vi.stubEnv("PI_CODING_AGENT_DIR", agentDir);
   vi.stubEnv("OTEL_SDK_DISABLED", "true");
-  const harness = createSubagentHarness();
+  const harness = createSubagentHarness({}, () =>
+    SettingsManager.create(cwd, agentDir, { projectTrusted: true }).getSettings(),
+  );
   const ctx: any = { cwd, sessionManager: SessionManager.create(cwd, join(root, "sessions")) };
   cleanup(() => harness.handlers.get("session_shutdown")!({ type: "session_shutdown" }, ctx));
   {
