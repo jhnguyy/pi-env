@@ -10,9 +10,9 @@ import {
   type DiagnosticEventSink,
 } from "./diagnostics.js";
 
-export const JOURNAL_FILE_NAME = "current.ndjson" as const;
+const JOURNAL_FILE_NAME = "current.ndjson" as const;
 
-export interface AnalysisJournalOptions {
+interface AnalysisJournalOptions {
   readonly directory: string;
   readonly maxLineBytes?: number;
   readonly maxFileBytes?: number;
@@ -118,7 +118,6 @@ export class AnalysisJournal {
     await journal.#initialize();
     return journal;
   }
-
 
   append(event: AnalysisDiagnosticEvent): Promise<void> {
     this.#pending = this.#pending

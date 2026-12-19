@@ -167,7 +167,7 @@ function scopedExtensionEntrypoints(
   return [...scoped].sort();
 }
 
-export interface BundleControls {
+interface BundleControls {
   beforeEntry?: (entrypoint: string) => boolean;
 }
 

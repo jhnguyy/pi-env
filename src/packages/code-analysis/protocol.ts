@@ -28,7 +28,7 @@ import {
 
 export const ANALYZE_WORKER_PROTOCOL_VERSION = 1 as const;
 export const MAX_PROTOCOL_LINE_BYTES = 64 * 1024;
-export const MAX_PROTOCOL_TOTAL_BYTES = ANALYZE_LIMITS.stdoutBytes;
+const MAX_PROTOCOL_TOTAL_BYTES = ANALYZE_LIMITS.stdoutBytes;
 
 export const AnalyzeWorkerMessageType = {
   Request: "request",
@@ -55,27 +55,27 @@ interface AnalyzeWorkerRequestFields {
 
 export type AnalyzeWorkerRequest = AnalyzeWorkerRequestFields & SafeScopeSelection;
 
-export interface AnalyzeWorkerStarted {
+interface AnalyzeWorkerStarted {
   readonly version: typeof ANALYZE_WORKER_PROTOCOL_VERSION;
   readonly type: typeof AnalyzeWorkerMessageType.Started;
   readonly runId: string;
 }
 
-export interface AnalyzeWorkerDiagnostic {
+interface AnalyzeWorkerDiagnostic {
   readonly version: typeof ANALYZE_WORKER_PROTOCOL_VERSION;
   readonly type: typeof AnalyzeWorkerMessageType.Diagnostic;
   readonly runId: string;
   readonly event: AnalysisDiagnosticEvent;
 }
 
-export interface AnalyzeWorkerResult {
+interface AnalyzeWorkerResult {
   readonly version: typeof ANALYZE_WORKER_PROTOCOL_VERSION;
   readonly type: typeof AnalyzeWorkerMessageType.Result;
   readonly runId: string;
   readonly result: AnalysisResult;
 }
 
-export interface AnalyzeWorkerComplete {
+interface AnalyzeWorkerComplete {
   readonly version: typeof ANALYZE_WORKER_PROTOCOL_VERSION;
   readonly type: typeof AnalyzeWorkerMessageType.Complete;
   readonly runId: string;
@@ -97,7 +97,7 @@ export const AnalyzeProtocolErrorKind = {
 export type AnalyzeProtocolErrorKind =
   (typeof AnalyzeProtocolErrorKind)[keyof typeof AnalyzeProtocolErrorKind];
 
-export class AnalyzeProtocolError extends Data.TaggedError("AnalyzeProtocolError")<{
+class AnalyzeProtocolError extends Data.TaggedError("AnalyzeProtocolError")<{
   readonly kind: AnalyzeProtocolErrorKind;
   readonly message: string;
 }> {}
@@ -125,7 +125,7 @@ const AnalyzeWorkerFailureSchema = Schema.Struct({
   message: Schema.String,
 });
 
-export const AnalyzeWorkerResultPayloadSchema = Schema.Struct({
+const AnalyzeWorkerResultPayloadSchema = Schema.Struct({
   version: Schema.Number,
   summary: Schema.Struct({
     info: Schema.Number,
@@ -615,7 +615,7 @@ export type AnalyzeProtocolState =
   | AnalyzeProtocolResult
   | AnalyzeProtocolComplete;
 
-export interface AnalyzeProtocolTransition {
+interface AnalyzeProtocolTransition {
   readonly state: AnalyzeProtocolState;
   readonly event: AnalyzeWorkerEvent;
 }

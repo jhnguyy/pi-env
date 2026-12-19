@@ -53,7 +53,7 @@ export type AnalyzeTerminationReason =
   (typeof AnalyzeTerminationReason)[keyof typeof AnalyzeTerminationReason];
 
 export type DiagnosticAttribute = string | number | boolean;
-export type DiagnosticAttributes = Readonly<Record<string, DiagnosticAttribute>>;
+type DiagnosticAttributes = Readonly<Record<string, DiagnosticAttribute>>;
 
 const ALLOWED_ATTRIBUTE_KEYS = new Set([
   "analyzer",
@@ -78,7 +78,7 @@ const ALLOWED_ATTRIBUTE_KEYS = new Set([
   "timeout_ms",
 ]);
 
-export const MAX_DIAGNOSTIC_ATTRIBUTES = 24 as const;
+const MAX_DIAGNOSTIC_ATTRIBUTES = 24 as const;
 export const MAX_DIAGNOSTIC_STRING_LENGTH = 128 as const;
 
 export interface AnalysisDiagnosticEvent {
@@ -90,7 +90,7 @@ export interface AnalysisDiagnosticEvent {
   readonly terminal: boolean;
 }
 
-export function sanitizeDiagnosticAttributes(
+function sanitizeDiagnosticAttributes(
   input: Readonly<Record<string, unknown>>,
 ): DiagnosticAttributes {
   const output: Record<string, DiagnosticAttribute> = {};
