@@ -21,9 +21,15 @@ import { resolveNotesProvider } from "../notes/provider-registry";
 import { componentText } from "../../packages/pi/test-support/rendering";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
-const bundles = ["analyze", "web-context", "dev-tools", "general", "notes", "subagent"].map(
-  (name) => join(repo, `src/extensions/${name}/dist/index.js`),
-);
+const bundles = [
+  "analyze",
+  "web-context",
+  "dev-tools",
+  "git-workflow",
+  "general",
+  "notes",
+  "subagent",
+].map((name) => join(repo, `src/extensions/${name}/dist/index.js`));
 
 function toolText(message: { role: string; content?: unknown } | undefined): string {
   expect(message?.role).toBe("toolResult");

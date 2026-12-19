@@ -12,9 +12,8 @@ const mockTheme: RenderTheme = {
 
 const tools: any[] = [];
 registerDevTools({
-  registerCommand() {},
   registerTool: (tool: any) => tools.push(tool),
-} as any);
+});
 const tool = tools.find((entry) => entry.name === "dev-tools");
 const context = { ...expansionHints, isError: false };
 

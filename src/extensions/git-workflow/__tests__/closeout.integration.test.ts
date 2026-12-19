@@ -149,11 +149,11 @@ describe("/closeout command", () => {
     const fixture = createCloseoutFixture();
     const { exec } = createExec(fixture);
     const tools: Array<{ name: string; execute: (...args: any[]) => Promise<any> }> = [];
-    const { registerDevTools } = await import("../index");
-    const registerTool: Parameters<typeof registerDevTools>[0]["registerTool"] = (tool) => {
+    const { registerGitWorkflow } = await import("../index");
+    const registerTool: Parameters<typeof registerGitWorkflow>[0]["registerTool"] = (tool) => {
       tools.push({ name: tool.name, execute: tool.execute });
     };
-    registerDevTools({
+    registerGitWorkflow({
       exec,
       registerCommand() {},
       registerTool,
@@ -241,8 +241,8 @@ describe("/closeout command", () => {
         started();
       });
     };
-    const { registerDevTools } = await import("../index");
-    registerDevTools({
+    const { registerGitWorkflow } = await import("../index");
+    registerGitWorkflow({
       exec,
       registerCommand() {},
       registerTool(tool) {

@@ -81,7 +81,7 @@ The helper adapts the contract and registers one native tool. It does not publis
 
 Pass run-private definitions through `ResolvedSubagentRun.customTools` at the [native execution entrypoint](../../src/extensions/subagent/execute.ts). Select their names with `toolNames`; an explicit empty selection enables no tools. Do not publish run-bound callbacks globally. Native child sessions load ordinary extensions and receive only their run's supplied definitions.
 
-Use the [tool adapter tests](../../src/packages/pi/tool-adapter/__tests__/tool-contract.test.ts) for invocation context, cancellation, and progress, and representative native tool tests, such as [closeout](../../src/extensions/dev-tools/__tests__/closeout.integration.test.ts), for execution behavior. State side effects and operational limits in safety-sensitive descriptions.
+Use the [tool adapter tests](../../src/packages/pi/tool-adapter/__tests__/tool-contract.test.ts) for invocation context, cancellation, and progress, and representative native tool tests, such as [closeout](../../src/extensions/git-workflow/__tests__/closeout.integration.test.ts), for execution behavior. State side effects and operational limits in safety-sensitive descriptions.
 
 [Child creation context](../../src/packages/pi/child-context/child-context.ts) identifies target cwd and agentDir across native loading and independently bundled extensions. Root orchestration factories return early in that scope. Do not change process cwd or environment variables to identify a child.
 
