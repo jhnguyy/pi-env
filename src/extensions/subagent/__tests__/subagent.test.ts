@@ -119,6 +119,32 @@ describe("subagent extension", () => {
       expect(expanded).toContain(longTask);
       for (const line of fullOutput.split("\n")) expect(expanded).toContain(line);
     });
+
+    it("surfaces failure diagnostics in the collapsed async job view", () => {
+      const result = {
+        content: [
+          {
+            type: "text",
+            text: "[failed] job-2 audit error:Provider rate limited\nSubagent error: Provider rate limited",
+          },
+        ],
+        details: {
+          jobId: "job-2",
+          status: "failed",
+          name: "audit",
+          task: "inspect repo",
+          errorMessage: "Provider rate limited",
+        },
+      };
+      const context = {
+        ...hints,
+        args: { action: "status", job_id: "job-2" },
+      };
+
+      const collapsed = extractText(registeredTool.renderResult(result, {}, mockTheme, context));
+      expect(collapsed).toContain("[failed]");
+      expect(collapsed).toContain("Error: Provider rate limited");
+    });
   });
 
   // ─── synchronous tool rendering ─────────────────────────────────────────

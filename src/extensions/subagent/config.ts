@@ -9,6 +9,9 @@ export const SubagentSessionStorage = {
 export type SubagentSessionStorage =
   (typeof SubagentSessionStorage)[keyof typeof SubagentSessionStorage];
 
+/** Maximum 32-bit signed integer delay accepted by Node's setTimeout without clamping to 1ms. */
+export const MAX_SUBAGENT_RUN_MS = 2_147_483_647;
+
 export const DEFAULT_SUBAGENT_LIMITS = {
   maxConcurrentRuns: 4,
   maxPendingRuns: 16,
@@ -64,7 +67,10 @@ export function resolveSubagentRuntimeConfig(
       settings.maxResultBytes,
       DEFAULT_SUBAGENT_LIMITS.maxResultBytes,
     ),
-    maxRunMs: positiveInteger(settings.maxRunMs, DEFAULT_SUBAGENT_LIMITS.maxRunMs),
+    maxRunMs: Math.min(
+      positiveInteger(settings.maxRunMs, DEFAULT_SUBAGENT_LIMITS.maxRunMs),
+      MAX_SUBAGENT_RUN_MS,
+    ),
     sessionStorage: settings.sessionStorage ?? DEFAULT_SUBAGENT_CONFIG.sessionStorage,
   };
 }

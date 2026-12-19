@@ -289,6 +289,9 @@ export function renderSubagentJobResult(
 
   if (!expanded) {
     let text = header;
+    if (details.errorMessage) {
+      text += `\n${theme.fg("error", `Error: ${ToolRender.shortDescription(details.errorMessage)}`)}`;
+    }
     if (details.task) text += `\n${theme.fg("toolOutput", formatPromptPreview(details.task))}`;
     if (statParts.length > 0) text += `\n${theme.fg("dim", statParts.join(" · "))}`;
     const hint = ToolRender.toolExpandHint(theme, context);

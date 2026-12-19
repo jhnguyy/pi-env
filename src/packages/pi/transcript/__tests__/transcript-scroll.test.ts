@@ -1,5 +1,5 @@
 import { ScrollView, Text } from "@earendil-works/pi-tui";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { attachTranscriptScroll, type ReadingSpan } from "../transcript-scroll";
 
 function transcript(rows: string[]) {
@@ -115,25 +115,19 @@ it("skips prose-anchor reconciliation on unchanged view-only scroll frames", () 
   const viewport = attachTranscriptScroll(scroll, repaint);
   const owner = new Text();
   const lines = ["a", "b", "prose 1", "prose 2", "prose 3", "c", "d", "e"];
-  let scans = 0;
-  const baseSpans: ReadingSpan[] = [{ owner, index: 1, start: 2, height: 3 }];
-  const trackedSpans = new Proxy(baseSpans, {
-    get(target, prop, receiver) {
-      if (prop === "find") scans++;
-      return Reflect.get(target, prop, receiver);
-    },
-  });
+  const trackedSpans: ReadingSpan[] = [{ owner, index: 1, start: 2, height: 3 }];
+  const findSpy = vi.spyOn(trackedSpans, "find");
 
   const document = viewport.paint(lines, { width: 80, spans: trackedSpans });
   scroll.updateLayout(document.length, 4, repaint);
   scroll.scrollTo(3, { disableFollow: true });
-  scans = 0;
+  findSpy.mockClear();
 
   // View-only wheel scroll updates layout without repainting prose.
   scroll.scrollBy(-1);
   scroll.updateLayout(document.length, 4, repaint);
   expect(scroll.scrollTop).toBe(2);
-  expect(scans).toBe(0);
+  expect(findSpy).not.toHaveBeenCalled();
 
   // When a new prose layout is painted, anchor reconciliation runs and tracks { owner, index }.
   const shiftedLines = ["prose 1", "prose 2", "prose 3", "c", "d", "e"];
@@ -143,5 +137,5 @@ it("skips prose-anchor reconciliation on unchanged view-only scroll frames", () 
   });
   scroll.updateLayout(nextDocument.length, 4, repaint);
   expect(scroll.scrollTop).toBe(0);
-  expect(scans).toBe(1);
+  expect(findSpy).toHaveBeenCalledTimes(1);
 });

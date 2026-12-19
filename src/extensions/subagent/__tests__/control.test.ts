@@ -1,8 +1,12 @@
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { describe, expect, it } from "vitest";
-import { DEFAULT_SUBAGENT_CONFIG, type SubagentRuntimeConfig } from "../config";
+import { describe, expect, it, vi } from "vitest";
+import {
+  DEFAULT_SUBAGENT_CONFIG,
+  MAX_SUBAGENT_RUN_MS,
+  type SubagentRuntimeConfig,
+} from "../config";
 import * as Control from "../control";
 import * as ChildTypes from "../child-types";
 import { testCleanup } from "./cleanup";
@@ -174,5 +178,54 @@ describe("shared subagent run supervisor", () => {
       lease.signal.addEventListener("abort", () => resolve(), { once: true }),
     );
     expect(lease.signal.aborted).toBe(true);
+  });
+
+  it("clamps oversized maxRunMs to safe Node timer bounds instead of overflowing", async () => {
+    const timeoutSpy = vi.spyOn(globalThis, "setTimeout");
+    try {
+      const { acquire } = fixture("clamped-deadline", { maxRunMs: MAX_SUBAGENT_RUN_MS + 5_000 });
+      const lease = await acquire({ cwd: "/clamped" });
+      expect(timeoutSpy).toHaveBeenCalledWith(expect.any(Function), MAX_SUBAGENT_RUN_MS);
+      await new Promise((resolve) => setTimeout(resolve, 15));
+      expect(lease.signal.aborted).toBe(false);
+    } finally {
+      timeoutSpy.mockRestore();
+    }
+  });
+
+  it("clears a disposed supervisor from the registry even when shutdown rejects", async () => {
+    const sessionId = "dispose-rejects-cleanup";
+    const supervisor = Control.getOrCreateSubagentRunSupervisor(sessionId, config());
+    const failure = new Error("close failed");
+    supervisor.retainChild({
+      id: "broken-child",
+      runId: "broken-child",
+      summary: () => ({
+        id: "broken-child",
+        runId: "broken-child",
+        name: "broken-child",
+        task: "task",
+        cwd: "/fixture",
+        sessionFile: undefined,
+        model: undefined,
+        state: ChildTypes.NativeChildState.Idle,
+      }),
+      checkpointUsage: () => {},
+      inspect: () => {
+        throw new Error("unused inspection");
+      },
+      input: async () => {
+        throw new Error("unused input");
+      },
+      cancel: async () => {},
+      close: async () => {
+        throw failure;
+      },
+    });
+
+    await expect(Control.disposeSubagentRunSupervisor(sessionId)).rejects.toMatchObject({
+      errors: [failure],
+    });
+    expect(Control.getSubagentRunSupervisor(sessionId)).toBeUndefined();
   });
 });

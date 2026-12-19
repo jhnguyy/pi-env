@@ -58,7 +58,7 @@ function bindBeforeAgentStart(): (event: BeforeAgentStartEvent) => void {
       }
       return () => {};
     },
-  } as Pick<ExtensionAPI, "on">;
+  };
   SystemGuidance.bindSystemGuidance(pi);
   expect(handler).toBeTypeOf("function");
   return handler!;

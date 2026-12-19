@@ -27,7 +27,8 @@ function harness(settings: Record<string, unknown>) {
   const tools: any[] = [];
   const sessionHandlers: Array<(event: unknown, ctx: ExtensionContext) => Promise<void> | void> =
     [];
-  const shutdownHandlers: Array<(event: unknown, ctx: ExtensionContext) => void> = [];
+  const shutdownHandlers: Array<(event: unknown, ctx: ExtensionContext) => Promise<void> | void> =
+    [];
   const eventHandlers = new Map<string, Array<(payload: unknown) => void>>();
   let runtimeReady = false;
   const testHarness = {
@@ -71,7 +72,7 @@ function harness(settings: Record<string, unknown>) {
     },
     shutdownSession() {
       for (const handler of shutdownHandlers) {
-        handler({ type: AgentTools.PiEvent.SessionShutdown, reason: "reload" }, {
+        void handler({ type: AgentTools.PiEvent.SessionShutdown, reason: "reload" }, {
           cwd: "/repo",
         } as ExtensionContext);
       }

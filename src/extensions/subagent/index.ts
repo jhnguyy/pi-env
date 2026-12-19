@@ -101,6 +101,7 @@ function getJobRenderDetails(job: Jobs.SubagentJob): Types.SubagentJobRenderDeta
     sessionName: details?.sessionName,
     sessionFile: details?.sessionFile,
     resultTruncated: job.resultTruncated,
+    errorMessage: job.errorMessage ?? details?.errorMessage,
   };
 }
 

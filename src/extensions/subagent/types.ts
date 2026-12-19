@@ -67,6 +67,7 @@ export interface SubagentJobRenderDetails {
   sessionFile?: string;
   count?: number;
   resultTruncated?: boolean;
+  errorMessage?: string;
 }
 
 export type SubagentJobRenderStatus =
