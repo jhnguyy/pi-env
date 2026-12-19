@@ -35,7 +35,7 @@
     "test:workflows": "vitest --run --project e2e",
     "test:canary": "vitest --run --project real-workspace-canary",
     "typecheck": "effect-tsgo tsc@7.0.2 --noEmit --project tsconfig.typecheck.json",
-    "lint:type": "effect-tsgo oxlint . --type-aware --threads=1 --deny-warnings --ignore-pattern 'tests/**' --ignore-pattern '**/dist/**'",
+    "lint:type": "oxlint . --type-aware --threads=1 --deny-warnings --ignore-pattern 'tests/**' --ignore-pattern '**/dist/**'",
     "check:dependencies": "depcruise . --output-type err --progress none",
     "format:files": "scripts/tool-node-run.sh node_modules/oxfmt/bin/oxfmt --threads=1",
     "format": "nub run format:files 'scripts/*.{js,mjs}' '.dependency-cruiser*.{cjs,json}' '.ox*.json'",
