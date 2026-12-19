@@ -19,11 +19,3 @@ Before following the article’s steps, record whether `/nix/.fseventsd/no_log` 
 ## Recommended tools
 
 Setup [reports](../setup/environment.sh) missing recommended tools but does not install them. See [themes](themes.md#terminals) for tmux and optional desktop fonts.
-
-## Dev-tools runtime
-
-Portable dev-tools setups require `flock` on `PATH`; Nix and container setups include it.
-
-Set `PI_ENV_LSP_DIR` to an existing absolute runtime directory to isolate a daemon
-from other checkouts or deployments. Leave it unset to share the default daemon
-for your user in `/tmp`.

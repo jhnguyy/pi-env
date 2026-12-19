@@ -57,13 +57,6 @@ export default defineConfig({
           include: ["src/extensions/**/__tests__/e2e.test.ts"],
         },
       },
-      {
-        extends: true,
-        test: {
-          name: "real-workspace-canary",
-          include: ["src/extensions/dev-tools/__tests__/real-workspace-canary.e2e.test.ts"],
-        },
-      },
     ],
   },
 });

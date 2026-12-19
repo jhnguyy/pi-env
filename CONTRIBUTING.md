@@ -22,9 +22,7 @@ Follow the [extension conventions](docs/conventions/extensions.md) for package r
 nub run build
 ```
 
-Reload or restart that session afterward. For dev-tools, run
-`nub run dev-tools:restart` in the same environment as Pi; the next request starts
-the updated daemon.
+Reload or restart that session afterward.
 
 For activated Nix artifacts, follow [host integration](docs/setup.md#declarative-host-integration) instead of assuming a checkout build replaces them.
 
@@ -45,18 +43,17 @@ Use `--base <ref>` to choose the comparison and `--checks-only` to omit tests. R
 
 Local verification selects related unit tests. An integration-only edit may select no runnable unit tests, and generated artifacts or dynamic inputs can escape import-based selection. Choose qualification for the affected contracts:
 
-| Evidence                        | Command                           |
-| ------------------------------- | --------------------------------- |
-| Focused units                   | `nub run test:unit <file>`        |
-| Focused integration             | `nub run test:integration <file>` |
-| Setup shell workflows           | `nub run test:setup`              |
-| Regular native SDK and LSP E2Es | `nub run test:workflows`          |
-| Real-workspace canary           | `nub run test:canary`             |
-| Full repository verification    | `nub run verify:full`             |
+| Evidence                     | Command                           |
+| ---------------------------- | --------------------------------- |
+| Focused units                | `nub run test:unit <file>`        |
+| Focused integration          | `nub run test:integration <file>` |
+| Setup shell workflows        | `nub run test:setup`              |
+| Regular native SDK E2Es      | `nub run test:workflows`          |
+| Full repository verification | `nub run verify:full`             |
 
 Vitest aliases invoke the runner directly; Vitest owns selection, workers, and test lifecycle. `typecheck` runs the Effect-patched compiler; `lint:type` runs Oxlint with type-aware rules. Standalone test, typecheck, and full-lint commands do not acquire the cross-worktree heavyweight lock or use the supervisor's command timeout and process-group cleanup. `verify` retains its outer lock, and `verify:full` retains both locking and command supervision. `PI_ENV_TEST_TIMEOUT_MS` and `PI_ENV_TEST_KILL_GRACE_MS` apply only to supervised commands.
 
-For workflow changes, run `actionlint` if available. For image changes, see [local Docker qualification](docs/container-image.md). Run the canary separately when you need real-workspace coverage.
+For workflow changes, run `actionlint` if available. For image changes, see [local Docker qualification](docs/container-image.md).
 
 [Testing conventions](docs/conventions/testing.md) cover organization, fixtures, and qualification boundaries. [`package.json#scripts`](package.json) owns executable commands.
 

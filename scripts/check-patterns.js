@@ -176,19 +176,6 @@ export function analyzeText(file, text) {
 
   function visit(node) {
     if (
-      file !== "src/packages/errors/errors.ts" &&
-      ts.isFunctionDeclaration(node) &&
-      node.name?.text === "formatError"
-    ) {
-      findings.push({
-        file,
-        ...location(sourceFile, node.name),
-        message:
-          "Local formatError helper found. Prefer src/packages/errors/errors.ts unless this is intentionally domain-specific.",
-      });
-    }
-
-    if (
       ts.isCallExpression(node) &&
       ts.isIdentifier(node.expression) &&
       node.expression.text === "flow"
