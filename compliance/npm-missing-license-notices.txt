@@ -11,9 +11,6 @@ Copyright (c) 2025 Mario Zechner
 standardwebhooks:
 Copyright (c) 2023 Svix (https://www.svix.com)
 
-bash-language-server:
-Copyright (c) 2018 Mads Hartmann
-
 proxy-agent-negotiate:
 Copyright (c) Nathan Rajlich
 

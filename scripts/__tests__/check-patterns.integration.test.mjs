@@ -24,31 +24,6 @@ describe("check-patterns", () => {
     expect(analyzeFile("src/example.test.ts", "it('hardens', () => {});")).toEqual([]);
   });
 
-  it("preserves the local formatError rule", () => {
-    expect(
-      analyzeText("scripts/example.ts", "function formatError(error) { return String(error); }"),
-    ).toEqual([
-      expect.objectContaining({
-        message: expect.stringContaining("Local formatError helper found"),
-      }),
-    ]);
-    expect(
-      analyzeText(
-        "src/packages/errors/errors.ts",
-        "function formatError(error) { return String(error); }",
-      ),
-    ).toEqual([]);
-    expect(
-      analyzeText(
-        "scripts/example.ts",
-        `
-      // function formatError(error) {}
-      const example = "function formatError(error) {}";
-    `,
-      ),
-    ).toEqual([]);
-  });
-
   it("keeps preinstall bootstrap files independent from Effect runtimes", () => {
     expect(analyzeText("setup/runtime.mjs", 'import { Effect } from "effect";')).toEqual([
       expect.objectContaining({ message: expect.stringContaining("Preinstall bootstrap") }),

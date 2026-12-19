@@ -53,18 +53,6 @@
         "outfile": "dist/contract.js",
         "banner": false
       }
-    ],
-    "dev-tools": [
-      {
-        "entry": "daemon.ts",
-        "outfile": "dist/daemon.js",
-        "banner": false
-      },
-      {
-        "entry": "contract.ts",
-        "outfile": "dist/contract.js",
-        "banner": false
-      }
     ]
   }
 }

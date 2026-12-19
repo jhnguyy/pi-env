@@ -65,13 +65,11 @@ export default {
     "@earendil-works/pi-ai",
     "@earendil-works/pi-coding-agent",
     "@earendil-works/pi-tui",
-    "bash-language-server",
     "dependency-cruiser",
     "knip",
     "oxfmt",
     "oxlint",
     "oxlint-tsgolint",
     "typebox",
-    "typescript-language-server",
   ],
 };

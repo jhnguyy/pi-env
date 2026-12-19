@@ -38,12 +38,6 @@
       "file": "compliance/npm-missing-license-notices.txt"
     },
     {
-      "repository": "https://github.com/bash-lsp/bash-language-server",
-      "license": "MIT",
-      "versions": ["5.8.1"],
-      "file": "compliance/npm-missing-license-notices.txt"
-    },
-    {
       "repository": "https://github.com/TooTallNate/proxy-agents",
       "license": "MIT",
       "versions": ["1.1.0"],

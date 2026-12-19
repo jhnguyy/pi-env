@@ -10,7 +10,6 @@
     "src/extensions/analyze",
     "src/extensions/general",
     "src/extensions/web-context",
-    "src/extensions/dev-tools",
     "src/extensions/git-workflow",
     "src/extensions/notes",
     "src/extensions/review",
@@ -25,7 +24,6 @@
   "scripts": {
     "check:node": "node scripts/check-node-version.mjs",
     "build": "node scripts/build-extensions.mjs",
-    "dev-tools:restart": "node scripts/restart-lsp-daemon.mjs",
     "clean:extensions": "node scripts/clean-extension-artifacts.mjs",
     "worktree:init": "bash scripts/init-worktree.sh",
     "test": "vitest --run",
@@ -34,7 +32,6 @@
     "test:setup": "bash setup/__tests__/run.sh",
     "test:e2e": "vitest --run --project e2e",
     "test:workflows": "vitest --run --project e2e",
-    "test:canary": "vitest --run --project real-workspace-canary",
     "typecheck": "effect-tsgo tsc@7.0.2 --noEmit --project tsconfig.typecheck.json",
     "lint:type": "oxlint . --type-aware --threads=1 --deny-warnings --ignore-pattern '**/dist/**'",
     "check:dependencies": "depcruise . --output-type err --progress none",
@@ -133,15 +130,11 @@
     "@google/genai": true,
     "esbuild": true
   },
-  "patchedDependencies": {
-    "bash-language-server@5.8.1": "patches/bash-language-server@5.8.1.patch"
-  },
   "pi": {
     "extensions": [
       "src/extensions/analyze",
       "src/extensions/general",
       "src/extensions/web-context",
-      "src/extensions/dev-tools",
       "src/extensions/git-workflow",
       "src/extensions/notes",
       "src/extensions/review",
