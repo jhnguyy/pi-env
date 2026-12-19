@@ -20,10 +20,6 @@ Before following the article’s steps, record whether `/nix/.fseventsd/no_log` 
 
 Setup [reports](../setup/environment.sh) missing recommended tools but does not install them. See [themes](themes.md#terminals) for tmux and optional desktop fonts.
 
-## tmux window naming
-
-The `general` extension [labels tmux windows](tmux-window-naming.md) for interactive Pi sessions.
-
 ## Dev-tools runtime
 
 Portable dev-tools setups require `flock` on `PATH`; Nix and container setups include it.

@@ -18,7 +18,7 @@ See [settings registration and rollback](../setup/apply-managed-settings.mjs) fo
 
 After updating guidance, rerun setup, then start a new Pi session or use `/reload`. A trusted project `.pi/SYSTEM.md` or `.pi/APPEND_SYSTEM.md` overrides the matching agent-directory file.
 
-`SYSTEM.md` replaces Pi's default core prompt, including its tool list, tool rules, and docs index. Keep shared guidance in `APPEND_SYSTEM.md`. The general extension removes setup's managed-block markers from the prompt and adds the agent-directory `APPEND_SYSTEM_ROOT.md` to top-level sessions only; delegated subagents don't load it.
+`SYSTEM.md` replaces Pi's default core prompt, including its tool list, tool rules, and docs index. Keep shared guidance in `APPEND_SYSTEM.md`. The general extension strips setup's managed-block markers from prompts and context files, expands `{{tools}}` from active non-hidden tools plus non-builtin tool and prompt guidelines, and adds the agent-directory `APPEND_SYSTEM_ROOT.md` to top-level sessions only; delegated subagents don't load it.
 
 See the [core prompt](../setup/templates/SYSTEM.md), [shared system instructions](../setup/templates/APPEND_SYSTEM.md), [root communication guidance](../setup/templates/APPEND_SYSTEM_ROOT.md), [guidance installation](../setup/pi-config.mjs), and [managed-block preservation rules](../setup/managed-block.mjs).
 
@@ -54,7 +54,3 @@ The provisioner must make `/bin/node` executable and put Nub and the other tools
 Leave `PI_PACKAGE_DIR` and `PI_ENV_PI_EXECUTABLE` unset during setup and subsequent sessions. Do not enable `PI_ENV_CLI_MANAGED_BY_NIX`: setup must write the user-local Pi wrapper. The provisioner must put `${PI_BIN_DIR:-$HOME/.local/bin}` before other Pi executables on `PATH`. `--nix-managed` leaves shell profiles and terminal configuration to the provisioner. See [runtime integration](#runtime-integration) for setup implementation owners.
 
 After updating the application checkout, rerun the same setup command. Reuse the tools package while it satisfies the checkout's [runtime requirements](../package.json). The consumer owns source revision selection, persistent state, setup sequencing, and session restarts. Existing sessions do not reload the updated runtime automatically.
-
-## Gruvbox themes
-
-See [themes](themes.md) for Pi selection, terminal installation, and Slack reference strings.

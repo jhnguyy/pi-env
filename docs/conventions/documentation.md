@@ -10,6 +10,8 @@ This file owns repository documentation policy.
 - `CONTRIBUTING.md` owns pi-env-specific contribution requirements.
 - The [`testing-practices` skill](../../skills/testing-practices/SKILL.md) owns the portable testing method; [testing conventions](testing.md) own pi-env-specific organization, fixtures, and qualification.
 - `AGENTS.md` owns coding-agent navigation.
+- Keep entry docs (`README.md`, `AGENTS.md`, `CONTRIBUTING.md`) at routing and policy depth; link to `docs/`, `package.json`, schemas, or source files for detail instead of summarizing them.
+- Do not add stub headings whose only body is a link to another doc already reachable from `README.md`.
 - Keep roadmaps, proposed architecture, migration sequencing, research, and open decisions in project notes, not usage or convention docs.
 - When documenting a behavioral requirement, distinguish it from implemented support.
 
