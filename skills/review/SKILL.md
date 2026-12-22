@@ -25,6 +25,8 @@ Distinguish observed execution, static deduction, and hypotheses. A source inspe
 
 For a changed test or a test you rely on, name the production regression that should make it fail. Check whether a different guard or fallback would still satisfy the assertion, and whether the fake preserves the production inputs and event order that matter to the outcome. When that evidence is uncertain, use a focused regression probe as described in the [testing-practices skill](../testing-practices/SKILL.md#maintain-useful-coverage).
 
+When a change adds or alters tests, include a test-quality pass without waiting to be asked. It is part of reviewing the change, not an independent review. Treat agent-written tests as suspect by default, because a passing suite does not show these problems. Look for matchers weaker than the promise (`toBeDefined`, `toBeTruthy`, bounds), branching on the result inside a test, assertions that restate the test's own setup or a mock's return values, expected values computed with the production expression or logic reimplemented in the test, and a happy path with no empty, boundary, or error input where the behavior has them. Report a repeated weakness once as a pattern with its locations. When independence is requested, hand a reviewer this list.
+
 For a material proof gap, identify the smallest focused check and the claim its result would establish. Run it when authorized and practical; otherwise report the gap and its effect on confidence.
 
 ## Consolidate without losing meaning
