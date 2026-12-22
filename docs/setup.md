@@ -6,7 +6,7 @@ For installation modes and commands, start with [README](../README.md#setup-choi
 
 Package resource selections name paths inside pi-env. Setup moves pi-env's selections in your user settings from `.pi/extensions/` or `extensions/` to `src/extensions/`, and from `.agents/skills/` to `skills/`. Update any project settings that select pi-env resources by those older paths yourself.
 
-For optional shell/session capture, see [Atuin](atuin.md).
+For optional shell/session capture, see [Atuin](atuin.md). To evaluate Pi Roam separately from the terminal CLI, use the [private canary procedure](roam-canary.md).
 
 ## Explicit reset
 
