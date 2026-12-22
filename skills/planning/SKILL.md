@@ -13,9 +13,9 @@ Test consequential assumptions with observations that could disprove them before
 
 ## What approach?
 
-Compare approaches against the outcome. Consider how the system would look if the requirement had existed from the start, accounting for the transition from the current design.
+Consider how the system would look if the requirement had existed from the start, accounting for the transition from the current design.
 
-Sequence work around useful outcomes and resolve consequential unknowns before dependent work proceeds. Assign responsibilities when coordination requires them. Use a design document only when written review would resolve uncertainty or coordinate participants.
+Resolve consequential unknowns before dependent work proceeds. Use a design document only when written review would resolve uncertainty or coordinate participants.
 
 For deployment, include the compatibility and recovery measures the change needs. Plan how to confirm that the intended change reached the target environment and who will observe delayed effects.
 
@@ -23,4 +23,4 @@ For deployment, include the compatibility and recovery measures the change needs
 
 Choose evidence while the approach can still change. Identify where the outcome can be observed and which claims require real operating conditions.
 
-Deployment evidence proves arrival, not success. Verify the changed behavior in the relevant environment, compare the evidence with the success criteria, and report material remaining gaps.
+Deployment evidence proves arrival, not success. Verify the changed behavior in the relevant environment, and compare the evidence with the success criteria.

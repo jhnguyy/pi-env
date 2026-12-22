@@ -9,11 +9,7 @@ description: Deliver scoped repository changes with fidelity to user intent, wor
 
 Locate the target repository root and task worktree before running repository commands. Read its `README.md`, `CONTRIBUTING.md`, and applicable area instructions for the contribution workflow.
 
-Perform repository changes in a dedicated worktree, inspecting Git state before you create or resume it. Keep the base worktree unchanged on the base branch, and avoid worktrees another session may own. Preserve local work and stop if safe synchronization requires a decision that repository policy does not resolve.
-
-## Understand intent and prior art
-
-Understand the request and the existing solution before choosing an approach. Keep changes focused on the requested outcome.
+Perform repository changes in a dedicated worktree, inspecting Git state before you create or resume it. Other sessions and installed tools may be using the base worktree, so keep it unchanged on the base branch, and avoid worktrees another session may own. Preserve local work and stop if safe synchronization requires a decision that repository policy does not resolve.
 
 ## Prefer reduction
 
@@ -23,9 +19,11 @@ Add an abstraction, option, or dependency only when it meets a current need that
 
 ## Implement and verify
 
-Implement the requested outcome, then review the whole diff for scope fidelity and simplicity.
+Implement the requested outcome, then review the whole diff for scope fidelity and simplicity. Leave other work you notice out of the diff and mention it in the report.
 
-Verify immediate changes locally and use CI for broader qualification. Report what was checked locally and what remains for CI.
+While working, run the focused checks for what you changed. Before opening a pull request, run the checks the repository requires once on the finished change, repeating a passing check only when a later edit could affect its result.
+
+Find out whether CI runs before or after merge, and do not defer a check to CI that runs only after.
 
 ## Commit and publish
 

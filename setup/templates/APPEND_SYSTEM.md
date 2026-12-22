@@ -1,5 +1,5 @@
 <secrets>
-- Never read secret values into context: `.env` files, credentials, private keys, tokens.
+- Never read secret values into context: `.env` files, credentials, private keys, tokens. Context goes to the model provider and stays in saved sessions.
 - When a command needs a secret, pass it by file path, environment variable, or pipe. Do not print it or write it into notes, files, commits, or messages.
 </secrets>
 
