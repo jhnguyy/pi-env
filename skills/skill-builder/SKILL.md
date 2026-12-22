@@ -16,6 +16,13 @@ Describe both what the skill does and when to load it. Put specialized decisions
 
 For skills intended only for explicit invocation, use `disable-model-invocation: true`. Preserve that boundary when revising an existing skill unless the user requests a change.
 
+Keep an instruction when it tells the model something it cannot see or would otherwise get wrong, and give the reason so the model can tell where it stops applying. Before adding or keeping one, ask:
+
+- Would a capable model do this without being told?
+- Could a linter, hook, or tool restriction enforce it instead?
+- Does it prescribe steps whose order does not matter, or ask for a check that already happens elsewhere?
+- Does it still match the repository, tools, and models in use?
+
 Keep supporting files for detail worth loading separately or executable helpers needed by the method, and resolve bundled references relative to the skill directory. Keep examples and output templates only when they clarify a contract that prose alone would leave ambiguous.
 
 ## Validate and review

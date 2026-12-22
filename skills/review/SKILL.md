@@ -29,6 +29,10 @@ For a material proof gap, identify the smallest focused check and the claim its 
 
 ## Consolidate without losing meaning
 
-Start with what the reader needs to decide or do next. Lead with findings or unresolved choices that would change that decision. For each finding, name what fails, who or what it affects, and what you checked. Keep demonstrated defects separate from hypotheses, optional improvements, and checks you did not run.
+Start with what the reader needs to decide or do next. Lead with findings or unresolved choices that would change that decision. For each finding, cite the file and line, and name what fails, who or what it affects, and what you checked. Report a repeated problem once, as a pattern with its locations. Keep demonstrated defects separate from hypotheses, optional improvements, and checks you did not run.
+
+Leave out what the repository's formatter, linter, or type checker already enforces. Mention at most five minor points, because each one invites another round of edits. Label a problem that predates the change so it does not hold the change up.
+
+In a later round, review what changed since the last one and whether it resolves the open findings. Reopen a settled finding only when new evidence changes it. Say plainly when nothing blocks the change.
 
 When combining reviews, keep disagreements and limits that could change the reader’s decision. Explain why you dismissed a finding using the evidence, not the number of reviewers who agreed. State what you reviewed and what remains unchecked.

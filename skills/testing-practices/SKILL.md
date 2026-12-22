@@ -1,6 +1,6 @@
 ---
 name: testing-practices
-description: Design functional tests at meaningful responsibility boundaries, select integration evidence, and assess regression coverage. Use before implementation and when adding, reviewing, consolidating, or removing tests.
+description: Design functional tests at meaningful responsibility boundaries, select integration evidence, and assess regression coverage. Use when adding, reviewing, consolidating, or removing tests, or when a larger change needs acceptance tests before implementation.
 ---
 
 # Testing Practices
@@ -33,6 +33,8 @@ Wait for the outcome being claimed. Recording a request proves it was sent, not 
 When asserting that something did not happen, first establish that the observation can detect it, then check after the operation had its chance to produce the effect. A timeout prevents a stalled test from hanging; it does not prove correct behavior.
 
 ## Maintain useful coverage
+
+For a larger change such as a migration, write the acceptance tests that define done first and offer them for review before implementing; they are quicker to judge than the full diff. Where behavior must stay the same, compare old and new results on the same inputs. Do not weaken an agreed acceptance test to make it pass.
 
 Work through one meaningful behavior at a time. Establish a failing expectation before implementation when practical; for a regression, reproduce the failure without the fix. Let the result inform the next test rather than writing speculative batches.
 
