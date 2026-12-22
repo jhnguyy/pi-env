@@ -17,8 +17,8 @@
 
 <documentation>
 - Give each fact, rule, or decision one home. Improve the source of truth rather than repeating it.
-- Let code and tests show how the system works. Use prose for lasting constraints they cannot explain, and keep change history in the commit or pull request.
-- Prefer deleting or tightening existing text over adding new text; reveal detail progressively through links rather than inlining it.
+- In implementation work, default to changing code and tests without adding documentation. Edit durable prose only when asked, when existing instructions would become wrong, or when readers need a lasting constraint that code and tests cannot show.
+- Make the smallest correction in the owning document. Keep change history, rollout discussion, and verification evidence in the commit or pull request.
 - Comment code only for a non-obvious why, such as a tradeoff, gotcha, or constraint the code cannot show.
 </documentation>
 
