@@ -13,16 +13,17 @@ an existing session can capture its prior conversation.
 
 Each toggle is off by default and widens what Atuin records or shares:
 
-| Option                        | Adds                                                                                                                                         |
-| ----------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
-| `pi-env.atuin.enable`         | The [pinned client](../nix/atuin.nix) with `--disable-ai`, local shell history, and the Pi command hook, which records bash commands Pi runs |
-| `pi-env.atuin.sync.enable`    | Automatic encrypted sync to the configured server                                                                                            |
-| `pi-env.atuin.capture.enable` | Terminal output capture through the PTY proxy, and agent thread capture                                                                      |
-| `pi-env.atuin.mcp.enable`     | An `atuin` MCP server for Pi with its [guidance](../nix/atuin-guidance.md)                                                                   |
+| Option                        | Adds                                                                                                                     |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `pi-env.atuin.enable`         | The [pinned client](../nix/atuin.nix), local shell history, and the Pi command hook, which records bash commands Pi runs |
+| `pi-env.atuin.sync.enable`    | Automatic encrypted sync to the configured server                                                                        |
+| `pi-env.atuin.capture.enable` | Terminal output capture through the PTY proxy, and agent thread capture                                                  |
+| `pi-env.atuin.mcp.enable`     | An `atuin` MCP server for Pi with its [guidance](../nix/atuin-guidance.md)                                               |
 
 The toggles set `programs.atuin.settings` as defaults, so host values override
 them. They are configuration, not enforcement: block the sync endpoint on the
-network when sync must not happen.
+network when sync must not happen. When upgrading from Atuin 18.24, rename any
+host override of `programs.atuin.settings.threads.capture` to `threads.enabled`.
 
 ```nix
 {
@@ -48,6 +49,13 @@ same `ATUIN_*` environment to that service.
 
 ## Without Home Manager
 
-Use [upstream installation](https://docs.atuin.sh/guide/installation/),
-`atuin hook install pi` for the command hook, and
-[Pi's MCP documentation](https://pi.dev/docs/mcp) to register `atuin mcp`.
+After [installing Atuin](https://docs.atuin.sh/guide/installation/), install only
+Pi's command history hook:
+
+```sh
+atuin setup --only --agent-history --agents pi --no-import
+```
+
+Restart Pi or run `/reload`. The hook embeds the path to the Atuin executable
+used to install it; rerun setup if that path changes. To opt into MCP separately,
+see [Pi's MCP documentation](https://pi.dev/docs/mcp) and register `atuin mcp`.

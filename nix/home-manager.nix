@@ -193,7 +193,6 @@ in
           programs.atuin = {
             enable = true;
             package = lib.mkDefault packages.atuin;
-            flags = lib.mkDefault [ "--disable-ai" ];
             settings = lib.mapAttrsRecursive (_: lib.mkDefault) (
               {
                 auto_sync = cfg.atuin.sync.enable;
@@ -204,7 +203,7 @@ in
                 output.enabled = cfg.atuin.capture.enable;
                 pty_proxy.enabled = cfg.atuin.capture.enable;
                 threads = {
-                  capture = cfg.atuin.capture.enable;
+                  enabled = cfg.atuin.capture.enable;
                   capture_tools = cfg.atuin.capture.enable;
                 };
               }
