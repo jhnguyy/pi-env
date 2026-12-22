@@ -23,4 +23,4 @@ For deployment, include the compatibility and recovery measures the change needs
 
 Choose evidence while the approach can still change. Identify where the outcome can be observed and which claims require real operating conditions.
 
-Deployment evidence proves arrival, not success. Verify the changed behavior in the relevant environment, compare the evidence with the success criteria, and report material remaining gaps.
+Deployment evidence proves arrival, not success. Verify the changed behavior in the relevant environment, and compare the evidence with the success criteria.

@@ -23,10 +23,8 @@ If jobs need to run at the same time, check whether the runtime will queue them.
 
 The parent remains responsible for what it integrates or reports as verified. Separate passes do not show that the parts work together, so check the combined result against the original requirements.
 
-Review finished work rather than every intermediate step. A fresh child that did not produce the work is useful when the result is consequential. Send it back with the specific failure, and limit the rounds.
+When you send work back, name the specific failure and limit the rounds.
 
 Weigh a child's objection on its evidence. It is neither an instruction nor the user's approval. When a finding invalidates an assumption, revise the work that depends on it and leave unrelated work moving.
 
 If a step fails, check its partial effects before retrying it. If a run spans sessions, retain the current decision, verified artifacts, and what can start next.
-
-When a slow benchmark limits how many candidates you can try, read [slow-evaluation.md](references/slow-evaluation.md).

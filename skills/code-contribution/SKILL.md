@@ -21,9 +21,9 @@ Add an abstraction, option, or dependency only when it meets a current need that
 
 Implement the requested outcome, then review the whole diff for scope fidelity and simplicity. Leave other work you notice out of the diff and mention it in the report.
 
-While working, run the focused checks for what you changed. Before opening a pull request, run the checks the repository requires once on the finished change. Repeat a passing check only when a later edit could affect its result; check further when a failure is intermittent or the change is hard to undo.
+While working, run the focused checks for what you changed. Before opening a pull request, run the checks the repository requires once on the finished change, repeating a passing check only when a later edit could affect its result.
 
-Find out whether CI runs before or after merge, and do not defer a check to CI that runs only after. Report what you ran and what remains unchecked.
+Find out whether CI runs before or after merge, and do not defer a check to CI that runs only after.
 
 ## Commit and publish
 
