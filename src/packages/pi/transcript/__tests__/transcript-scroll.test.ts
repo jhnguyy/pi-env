@@ -1,5 +1,13 @@
-import { ScrollView, Text } from "@earendil-works/pi-tui";
-import { expect, it, vi } from "vitest";
+import {
+  Container,
+  ProcessTerminal,
+  ScrollView,
+  Text,
+  TuiAltScreen,
+  type Component,
+} from "@earendil-works/pi-tui";
+import { expect, it, onTestFinished, vi } from "vitest";
+import { attachActivityHost } from "../pi-host";
 import { attachTranscriptScroll, type ReadingSpan } from "../transcript-scroll";
 
 function transcript(rows: string[]) {
@@ -107,6 +115,82 @@ it("keeps surviving history from sliding down through an automatic fold and dock
     "more 3",
     "more 4",
   ]);
+});
+
+function projectedTranscript(prefix: Component[], height: number, tail?: Component) {
+  const chat = new Container();
+  const document = new Container();
+  for (const child of [new Container(), new Container(), chat]) document.addChild(child);
+  const words = Array.from({ length: 150 }, (_, i) => `word${String(i).padStart(3, "0")}`);
+  for (const row of prefix) chat.addChild(row);
+  chat.addChild(new Text(words.join(" "), 0, 0));
+  if (tail) chat.addChild(tail);
+  const scroll = new ScrollView(document, { follow: "end" });
+  const repaint = () => {};
+  const tui = new TuiAltScreen(new ProcessTerminal());
+  tui.addChild(document);
+  Object.defineProperty(tui, "getPrimaryScrollView", { value: () => scroll });
+  tui.requestRender = repaint;
+  const frame = (width: number) => {
+    const lines = document.render(width);
+    scroll.updateLayout(lines.length, height, repaint);
+    return lines[scroll.scrollTop]?.match(/\bword\d+\b/)?.[0];
+  };
+
+  frame(80);
+  const host = attachActivityHost(tui, (rows) => ({ rows: [...rows], prose: new Map() }), repaint);
+  if (!host) throw new Error("Unable to attach the activity transcript");
+  onTestFinished(host.detach);
+  return { scroll, frame, remove: (row: Component) => chat.removeChild(row) };
+}
+
+const toolPreviews = () =>
+  Array.from({ length: 6 }, () => ({
+    render: (width: number) => ["tool ".repeat(24).slice(0, width)],
+    invalidate() {},
+  }));
+
+it("keeps the first visible prose anchored when preceding tool rows truncate on resize", () => {
+  const { scroll, frame } = projectedTranscript(toolPreviews(), 4);
+  scroll.scrollTo(13, { disableFollow: true });
+  expect(frame(80)).toBe("word070");
+  expect(frame(40)).toBe("word070");
+  expect(frame(48)).toBe("word066");
+  expect(frame(48)).toBe("word066");
+  expect(frame(80)).toBe("word070");
+});
+
+it("tracks the same prose when preceding rows fold in the resize frame", () => {
+  const headers = toolPreviews();
+  const { scroll, frame, remove } = projectedTranscript(headers, 4);
+  scroll.scrollTo(13, { disableFollow: true });
+  expect(frame(80)).toBe("word070");
+  for (const row of headers.slice(1)) remove(row);
+  expect(frame(40)).toBe("word070");
+});
+
+it("uses the reader's new position after scrolling away and back", () => {
+  const { scroll, frame } = projectedTranscript([], 4);
+  frame(40);
+  scroll.scrollTo(15, { disableFollow: true });
+  expect(frame(40)).toBe("word075");
+  expect(frame(80)).toBe("word070");
+  scroll.scrollBy(-1);
+  expect(frame(80)).toBe("word060");
+  scroll.scrollBy(1);
+  expect(frame(80)).toBe("word070");
+  expect(frame(40)).toBe("word070");
+});
+
+it.each([false, true])("anchors a resize after a fold (padding repainted: %s)", (repainted) => {
+  const details = new Text("hidden detail ".repeat(30), 0, 0);
+  const { scroll, frame, remove } = projectedTranscript([], 8, details);
+  scroll.scrollTo(9, { disableFollow: true });
+  expect(frame(80)).toBe("word090");
+  remove(details);
+  expect(frame(80)).toBe("word090");
+  if (repainted) expect(frame(80)).toBe("word090");
+  expect(frame(40)).toBe("word090");
 });
 
 it("skips prose-anchor reconciliation on unchanged view-only scroll frames", () => {

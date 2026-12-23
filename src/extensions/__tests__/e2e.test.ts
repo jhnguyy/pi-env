@@ -56,9 +56,6 @@ describe("native tool workflows", () => {
     const workspace = mkdtempSync(join(tmpdir(), "pi-native-tools-"));
     onTestFinished(() => rmSync(workspace, { recursive: true, force: true }));
     let session: Awaited<ReturnType<typeof createAgentSession>>["session"] | undefined;
-    const previousCwd = process.cwd;
-    // Notes discovers project settings from process.cwd(), not the SDK session cwd.
-    process.cwd = () => workspace;
     const previousAgentDir = process.env.PI_CODING_AGENT_DIR;
     const previousTelemetry = process.env.PI_TELEMETRY;
     const previousFetch = globalThis.fetch;
@@ -68,9 +65,6 @@ describe("native tool workflows", () => {
     let notesShutdown = false;
     const failures: unknown[] = [];
     try {
-      const settingsManager = SettingsManager.inMemory({
-        defaultTools: ["+codemode", "+tool_search"],
-      });
       const faux = fauxProvider();
       const modelRuntime = await ModelRuntime.create({
         authPath: join(workspace, "auth.json"),
@@ -82,8 +76,12 @@ describe("native tool workflows", () => {
       mkdirSync(vault);
       writeFileSync(
         join(workspace, "settings.json"),
-        JSON.stringify({ notes: { provider: "obsidian", vaultPath: vault } }),
+        JSON.stringify({
+          defaultTools: ["+codemode", "+tool_search"],
+          notes: { provider: "obsidian", vaultPath: vault },
+        }),
       );
+      const settingsManager = SettingsManager.create(workspace, workspace);
       const resourceLoader = new DefaultResourceLoader({
         cwd: workspace,
         agentDir: workspace,
@@ -298,9 +296,6 @@ describe("native tool workflows", () => {
           }
         },
         () => session?.dispose(),
-        () => {
-          process.cwd = previousCwd;
-        },
         () => {
           globalThis.fetch = previousFetch;
         },
