@@ -19,7 +19,7 @@ import { attachTranscriptScroll, type ReadingSpan } from "./transcript-scroll";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
 
-// Private Pi 1.10 shapes. Keep host discovery and projection fallback at this boundary.
+// Private Pi shapes. Keep host discovery and projection fallback at this boundary.
 export type AssistantView = {
   lastMessage?: Assistant;
   isStreaming?: boolean;
@@ -226,24 +226,31 @@ export type ActivityFrame = {
   prose: ReadonlyMap<Component, ProseSource>;
 };
 
+type PaintedEntry =
+  | { kind: "lines"; lines: readonly string[] }
+  | { kind: "nested"; childLines: { height: number } };
+
 type PaintedChildren = {
   width: number;
   children: readonly Component[];
-  parts: readonly (readonly string[])[];
-  lines: readonly string[];
+  entries: readonly PaintedEntry[];
+  height: number;
 };
 
 function paintedChildren(container: Container, width: number): PaintedChildren | undefined {
   const layout = hostShape<{ childLines?: PaintedChildren }>(container).childLines;
   if (
     layout?.width === width &&
+    typeof layout.height === "number" &&
     Array.isArray(layout.children) &&
-    Array.isArray(layout.lines) &&
-    Array.isArray(layout.parts) &&
-    layout.parts.length === layout.children.length &&
-    layout.parts.every(Array.isArray)
+    Array.isArray(layout.entries) &&
+    layout.entries.length === layout.children.length
   )
     return layout;
+}
+
+function paintedHeight(entry: PaintedEntry): number {
+  return entry.kind === "nested" ? entry.childLines.height : entry.lines.length;
 }
 
 function textBlockIndices(owner: Component): number[] | undefined {
@@ -271,12 +278,12 @@ function appendProseSpans(
     return;
   }
   const layout = paintedChildren(source.container, width);
-  if (!layout || layout.lines.length > end - top) return;
+  if (!layout || layout.height > end - top) return;
   const indices = textBlockIndices(source.owner);
-  let start = end - layout.lines.length;
+  let start = end - layout.height;
   let proseIndex = 0;
   for (const [i, block] of layout.children.entries()) {
-    const height = layout.parts[i].length;
+    const height = paintedHeight(layout.entries[i]);
     if (isHost(block, Markdown)) {
       const index = indices?.[proseIndex] ?? proseIndex;
       proseIndex++;
@@ -296,7 +303,7 @@ function paintedProse(
   if (!layout) return spans;
   let top = 0;
   for (const [i, row] of layout.children.entries()) {
-    const end = top + layout.parts[i].length;
+    const end = top + paintedHeight(layout.entries[i]);
     const source = prose.get(row);
     if (source) appendProseSpans(spans, source, top, end, width);
     top = end;
