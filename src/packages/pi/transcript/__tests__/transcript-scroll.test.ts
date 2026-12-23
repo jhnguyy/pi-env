@@ -1,4 +1,4 @@
-import { ScrollView, Text } from "@earendil-works/pi-tui";
+import { Container, ScrollView, Text } from "@earendil-works/pi-tui";
 import { expect, it, vi } from "vitest";
 import { attachTranscriptScroll, type ReadingSpan } from "../transcript-scroll";
 
@@ -107,6 +107,30 @@ it("keeps surviving history from sliding down through an automatic fold and dock
     "more 3",
     "more 4",
   ]);
+});
+
+it("lets Pi keep the top text in view when the transcript rewraps", () => {
+  const chat = new Container();
+  const document = new Container();
+  document.addChild(chat);
+  const words = Array.from({ length: 30 }, (_, i) => `word${String(i).padStart(2, "0")}`);
+  chat.addChild(new Text(words.join(" "), 0, 0));
+  const scroll = new ScrollView(document, { follow: "end" });
+  const repaint = () => {};
+  const viewport = attachTranscriptScroll(scroll, repaint);
+  const render = chat.render.bind(chat);
+  chat.render = (width) => viewport.paint(render(width), { width, spans: [] });
+  const topLine = (width: number) => {
+    const lines = document.render(width);
+    scroll.updateLayout(lines.length, 3, repaint);
+    return lines[scroll.scrollTop]?.trim();
+  };
+
+  topLine(21);
+  scroll.scrollTo(4, { disableFollow: true });
+  expect(topLine(21)).toBe("word12 word13 word14");
+  expect(topLine(14)).toBe("word12 word13");
+  expect(topLine(21)).toBe("word12 word13 word14");
 });
 
 it("skips prose-anchor reconciliation on unchanged view-only scroll frames", () => {

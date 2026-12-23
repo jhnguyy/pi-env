@@ -18,7 +18,7 @@ function readingTop(
   next: ReadingLayout | undefined,
   top: number,
 ): number {
-  if (!previous || !next || previous.prose.width !== next.prose.width) return top;
+  if (!previous || !next) return top;
   const local = top - previous.documentStart;
   const from = previous.prose.spans.find(
     ({ start, height }) => start <= local && local < start + height,
@@ -48,7 +48,7 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
     requestRender();
   };
 
-  scroll.updateLayout = (content, height, render) => {
+  const updateSameWidthLayout: ScrollView["updateLayout"] = (content, height, render) => {
     const realHeight = content - paintedSpace;
     const lastLine = realHeight - trailingBlanks - 1;
     const naturalTop = Math.max(0, realHeight - height);
@@ -75,6 +75,22 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
     if (paintedSpace !== extra) requestRender();
   };
 
+  const widthChanged = (next: ProsePaint | undefined) =>
+    next !== undefined &&
+    lastReadingLayout !== undefined &&
+    next.width !== lastReadingLayout.prose.width;
+
+  scroll.updateLayout = (content, height, render) => {
+    if (prose && widthChanged(prose)) {
+      lastReadingLayout = { prose, documentStart: content - chatHeight };
+      resume = false;
+      measuredSpace = 0;
+      updateLayout.call(scroll, content, height, render);
+    } else {
+      updateSameWidthLayout(content, height, render);
+    }
+  };
+
   return {
     paint(lines: readonly string[], nextProse?: ProsePaint): readonly string[] {
       prose = nextProse;
@@ -85,7 +101,8 @@ export function attachTranscriptScroll(scroll: ScrollView, requestRender: () => 
         !stripTerminalSequences(lines[lines.length - 1 - trailingBlanks]).trim()
       )
         trailingBlanks++;
-      paintedSpace = measuredSpace;
+      // Don't carry a fold's extra scroll range into Pi's resize layout.
+      paintedSpace = widthChanged(nextProse) ? 0 : measuredSpace;
       return paintedSpace ? [...lines, ...Array<string>(paintedSpace).fill("")] : lines;
     },
     detach() {
