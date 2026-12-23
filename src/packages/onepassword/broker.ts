@@ -24,15 +24,15 @@ function shellQuote(value: string): string {
 }
 
 /**
- * Calls that can open /dev/tty already share the terminal authorization, and calls with a service
- * account or session token need none, so both run op directly. /dev/fd paths from process
- * substitution only exist in the caller, so those run directly too.
+ * Calls with a terminal or an op token run op directly, as do calls that depend on the caller's
+ * process: /dev/fd paths, and input to anything but op inject, whose input the client forwards.
  * Node parses some flags, such as --env-file, even after the script, hence the "--".
  */
 function shimScript(realOp: string, node: string, client: string): string {
   return `#!/bin/sh
 if [ -n "$${Protocol.BrokerEnv.Socket}" ] && [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ] &&
-  ! env | grep -q '^OP_SESSION_' && ! (: </dev/tty) 2>/dev/null; then
+  ! env | grep -q '^OP_SESSION_' && ! (: </dev/tty) 2>/dev/null &&
+  { [ "$1" = inject ] || [ -c /dev/stdin ]; }; then
   case " $* " in
     *" /dev/fd/"* | *"=/dev/fd/"*) ;;
     *) exec ${shellQuote(node)} ${shellQuote(client)} -- "$@" ;;

@@ -7,7 +7,7 @@ import * as Protocol from "./protocol";
 
 // The shim passes "--" before op's arguments.
 const args = process.argv.slice(3);
-// Only template injection reads stdin; reading it elsewhere would consume a caller's pipe.
+// The shim sends other calls with input to op directly.
 const readsStdin =
   args[0] === "inject" && !args.some((arg) => arg === "-i" || arg.startsWith("--in-file"));
 

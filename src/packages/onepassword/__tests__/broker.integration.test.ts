@@ -45,27 +45,35 @@ process.stdin.on("end", () => {
   return path;
 }
 
-// Detached like Pi's bash tool, so the shim has no controlling terminal. The trailing exit
-// keeps sh from exec-ing the shim, so a direct run has sh as its parent.
+// Detached with stdin ignored unless a test supplies input, like Pi's bash tool, so the shim has
+// no controlling terminal. The trailing exit keeps sh from exec-ing the shim, so a direct run has
+// sh as its parent.
 function startShim(
   broker: Broker.Broker,
   command: string,
   cwd: string,
-  env: Record<string, string> = {},
+  options: { env?: Record<string, string>; stdin?: string } = {},
 ) {
-  return spawn("/bin/sh", ["-c", `${command}; exit $?`], {
+  const child = spawn("/bin/sh", ["-c", `${command}; exit $?`], {
     cwd,
     detached: true,
-    env: { ...process.env, ...broker.env, ...env, PATH: `${broker.shimDir}:${process.env.PATH}` },
+    stdio: [options.stdin === undefined ? "ignore" : "pipe", "pipe", "pipe"],
+    env: {
+      ...process.env,
+      ...broker.env,
+      ...options.env,
+      PATH: `${broker.shimDir}:${process.env.PATH}`,
+    },
   });
+  child.stdin?.end(options.stdin);
+  return child;
 }
 
-function finish(child: ReturnType<typeof startShim>, stdin = "") {
+function finish(child: ReturnType<typeof startShim>) {
   let stdout = "";
   let stderr = "";
-  child.stdout.on("data", (c) => (stdout += c));
-  child.stderr.on("data", (c) => (stderr += c));
-  child.stdin.end(stdin);
+  child.stdout!.on("data", (c) => (stdout += c));
+  child.stderr!.on("data", (c) => (stderr += c));
   return new Promise<{ code: number | null; stdout: string; stderr: string }>((done) =>
     child.on("close", (code) => done({ code, stdout, stderr })),
   );
@@ -88,11 +96,10 @@ function isAlive(pid: number): boolean {
 }
 
 describe.runIf(process.platform !== "win32")("1Password terminal broker", () => {
-  it("runs op from the broker's process with the caller's args, cwd, stdin and exit code", async () => {
+  it("runs op from the broker's process with the caller's args, cwd and exit code", async () => {
     const { dir, broker } = await fixture();
     const result = await finish(
-      startShim(broker, "op run --env-file=.env -- cmd", dir, { FAKE_EXIT: "3" }),
-      "input",
+      startShim(broker, "op run --env-file=.env -- cmd", dir, { env: { FAKE_EXIT: "3" } }),
     );
     expect(result.code).toBe(3);
     expect(result.stderr).toBe("to stderr\n");
@@ -108,7 +115,7 @@ describe.runIf(process.platform !== "win32")("1Password terminal broker", () => 
 
   it("passes stdin to op inject", async () => {
     const { dir, broker } = await fixture();
-    const result = await finish(startShim(broker, "op inject", dir), "template");
+    const result = await finish(startShim(broker, "op inject", dir, { stdin: "template" }));
     expect(JSON.parse(result.stdout)).toMatchObject({ ppid: process.pid, stdin: "template" });
   });
 
@@ -118,9 +125,18 @@ describe.runIf(process.platform !== "win32")("1Password terminal broker", () => 
     expect(JSON.parse(result.stdout).ppid).not.toBe(process.pid);
   });
 
+  it("runs op directly when a call other than op inject has input", async () => {
+    const { dir, broker } = await fixture();
+    const result = await finish(startShim(broker, "op run -- cat", dir, { stdin: "input" }));
+    expect(JSON.parse(result.stdout)).toMatchObject({ stdin: "input" });
+    expect(JSON.parse(result.stdout).ppid).not.toBe(process.pid);
+  });
+
   it("runs op directly when the caller has a session token", async () => {
     const { dir, broker } = await fixture();
-    const result = await finish(startShim(broker, "op whoami", dir, { OP_SESSION_test: "token" }));
+    const result = await finish(
+      startShim(broker, "op whoami", dir, { env: { OP_SESSION_test: "token" } }),
+    );
     expect(JSON.parse(result.stdout).ppid).not.toBe(process.pid);
   });
 
@@ -140,7 +156,7 @@ describe.runIf(process.platform !== "win32")("1Password terminal broker", () => 
   it("refuses a caller without the session token", async () => {
     const { dir, broker } = await fixture();
     const result = await finish(
-      startShim(broker, "op read op://v/i/f", dir, { PI_ENV_OP_BROKER_TOKEN: "wrong" }),
+      startShim(broker, "op read op://v/i/f", dir, { env: { PI_ENV_OP_BROKER_TOKEN: "wrong" } }),
     );
     expect(result).toMatchObject({
       code: 1,
