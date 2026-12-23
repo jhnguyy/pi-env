@@ -113,24 +113,21 @@ describe.runIf(process.platform !== "win32")("1Password terminal broker", () => 
     expect(report.cwd).toMatch(/pi-env-op-broker-/);
   });
 
-  it("passes stdin to op inject", async () => {
-    const { dir, broker } = await fixture();
-    const result = await finish(startShim(broker, "op inject", dir, { stdin: "template" }));
-    expect(JSON.parse(result.stdout)).toMatchObject({ ppid: process.pid, stdin: "template" });
-  });
-
   it("runs op directly when an argument is a process-substitution path", async () => {
     const { dir, broker } = await fixture();
     const result = await finish(startShim(broker, "op inject -i /dev/fd/0", dir));
     expect(JSON.parse(result.stdout).ppid).not.toBe(process.pid);
   });
 
-  it("runs op directly when a call other than op inject has input", async () => {
-    const { dir, broker } = await fixture();
-    const result = await finish(startShim(broker, "op run -- cat", dir, { stdin: "input" }));
-    expect(JSON.parse(result.stdout)).toMatchObject({ stdin: "input" });
-    expect(JSON.parse(result.stdout).ppid).not.toBe(process.pid);
-  });
+  it.each(["op run -- cat", "op inject"])(
+    "runs `%s` directly when it has input",
+    async (command) => {
+      const { dir, broker } = await fixture();
+      const result = await finish(startShim(broker, command, dir, { stdin: "input" }));
+      expect(JSON.parse(result.stdout)).toMatchObject({ stdin: "input" });
+      expect(JSON.parse(result.stdout).ppid).not.toBe(process.pid);
+    },
+  );
 
   it("runs op directly when the caller has a session token", async () => {
     const { dir, broker } = await fixture();

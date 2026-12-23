@@ -25,14 +25,14 @@ function shellQuote(value: string): string {
 
 /**
  * Calls with a terminal or an op token run op directly, as do calls that depend on the caller's
- * process: /dev/fd paths, and input to anything but op inject, whose input the client forwards.
+ * process: those with input or a /dev/fd path.
  * Node parses some flags, such as --env-file, even after the script, hence the "--".
  */
 function shimScript(realOp: string, node: string, client: string): string {
   return `#!/bin/sh
 if [ -n "$${Protocol.BrokerEnv.Socket}" ] && [ -z "$OP_SERVICE_ACCOUNT_TOKEN" ] &&
   ! env | grep -q '^OP_SESSION_' && ! (: </dev/tty) 2>/dev/null &&
-  { [ "$1" = inject ] || [ -c /dev/stdin ]; }; then
+  [ /dev/stdin -ef /dev/null ]; then
   case " $* " in
     *" /dev/fd/"* | *"=/dev/fd/"*) ;;
     *) exec ${shellQuote(node)} ${shellQuote(client)} -- "$@" ;;
@@ -71,7 +71,7 @@ function handlers(realOp: string, token: string, running: Set<number>) {
               env,
               extendEnv: false,
               detached: false,
-              stdin: request.stdin ? Stream.make(request.stdin) : "ignore",
+              stdin: "ignore",
             }),
           );
           running.add(handle.pid);

@@ -21,7 +21,6 @@ export class Rpcs extends RpcGroup.make(
       args: Schema.Array(Schema.String),
       cwd: Schema.String,
       env: Schema.Record(Schema.String, Schema.String),
-      stdin: Schema.optionalKey(Schema.Uint8ArrayFromBase64),
     },
     success: Output,
     error: BrokerRefused,

@@ -7,18 +7,8 @@ import * as Protocol from "./protocol";
 
 // The shim passes "--" before op's arguments.
 const args = process.argv.slice(3);
-// The shim sends other calls with input to op directly.
-const readsStdin =
-  args[0] === "inject" && !args.some((arg) => arg === "-i" || arg.startsWith("--in-file"));
 
 const program = Effect.gen(function* () {
-  const stdin = readsStdin
-    ? yield* Effect.promise(async () => {
-        const chunks: Buffer[] = [];
-        for await (const chunk of process.stdin) chunks.push(chunk as Buffer);
-        return new Uint8Array(Buffer.concat(chunks));
-      })
-    : undefined;
   const client = yield* RpcClient.make(Protocol.Rpcs);
   let code = 1;
   yield* client
@@ -31,7 +21,6 @@ const program = Effect.gen(function* () {
           (entry): entry is [string, string] => entry[1] !== undefined,
         ),
       ),
-      ...(stdin ? { stdin } : {}),
     })
     .pipe(
       Stream.runForEach((output) => {
