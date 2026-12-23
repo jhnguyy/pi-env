@@ -5,6 +5,7 @@ import { bindSessionView } from "../../packages/pi/transcript/session-view";
 import { bindSessionStatus } from "../../packages/pi/session-status/session";
 import { compactToolRows } from "../../packages/pi/transcript/tool-rows";
 import { bindToolSummaryGroups } from "../../packages/pi/transcript/tool-summary-groups";
+import { bindOnePasswordBroker } from "./onepassword-broker";
 import { bindSystemGuidance } from "./system-guidance";
 import { bindTmuxWindowNaming } from "./tmux-window-naming";
 
@@ -21,4 +22,5 @@ export default function (
   bindSessionStatus(pi);
   bindSystemGuidance(pi);
   bindTmuxWindowNaming(pi);
+  bindOnePasswordBroker(pi);
 }

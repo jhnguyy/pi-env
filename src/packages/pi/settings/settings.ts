@@ -1,6 +1,6 @@
 /**
  * @module _shared/settings
- * @purpose Effect Schema decoding for Pi effective settings and locked global settings updates.
+ * @purpose Effect Schema decoding for Pi effective and global settings, and locked global settings updates.
  */
 import { lstatSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
@@ -97,6 +97,25 @@ export function decodeSettingsBlockSync<
   S extends Schema.Constraint & { readonly DecodingServices: never },
 >(settings: unknown, key: string, schema: S): S["Type"] {
   return Effect.runSync(decodeSettingsBlockEffect(settings, key, schema));
+}
+
+/** Decodes a block from the user's global settings alone, for a choice a project must not override. */
+export function decodeGlobalSettingsBlockEffect<
+  S extends Schema.Constraint & { readonly DecodingServices: never },
+>(
+  key: string,
+  schema: S,
+  env: GlobalSettingsEnv = defaultGlobalSettingsEnv,
+): Effect.Effect<S["Type"], SettingsError> {
+  const path = env.globalSettingsPath();
+  return readGlobalSettingsDocumentEffect(path, env).pipe(
+    Effect.flatMap((document) => decodeSettingsBlockEffect(document, key, schema)),
+    Effect.catchTag("SettingsDecodeError", (error) =>
+      Effect.fail(
+        new SettingsDecodeError({ source: SettingsSource.Global, path, key, cause: error.cause }),
+      ),
+    ),
+  );
 }
 
 export const updateGlobalSettingsBlockEffect = Effect.fnUntraced(function* (
