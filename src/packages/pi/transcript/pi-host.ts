@@ -15,7 +15,7 @@ import {
   type Component,
   type TUI,
 } from "@earendil-works/pi-tui";
-import { attachTranscriptScroll, type ReadingSpan } from "./transcript-scroll";
+import { attachTranscriptScroll, type ReadingSpan, type ReflowLayout } from "./transcript-scroll";
 
 type Assistant = Extract<MessageEndEvent["message"], { role: "assistant" }>;
 
@@ -230,11 +230,9 @@ type PaintedEntry =
   | { kind: "lines"; lines: readonly string[] }
   | { kind: "nested"; childLines: { height: number } };
 
-type PaintedChildren = {
+type PaintedChildren = ReflowLayout & {
   width: number;
-  children: readonly Component[];
   entries: readonly PaintedEntry[];
-  height: number;
 };
 
 function paintedChildren(container: Container, width: number): PaintedChildren | undefined {
@@ -242,6 +240,8 @@ function paintedChildren(container: Container, width: number): PaintedChildren |
   if (
     layout?.width === width &&
     typeof layout.height === "number" &&
+    typeof layout.anchorAt === "function" &&
+    typeof layout.rowOf === "function" &&
     Array.isArray(layout.children) &&
     Array.isArray(layout.entries) &&
     layout.entries.length === layout.children.length
@@ -294,11 +294,10 @@ function appendProseSpans(
 }
 
 function paintedProse(
-  chat: Container,
+  layout: PaintedChildren | undefined,
   width: number,
   prose: ActivityFrame["prose"],
 ): ReadingSpan[] {
-  const layout = paintedChildren(chat, width);
   const spans: ReadingSpan[] = [];
   if (!layout) return spans;
   let top = 0;
@@ -354,7 +353,9 @@ export function attachActivityHost(
         // Pi publishes the primary viewport after the document's first layout.
         if (!viewport) queueMicrotask(attachScroll);
       }
-      return viewport?.paint(lines, { width, spans: paintedProse(chat, width, prose) }) ?? lines;
+      if (!viewport) return lines;
+      const reflow = paintedChildren(chat, width);
+      return viewport.paint(lines, { width, reflow, spans: paintedProse(reflow, width, prose) });
     } catch {
       // The retry is a native frame, so stock tool grouping must be available again.
       painting = false;
