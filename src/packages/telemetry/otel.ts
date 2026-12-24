@@ -1,7 +1,5 @@
-import * as NodeSdk from "@effect/opentelemetry/NodeSdk";
-import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
-import { BatchSpanProcessor, type SpanExporter } from "@opentelemetry/sdk-trace-node";
-import { Data, Effect } from "effect";
+import type { SpanExporter } from "@opentelemetry/sdk-trace-node";
+import { Data, Effect, Layer } from "effect";
 
 export interface BoundedOtelEnv {
   readonly Enabled: string;
@@ -89,32 +87,43 @@ export function createBoundedOtelLayer(options: {
   readonly bounds: BoundedOtelBounds;
   readonly exporter?: SpanExporter;
   readonly resourceAttributes?: Readonly<Record<string, string | number | boolean>>;
-}) {
-  return NodeSdk.layer(() => {
-    const { config, bounds, exporter } = options;
-    if (!config.enabled || (config.endpoint === undefined && exporter === undefined)) return {};
-    const traceExporter =
-      exporter ??
-      new OTLPTraceExporter({
-        url: boundedOtelTracesUrl(config.endpoint!),
-        timeoutMillis: bounds.exportTimeoutMillis,
+}): Layer.Layer<never> {
+  const { config, bounds, exporter } = options;
+  if (!config.enabled || (config.endpoint === undefined && exporter === undefined)) {
+    return Layer.empty;
+  }
+  return Layer.unwrap(
+    Effect.promise(async () => {
+      const [NodeSdk, { OTLPTraceExporter }, { BatchSpanProcessor }] = await Promise.all([
+        import("@effect/opentelemetry/NodeSdk"),
+        import("@opentelemetry/exporter-trace-otlp-http"),
+        import("@opentelemetry/sdk-trace-node"),
+      ]);
+      return NodeSdk.layer(() => {
+        const traceExporter =
+          exporter ??
+          new OTLPTraceExporter({
+            url: boundedOtelTracesUrl(config.endpoint!),
+            timeoutMillis: bounds.exportTimeoutMillis,
+          });
+        return {
+          resource: {
+            serviceName: options.serviceName,
+            serviceVersion: options.serviceVersion,
+            attributes: {
+              "deployment.environment": "local",
+              ...options.resourceAttributes,
+            },
+          },
+          spanProcessor: new BatchSpanProcessor(traceExporter, {
+            maxQueueSize: bounds.maxQueueSize,
+            maxExportBatchSize: bounds.maxExportBatchSize,
+            scheduledDelayMillis: bounds.scheduledDelayMillis,
+            exportTimeoutMillis: bounds.exportTimeoutMillis,
+          }),
+          shutdownTimeout: bounds.shutdownTimeoutMillis,
+        };
       });
-    return {
-      resource: {
-        serviceName: options.serviceName,
-        serviceVersion: options.serviceVersion,
-        attributes: {
-          "deployment.environment": "local",
-          ...options.resourceAttributes,
-        },
-      },
-      spanProcessor: new BatchSpanProcessor(traceExporter, {
-        maxQueueSize: bounds.maxQueueSize,
-        maxExportBatchSize: bounds.maxExportBatchSize,
-        scheduledDelayMillis: bounds.scheduledDelayMillis,
-        exportTimeoutMillis: bounds.exportTimeoutMillis,
-      }),
-      shutdownTimeout: bounds.shutdownTimeoutMillis,
-    };
-  });
+    }),
+  );
 }

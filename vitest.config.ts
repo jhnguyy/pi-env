@@ -33,6 +33,8 @@ export default defineConfig({
         extends: true,
         test: {
           name: "unit",
+          pool: "threads",
+          isolate: false,
           testTimeout: 5_000,
           include: testRoots,
           exclude: [

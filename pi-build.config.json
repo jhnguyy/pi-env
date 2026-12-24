@@ -14,7 +14,8 @@
     "@opentelemetry/sdk-trace-node",
     "effect",
     "@effect/platform-node",
-    "esbuild"
+    "esbuild",
+    "typescript"
   ],
   "libraries": {
     "pi-durable-contract": {
