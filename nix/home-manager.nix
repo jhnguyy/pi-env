@@ -16,7 +16,10 @@ let
   };
 in
 {
-  imports = [ ./fonts.nix ];
+  imports = [
+    ./fonts.nix
+    (import ./guidance.nix { inherit self; })
+  ];
 
   options.pi-env = {
     enable = lib.mkEnableOption "pi-env host integration";

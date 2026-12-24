@@ -5,6 +5,7 @@
 }:
 let
   inherit (packages) node pi toolchain;
+  guidance = import ./guidance-artifacts.nix { inherit pkgs self; };
   selectorEnv.PI_ENV_AGENT_DIR_SCRIPT = "${../setup/agent-dir.sh}";
   piLauncher = import ./pi-launcher.nix { inherit pkgs packages; };
   runtimeEnv = piLauncher.runtimeEnvironment;
@@ -85,6 +86,8 @@ in
   packages = {
     default = toolchain;
     inherit (packages) atuin hunk pi tmux toolchain tools;
+    agent-guidance = guidance.agentGuidance;
+    agy-plugin = guidance.agyPlugin;
     openmono = pkgs.callPackage ./openmono.nix { };
     pi-launcher = piLauncher;
     build-tools = packages.buildTools;

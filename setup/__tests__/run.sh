@@ -18,6 +18,7 @@ SETUP_TESTS=(
   setup/__tests__/settings-reset.test.sh
   setup/__tests__/managed-settings.test.sh
   setup/__tests__/append-system.test.sh
+  setup/__tests__/sync-agent-guidance.test.sh
   setup/__tests__/setup-options.test.sh
   setup/__tests__/node-policy.test.sh
   setup/__tests__/repo-hooks.test.sh
