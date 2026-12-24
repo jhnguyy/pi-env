@@ -37,9 +37,9 @@ nub run verify --list
 nub run verify
 ```
 
-Use `--base <ref>` to choose the comparison and `--checks-only` to omit tests. Routine verification runs formatting, shell syntax, source-pattern checks, native lint sensors, and related unit tests as selected by the delta; it does not launch Analyze. The commit hook runs checks only. Verification holds the heavyweight lock while running its selected checks.
+Use `--base <ref>` to choose the comparison and `--checks-only` to omit tests. Routine verification runs formatting, shell syntax, source-pattern checks, native lint sensors, and related unit tests as selected by the delta. The commit hook runs checks only. Verification holds the heavyweight lock while running its selected checks.
 
-`nub run sensors` runs native lint sensors only. Run `nub run lint:type` for full lint qualification, including import resolution and type-aware rules. Select [Analyze investigations](docs/analyze.md#on-demand-investigations) explicitly when their findings would inform a decision; they are not prerequisites for routine verification.
+`nub run sensors` runs native lint sensors only. Run `nub run lint:type` for full lint qualification, including import resolution and type-aware rules.
 
 Local verification selects related unit tests. An integration-only edit may select no runnable unit tests, and generated artifacts or dynamic inputs can escape import-based selection. Choose qualification for the affected contracts:
 

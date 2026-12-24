@@ -29,7 +29,7 @@ The pinned Effect declarations, repository typecheck, and runtime tests are auth
 - Match layer construction to acquisition: already-built values use `Layer.succeed`, lazy synchronous construction uses `Layer.sync`, and effectful acquisition uses `Layer.effect`.
 - Acquire expensive clients and construct shared caches once in their owning layer or scope. A cache or client built per operation does not provide shared lifecycle or deduplication.
 - Long-lived listeners, workers, and stream consumers must fork into an owning scope with `Effect.forkScoped` or an equivalent scoped supervisor. Layer acquisition itself must complete.
-- Provide each service at the boundary that owns it. For example, [Analyze supplies its process runner](../../src/packages/code-analysis/engine.ts) through [`ProcessService`](../../src/packages/code-analysis/process.ts).
+- Provide each service at the boundary that owns it.
 
 ## Time, repetition, streams, and caches
 

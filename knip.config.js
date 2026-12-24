@@ -14,8 +14,6 @@ export default {
     ".": {
       entry: [
         ...libraries.map(({ entry }) => entry),
-        "scripts/analyze.ts",
-        "scripts/analyze-bundle-worker.ts",
         "scripts/build-extensions.mjs",
         "scripts/hydrate.mjs",
         "scripts/collect-pi-release-evidence.mjs",
