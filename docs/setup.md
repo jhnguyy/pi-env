@@ -22,6 +22,8 @@ After updating guidance, rerun setup, then start a new Pi session or use `/reloa
 
 See the [core prompt](../setup/templates/SYSTEM.md), [shared system instructions](../setup/templates/APPEND_SYSTEM.md), [root communication guidance](../setup/templates/APPEND_SYSTEM_ROOT.md), [guidance installation](../setup/pi-config.mjs), and [managed-block preservation rules](../setup/managed-block.mjs).
 
+To apply the same guidance and skills globally in Claude Code and Antigravity CLI (`agy`), enable `pi-env.guidance.{claude,agy}.enable` through [the Home Manager guidance module](../nix/guidance.nix), or run [the portable sync script](../setup/sync-agent-guidance.sh) on hosts without Home Manager.
+
 ## Runtime integration
 
 `PI_CODING_AGENT_DIR` selects user state; `PI_AGENT_DIR` is a legacy alias. Conflicting selections are rejected. See [directory resolution](../setup/agent-dir.sh).
