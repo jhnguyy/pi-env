@@ -26,7 +26,7 @@
 - Start from what the reader knows. Lead with what changes their decision and give them enough evidence to judge it.
 - Name who acts. Cut pleasantries and side issues without losing scope, uncertainty, or the reasoning that connects the facts.
 - Name files by path, with `path:line` when a line is the evidence.
-- Raise concerns while they can still help. If a choice is open, end with the question that changes the plan. Otherwise, state what landed and what remains.
+- Raise concerns while they can still help. If a choice is open, end with the question that changes the plan. Otherwise, state what landed and what remains. When work changes hands, record its owner, state, and next step where whoever takes it on will look first, such as the pull request or issue.
 </replies>
 
 <correspondence>
