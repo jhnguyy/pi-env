@@ -7,7 +7,6 @@
   ],
   "license": "MIT",
   "workspaces": [
-    "src/extensions/analyze",
     "src/extensions/general",
     "src/extensions/web-context",
     "src/extensions/git-workflow",
@@ -38,14 +37,10 @@
     "format:files": "scripts/tool-node-run.sh node_modules/oxfmt/bin/oxfmt --threads=1",
     "format": "nub run format:files 'scripts/*.{js,mjs}' '.dependency-cruiser*.{cjs,json}' '.ox*.json'",
     "format:check": "nub run format --check",
-    "analyze": "node src/extensions/analyze/dist/cli.js",
     "lint:sensors": "scripts/tool-node-run.sh node_modules/oxlint/bin/oxlint -c .oxlintrc-sensors.json --threads=1",
     "lint:changed": "scripts/tool-node-run.sh node_modules/oxlint/bin/oxlint -c .oxlintrc-sensors.json --threads=1 --allow no-await-in-loop --deny-warnings --no-error-on-unmatched-pattern",
-    "check:duplicates:changed": "node src/extensions/analyze/dist/cli.js --diff --checks duplicates --fail-on warning",
-    "check:async-risk:changed": "node src/extensions/analyze/dist/cli.js --diff --checks async-risk --fail-on error",
     "sensors": "nub run lint:sensors .",
-    "check:duplicates": "node src/extensions/analyze/dist/cli.js --checks duplicates . --fail-on error",
-    "check:quality": "node src/extensions/analyze/dist/cli.js --all --checks duplicates,dependencies,knip --fail-on error && nub run check:patterns",
+    "check:quality": "nub run check:dependencies && nub run check:patterns",
     "verify": "scripts/node-run.sh scripts/dev.mjs verify",
     "verify:full": "scripts/node-run.sh scripts/dev.mjs full",
     "verify:integration": "node scripts/verify-integration.mjs",
@@ -132,7 +127,6 @@
   },
   "pi": {
     "extensions": [
-      "src/extensions/analyze",
       "src/extensions/general",
       "src/extensions/web-context",
       "src/extensions/git-workflow",

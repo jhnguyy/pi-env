@@ -12,17 +12,13 @@ import {
   ModelRuntime,
   SessionManager,
   SettingsManager,
-  ToolExecutionComponent,
-  type AgentSession,
 } from "@earendil-works/pi-coding-agent";
 import { fauxAssistantMessage, fauxProvider, fauxToolCall } from "@earendil-works/pi-ai";
-import type { TUI } from "@earendil-works/pi-tui";
 import { resolveNotesProvider } from "../notes/provider-registry";
-import { componentText } from "../../packages/pi/test-support/rendering";
 
 const repo = join(dirname(fileURLToPath(import.meta.url)), "../../..");
-const bundles = ["analyze", "web-context", "git-workflow", "general", "notes", "subagent"].map(
-  (name) => join(repo, `src/extensions/${name}/dist/index.js`),
+const bundles = ["web-context", "git-workflow", "general", "notes", "subagent"].map((name) =>
+  join(repo, `src/extensions/${name}/dist/index.js`),
 );
 
 function toolText(message: { role: string; content?: unknown } | undefined): string {
@@ -32,22 +28,6 @@ function toolText(message: { role: string; content?: unknown } | undefined): str
     .filter((block) => block.type === "text")
     .map((block) => block.text)
     .join("\n");
-}
-
-function expectCompactAnalyzeSummary(session: AgentSession, cwd: string): void {
-  const renderers = session.extensionRunner.resolveToolRenderers("analyze", () =>
-    session.getToolDefinition("analyze"),
-  );
-  const row = new ToolExecutionComponent(
-    "analyze",
-    "analyze-preview",
-    { checks: ["types"] },
-    { showImages: false },
-    renderers,
-    { requestRender() {} } as TUI,
-    cwd,
-  );
-  expect(componentText(row, 94).trimStart()).toMatch(/^… analyze +diff: types/u);
 }
 
 /** Real Pi session and built bundles, with a scripted provider and synthetic network response. */
@@ -110,11 +90,8 @@ describe("native tool workflows", () => {
         expect.arrayContaining(["codemode", "tool_search", "closeout", "subagent", "notes"]),
       );
       expect(activeBefore).not.toContain("web_fetch");
-      expect(callableBefore).toEqual(
-        expect.arrayContaining(["analyze", "web_fetch", "notes", "subagent"]),
-      );
+      expect(callableBefore).toEqual(expect.arrayContaining(["web_fetch", "notes", "subagent"]));
       for (const name of ["tool_search", "closeout"]) expect(callableBefore).not.toContain(name);
-      expectCompactAnalyzeSummary(session, workspace);
 
       const webUrl = "https://example.invalid/pi-env-fixture";
       globalThis.fetch = async (input) => {

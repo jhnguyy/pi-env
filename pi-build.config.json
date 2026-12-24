@@ -14,8 +14,7 @@
     "@opentelemetry/sdk-trace-node",
     "effect",
     "@effect/platform-node",
-    "esbuild",
-    "typescript"
+    "esbuild"
   ],
   "libraries": {
     "pi-durable-contract": {
@@ -29,16 +28,6 @@
       {
         "entry": "../../packages/onepassword/client.ts",
         "outfile": "dist/op-client.js"
-      }
-    ],
-    "analyze": [
-      {
-        "entry": "worker-main.ts",
-        "outfile": "dist/worker.js"
-      },
-      {
-        "entry": "cli-main.ts",
-        "outfile": "dist/cli.js"
       }
     ],
     "web-context": [
