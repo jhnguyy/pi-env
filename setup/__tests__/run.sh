@@ -40,17 +40,59 @@ CALLER_STATE=(
 UNSET_CALLER_STATE=()
 for name in "${CALLER_STATE[@]}"; do UNSET_CALLER_STATE+=(-u "$name"); done
 
-for test_script in "${SETUP_TESTS[@]}"; do
-  printf '\nsetup-test: start %s\n' "$test_script"
-  started_at=$SECONDS
-  if env "${UNSET_CALLER_STATE[@]}" bash "$test_script"; then
+JOBS="${PI_ENV_TEST_JOBS:-4}"
+if ! [[ "$JOBS" =~ ^[1-9][0-9]*$ ]]; then
+  echo "Invalid PI_ENV_TEST_JOBS: $JOBS" >&2
+  exit 2
+fi
+
+LOG_DIR=$(mktemp -d "${TMPDIR:-/tmp}/pi-env-setup-tests.XXXXXX")
+cleanup() {
+  rm -rf "$LOG_DIR"
+}
+trap cleanup EXIT
+
+run_one() {
+  local idx="$1"
+  local test_script="$2"
+  local out_file="$LOG_DIR/$idx.out"
+  local status_file="$LOG_DIR/$idx.status"
+  local started_at=$SECONDS
+  local status=0
+  if env "${UNSET_CALLER_STATE[@]}" bash "$test_script" >"$out_file" 2>&1; then
     status=0
   else
     status=$?
   fi
-  printf 'setup-test: end %s status=%d elapsed=%ds\n' \
-    "$test_script" "$status" "$((SECONDS - started_at))"
-  if [ "$status" -ne 0 ]; then
-    exit "$status"
+  printf '%d %d\n' "$status" "$((SECONDS - started_at))" >"$status_file"
+}
+
+pids=()
+running=0
+for idx in "${!SETUP_TESTS[@]}"; do
+  run_one "$idx" "${SETUP_TESTS[$idx]}" &
+  pids+=("$!")
+  running=$((running + 1))
+  if [ "$running" -ge "$JOBS" ]; then
+    wait "${pids[0]}" || true
+    pids=("${pids[@]:1}")
+    running=$((running - 1))
   fi
 done
+for pid in "${pids[@]}"; do
+  wait "$pid" || true
+done
+
+failed=0
+for idx in "${!SETUP_TESTS[@]}"; do
+  test_script="${SETUP_TESTS[$idx]}"
+  read -r status elapsed <"$LOG_DIR/$idx.status"
+  printf '\nsetup-test: start %s\n' "$test_script"
+  cat "$LOG_DIR/$idx.out"
+  printf 'setup-test: end %s status=%d elapsed=%ds\n' "$test_script" "$status" "$elapsed"
+  if [ "$status" -ne 0 ] && [ "$failed" -eq 0 ]; then
+    failed="$status"
+  fi
+done
+
+exit "$failed"
