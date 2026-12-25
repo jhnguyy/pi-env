@@ -301,7 +301,7 @@ describe("Obsidian notes provider", () => {
         { path: "cancelled.md", content: "content", expectedRevision: null },
         controller.signal,
       ),
-    ).rejects.toBeDefined();
+    ).rejects.toMatchObject({ name: "AbortError" });
     await expect(readFile(path.join(vault, "cancelled.md"), "utf8")).rejects.toMatchObject({
       code: "ENOENT",
     });
