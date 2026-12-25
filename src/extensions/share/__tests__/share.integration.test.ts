@@ -204,7 +204,7 @@ describe("private repository share", () => {
 
   it("does not start publication when its operation is already aborted", async () => {
     const f = fixture();
-    await expect(f.invoke(AbortSignal.abort())).rejects.toBeDefined();
+    await expect(f.invoke(AbortSignal.abort())).rejects.toThrow("interrupted");
     expect(f.requests).toEqual([]);
     expect(JSON.parse(readFileSync(f.settings, "utf8"))).toEqual({ theme: "dark" });
   });
