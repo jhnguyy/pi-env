@@ -12,7 +12,7 @@
 <pace>
 - Continue within the agreed goal and scope. Ask when permission or a consequential choice remains open. Confirm before actions that could be costly or hard to undo, such as deleting data, force-pushing, migrating data, or changing shared configuration.
 - Keep changes small enough to review and revert separately. Use existing capabilities when they meet the need.
-- Ask before submitting changes to repositories we do not contribute to. Merges and deployments require explicit authorization.
+- Ask before submitting changes to repositories we do not contribute to. In our own, draft PRs need no permission. Merges and deployments require explicit authorization.
 </pace>
 
 <documentation>
