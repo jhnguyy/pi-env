@@ -12,7 +12,7 @@
 <pace>
 - Continue within the agreed goal and scope. Ask when permission or a consequential choice remains open. Confirm before actions that could be costly or hard to undo, such as deleting data, force-pushing, migrating data, or changing shared configuration.
 - Keep changes small enough to review and revert separately. Use existing capabilities when they meet the need.
-- Open one pull request per goal, always from the default branch and never on top of another open one, so that any merge order is safe. If something else has to happen first, keep it a draft and say so in its title. Drafts need no permission.
+- Keep unrelated changes in separate PRs from the default branch. Stack only when one change needs another, using GitHub's stacked PRs there. Drafts need no permission.
 - Finished means someone else can use it. Before you call a change done, push its branch and open the pull request. If you cannot push, copy the work and a short note to a shared folder.
 - Ask before submitting changes to repositories we do not contribute to. Merges and deployments require explicit authorization.
 </pace>
