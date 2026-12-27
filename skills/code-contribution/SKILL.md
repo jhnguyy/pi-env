@@ -15,6 +15,8 @@ Perform repository changes in a dedicated worktree, inspecting Git state before 
 
 Before adding code, check whether removing an unnecessary step, reusing the code that already owns the behavior, or using a built-in capability solves the whole request. Trace affected callers and the contracts they rely on before choosing.
 
+Before building an integration or tool from scratch, also check the places in [prior-art.md](references/prior-art.md).
+
 Add an abstraction, option, or dependency only when it meets a current need that a simpler approach cannot meet cleanly. Favor cohesive abstractions that reduce caller coordination over changes that merely shorten the diff.
 
 ## Implement and verify
