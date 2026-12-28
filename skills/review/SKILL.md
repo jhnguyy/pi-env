@@ -19,11 +19,13 @@ For each material concern, explain the triggering conditions, the violated contr
 
 Challenge unnecessary complexity with a concrete smaller alternative that preserves the required contracts. Identify the actual maintenance burden or failure cost it avoids and any tradeoff it introduces. Do not turn this into style churn or assume fewer lines mean a simpler system.
 
+For a defect, ask where it could first have been prevented. Prefer making the invalid state impossible, then rejecting it at type check or configuration evaluation, then checking behavior automatically. Choose the earliest reliable option worth its maintenance cost. Reserve written guidance for decisions that require judgment.
+
 ## Match claims to evidence
 
 Distinguish observed execution, static deduction, and hypotheses. A source inspection, artifact identity, successful build, or completed agent run does not establish successful execution of the affected behavior. Conversely, do not suppress a statically demonstrated bug merely because it has not been reproduced at runtime.
 
-For a changed test or a test you rely on, name the production regression that should make it fail. Check whether a different guard or fallback would still satisfy the assertion, and whether the fake preserves the production inputs and event order that matter to the outcome. When that evidence is uncertain, use a focused regression probe as described in the [testing-practices skill](../testing-practices/SKILL.md#maintain-useful-coverage).
+For a changed test or a test you rely on, name the production regression that should make it fail. Check whether the setup supplies a guarantee production should own. For a new regression check, look for evidence that it fails without the fix and passes with it. Check whether a different guard or fallback would still satisfy the assertion, and whether the fake preserves the production inputs and event order that matter to the outcome. When that evidence is uncertain, use a focused regression probe as described in the [testing-practices skill](../testing-practices/SKILL.md#maintain-useful-coverage).
 
 For a material proof gap, identify the smallest focused check and the claim its result would establish. Run it when authorized and practical; otherwise report the gap and its effect on confidence.
 
