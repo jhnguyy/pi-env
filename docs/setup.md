@@ -22,7 +22,7 @@ After updating guidance, rerun setup, then start a new Pi session or use `/reloa
 
 See the [core prompt](../setup/templates/SYSTEM.md), [shared system instructions](../setup/templates/APPEND_SYSTEM.md), [root communication guidance](../setup/templates/APPEND_SYSTEM_ROOT.md), [guidance installation](../setup/pi-config.mjs), and [managed-block preservation rules](../setup/managed-block.mjs).
 
-To apply the same guidance and skills globally in Claude Code, Antigravity CLI (`agy`), or Pi Roam, enable `pi-env.guidance.{claude,agy,roam}.enable` through [the Home Manager guidance module](../nix/guidance.nix). For Claude Code and `agy`, run [the portable sync script](../setup/sync-agent-guidance.sh) on hosts without Home Manager.
+To apply the same guidance and skills globally in Claude Code, Antigravity CLI (`agy`), or Pi Roam, enable `pi-env.guidance.{claude,agy,roam}.enable` through [the Home Manager guidance module](../nix/guidance.nix).
 
 ## Runtime integration
 
