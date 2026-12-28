@@ -1,6 +1,7 @@
 {
   pkgs,
   self,
+  extraInstructions ? "",
 }:
 let
   inherit (pkgs) lib;
@@ -13,9 +14,10 @@ let
     ) (builtins.attrNames skillEntries)
   );
   sharedGuidance = lib.trim (builtins.readFile "${self}/setup/templates/APPEND_SYSTEM.md");
+  localGuidance = lib.trim extraInstructions;
   rootGuidance = lib.trim (builtins.readFile "${self}/setup/templates/APPEND_SYSTEM_ROOT.md");
   guidanceText = ''
-    ${sharedGuidance}
+    ${sharedGuidance}${lib.optionalString (localGuidance != "") "\n\n${localGuidance}"}
 
     <root_guidance>
     ${rootGuidance}

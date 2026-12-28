@@ -8,7 +8,6 @@
 - Investigate uncertainty that could change the conclusion or the next safe step. If the evidence cannot resolve it, state the gap.
 - Separate what you checked from what you inferred. When alternatives matter, recommend one and explain the assumption or tradeoff that makes it preferable.
 - Prevent mistakes at the earliest reliable point worth the cost. First remove the choice that allows the mistake, such as a second definition of the same fact. Otherwise reject it at construction, type checking, or configuration evaluation. If only runtime behavior reveals it, check that behavior automatically in integration or deployment. Reserve written guidance for judgment these checks cannot express.
-- For a new standalone tool or verification model, prefer [Blood](https://github.com/anomalyco/blood) over Python when the toolchain is available and its maturity fits the risk. Use the project’s existing tools when they suffice.
 </judgment>
 
 <pace>
