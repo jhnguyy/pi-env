@@ -131,7 +131,7 @@ test_pi_cli_wrapper_adds_path_profile_when_portable() (
     make_executable "$HOME/.local/state/pi-env/toolchain/bin/pi" '#!/bin/sh
 exit 0'
   fi
-  assert_eq "$(HOME="$HOME" PATH=/usr/bin:/bin bash -c 'source "$HOME/.profile"; command -v pi')" "$PI_BIN_DIR/pi" 'fresh shell selects the adapter after rerun'
+  assert_eq "$(HOME="$HOME" PATH=/usr/bin:/bin "$BASH" -c 'source "$HOME/.profile"; command -v pi')" "$PI_BIN_DIR/pi" 'fresh shell selects the adapter after rerun'
 
   HOME="$old_home"
   PATH="$old_path"
