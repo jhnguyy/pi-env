@@ -27,4 +27,6 @@ Keep each prose paragraph on one source line and let the editor or renderer soft
 
 ## Review the explanation
 
+Read the draft once as the intended reader. Can you tell what matters, why, and what could change the conclusion? If the reader must piece the answer together, rewrite it before trimming words.
+
 Trace a representative example or procedure through the draft to find missing transitions, ambiguous references, and conditions separated from the actions they govern. Repeat a noun when a pronoun could refer to different things. Split or combine sentences and use connecting words to make sequence, cause, contrast, and conditions explicit.

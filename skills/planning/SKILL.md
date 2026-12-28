@@ -1,6 +1,6 @@
 ---
 name: planning
-description: Develop an implementation or rollout plan. Use when asked to plan a change or compare delivery approaches.
+description: Plan changes and rollouts, define project or subsystem success criteria, or compare delivery approaches.
 ---
 
 # Planning
@@ -10,6 +10,8 @@ description: Develop an implementation or rollout plan. Use when asked to plan a
 Identify the problem and requested outcome. Establish the scope and the existing behavior to preserve. Define observable success criteria and distinguish requirements from assumptions.
 
 Test consequential assumptions with observations that could disprove them before committing to an approach.
+
+Connect each subsystem target to the project outcome it serves. Could the measure improve while the outcome gets worse? If so, check the outcome directly or pair the measure with one that exposes the tradeoff.
 
 ## What approach?
 
