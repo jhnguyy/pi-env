@@ -17,6 +17,8 @@ Choose a responsibility whose inputs and results you can observe. An internal mo
 
 Include failure cases that change what callers may safely do next. For example, losing confirmation after an external effect is different from failing before that effect occurred.
 
+For protocols where ordering matters, consider exploring a small state model with an independent invariant. Replay a failing sequence against the implementation before calling it a defect. A proof about the model does not establish that the implementation follows it.
+
 ## Build the scenario
 
 - Keep examples small and independent. Control incidental timing and randomness; wait for readiness signals rather than guessing delays.
