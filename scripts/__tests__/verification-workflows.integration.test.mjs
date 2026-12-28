@@ -215,6 +215,7 @@ for (const { title, args, prebuilt } of [
     for (const name of [
       "format:check",
       "check:patterns",
+      "check:skills",
       "check:dependencies",
       "licenses:check",
       "typecheck",

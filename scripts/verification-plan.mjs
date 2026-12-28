@@ -41,6 +41,7 @@ export function fullVerificationPlan(args) {
   return [
     "format:check",
     "check:patterns",
+    "check:skills",
     "check:dependencies",
     "licenses:check",
     "typecheck",
@@ -72,6 +73,15 @@ export function changedVerificationPlan(change, { checksOnly = false, cwd = proc
     steps.push({ label: "shell syntax", command: "bash", args: ["-n", file] });
   }
   select("check:patterns", [], candidates);
+  if (
+    change.files.some(
+      (file) =>
+        file.startsWith("skills/") ||
+        file === "scripts/check-skills.mjs" ||
+        file === "nix/guidance-artifacts.nix",
+    )
+  )
+    steps.push(script("check:skills"));
   select("lint:changed", ["--"], candidates);
   if (!checksOnly) {
     // Vitest supplies reverse import analysis for source changes. Component suites
