@@ -7,7 +7,10 @@
 }:
 let
   cfg = config.pi-env.guidance;
-  artifacts = import ./guidance-artifacts.nix { inherit pkgs self; };
+  artifacts = import ./guidance-artifacts.nix {
+    inherit pkgs self;
+    inherit (cfg) extraInstructions;
+  };
   guidanceFiles = dir: instructions:
     { "${dir}/${instructions}".source = artifacts.agentGuidance; }
     // builtins.listToAttrs (
@@ -19,6 +22,11 @@ let
 in
 {
   options.pi-env.guidance = {
+    extraInstructions = lib.mkOption {
+      type = lib.types.lines;
+      default = "";
+      description = "Local instructions shared by enabled guidance targets. Do not include secrets: the text enters the Nix store.";
+    };
     agy.enable = lib.mkEnableOption "global Antigravity CLI plugin (~/.gemini/config/plugins/pi-env/) bundling pi-env rules and skills";
     roam.enable = lib.mkEnableOption "global Pi Roam instructions and skills under ~/.config/pi/";
     claude.enable = lib.mkEnableOption "global Claude Code instructions (~/.claude/CLAUDE.md) and per-skill links under ~/.claude/skills/";
