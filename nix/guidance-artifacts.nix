@@ -1,21 +1,23 @@
 {
   pkgs,
-  self,
   extraInstructions ? "",
 }:
 let
   inherit (pkgs) lib;
-  skillEntries = builtins.readDir "${self}/skills";
+  # Keep sibling skills together for relative links between their documents.
+  skills = ../skills;
+  skillSource = name: "${skills}/${name}";
+  skillEntries = builtins.readDir skills;
   skillNames = builtins.sort builtins.lessThan (
     builtins.filter (
       name:
       skillEntries.${name} == "directory"
-      && builtins.pathExists "${self}/skills/${name}/SKILL.md"
+      && builtins.pathExists (skills + "/${name}/SKILL.md")
     ) (builtins.attrNames skillEntries)
   );
-  sharedGuidance = lib.trim (builtins.readFile "${self}/setup/templates/APPEND_SYSTEM.md");
+  sharedGuidance = lib.trim (builtins.readFile ../setup/templates/APPEND_SYSTEM.md);
   localGuidance = lib.trim extraInstructions;
-  rootGuidance = lib.trim (builtins.readFile "${self}/setup/templates/APPEND_SYSTEM_ROOT.md");
+  rootGuidance = lib.trim (builtins.readFile ../setup/templates/APPEND_SYSTEM_ROOT.md);
   guidanceText = ''
     ${sharedGuidance}${lib.optionalString (localGuidance != "") "\n\n${localGuidance}"}
 
@@ -29,10 +31,10 @@ let
     printf '{"name":"pi-env"}\n' > "$out/plugin.json"
     cp ${agentGuidance} "$out/rules/AGENTS.md"
     ${lib.concatMapStringsSep "\n" (name: ''
-      ln -s ${self}/skills/${name} "$out/skills/${name}"
+      ln -s ${skillSource name} "$out/skills/${name}"
     '') skillNames}
   '';
 in
 {
-  inherit agentGuidance agyPlugin skillNames;
+  inherit agentGuidance agyPlugin skillNames skillSource;
 }

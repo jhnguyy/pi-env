@@ -1,4 +1,3 @@
-{ self }:
 {
   config,
   lib,
@@ -8,7 +7,7 @@
 let
   cfg = config.pi-env.guidance;
   artifacts = import ./guidance-artifacts.nix {
-    inherit pkgs self;
+    inherit pkgs;
     inherit (cfg) extraInstructions;
   };
   guidanceFiles = dir: instructions:
@@ -16,7 +15,7 @@ let
     // builtins.listToAttrs (
       map (name: {
         name = "${dir}/skills/${name}";
-        value.source = "${self}/skills/${name}";
+        value.source = artifacts.skillSource name;
       }) artifacts.skillNames
     );
 in
