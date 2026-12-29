@@ -57,6 +57,11 @@ in
       type = "app";
       program = pkgs.lib.getExe setupApp;
     };
+    verify-roam = {
+      type = "app";
+      meta.description = "Check Roam startup and plugin discovery in a temporary home";
+      program = "${self.checks.${pkgs.stdenv.hostPlatform.system}.roam}/bin/verify-roam";
+    };
     verify-install = {
       type = "app";
       program = pkgs.lib.getExe verifyInstallApp;

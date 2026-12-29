@@ -32,6 +32,8 @@ Import `pi-env.homeManagerModules.default` in your Home Manager configuration. C
 - `pi-env.roam.gruvbox.enable = true;` links the [Gruvbox plugin](../src/roam/gruvbox/) for all named servers under this user. Restart Roam to discover it. `--dir` instances skip shared plugins. To build just the plugin directory, run `nix build .#roam-gruvbox`.
 - `pi-env.guidance.roam.enable = true;` links `~/.config/pi/AGENTS.md` and the individual skills under `~/.config/pi/skills/` on the worker. If the server already supplies the same instructions, enable only one copy in Roam's AGENTS.md settings.
 
+Before activation, run `nix run .#verify-roam` from this checkout on the target machine. It checks a sample Home Manager configuration with synthetic history and notes, then starts and stops Roam on loopback in a temporary home before, during and after linking Gruvbox. It does not switch your profile or sign in.
+
 After activation, run `pi-roam paths` to inspect the server directories without starting Roam. On Linux, server configuration follows `XDG_CONFIG_HOME`, but the worker still reads guidance under `~/.config/pi/`.
 
 ### Read-only Obsidian vault
