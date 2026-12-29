@@ -1,0 +1,8 @@
+{
+  "name": "fixture.notes",
+  "title": "Notes fixture",
+  "description": "Reads a single in-memory example note by path.",
+  "version": "0.0.0",
+  "icon": "description",
+  "requires": ["pi.harness"]
+}
