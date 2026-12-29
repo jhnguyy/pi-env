@@ -1,5 +1,5 @@
 import { once } from "node:events";
-import { isAbsolute } from "node:path";
+import { dirname, isAbsolute } from "node:path";
 import { createInterface } from "node:readline";
 import {
   MAX_LIST_CURSOR_LENGTH,
@@ -167,7 +167,9 @@ async function main() {
   if (!vault || !isAbsolute(vault) || extra.length > 0) {
     throw new Error("Usage: node src/roam/notes/server.ts /absolute/path/to/vault");
   }
-  const reader = new ObsidianReader(await resolveVaultRoot(vault));
+  const root = await resolveVaultRoot(vault);
+  if (dirname(root) === root) throw new Error("The vault cannot be a filesystem root.");
+  const reader = new ObsidianReader(root);
   const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
   for await (const line of lines) {
     const response = await handleLine(reader, line);

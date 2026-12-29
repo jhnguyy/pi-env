@@ -58,7 +58,14 @@ async function fixture() {
 
 it("requires a single absolute vault directory before accepting requests", async () => {
   const { root, run } = await fixture();
-  for (const args of [[], ["vault"], [join(root, "missing")], [join(root, entry)], [root, root]]) {
+  for (const args of [
+    [],
+    ["/"],
+    ["vault"],
+    [join(root, "missing")],
+    [join(root, entry)],
+    [root, root],
+  ]) {
     const child = run(args, [initialize]);
     expect(child.status).toBe(1);
     expect(child.stdout).toBe("");
