@@ -24,6 +24,8 @@ See the [core prompt](../setup/templates/SYSTEM.md), [shared system instructions
 
 To apply the same guidance and skills globally in Claude Code, Antigravity CLI (`agy`), or Pi Roam, enable `pi-env.guidance.{claude,agy,roam}.enable` through [the Home Manager guidance module](../nix/guidance.nix). Set `pi-env.guidance.extraInstructions` to add local policy to those targets without changing the shared templates. This text enters the Nix store; never include secrets.
 
+For a Roam worker without Home Manager, run `nix build .#roam-guidance` on a machine with Nix. Copy the contents of `result/` (not the `result` symlink) to a staging directory on the worker. It contains the shared `AGENTS.md` and `skills/` without host instructions or Nix dependencies. Review existing files under `~/.config/pi/` before installing either. Keep the skill directories together so relative links between skills resolve. Roam can read instructions from both the server and the worker; supply the shared instructions only once.
+
 ## Runtime integration
 
 `PI_CODING_AGENT_DIR` selects user state; `PI_AGENT_DIR` is a legacy alias. Conflicting selections are rejected. See [directory resolution](../setup/agent-dir.sh).
