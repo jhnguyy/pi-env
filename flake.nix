@@ -2,6 +2,10 @@
   description = "Portable Nix toolchain and Home Manager helpers for pi-env";
 
   inputs = {
+    home-manager = {
+      url = "github:nix-community/home-manager/release-26.11";
+      inputs.nixpkgs.follows = "nixpkgs";
+    };
     hunk.url = "github:modem-dev/hunk/v0.24.1";
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
     pi = {
@@ -12,6 +16,7 @@
 
   outputs =
     {
+      home-manager,
       hunk,
       nixpkgs,
       pi,
@@ -25,7 +30,7 @@
           pkgs = toolchain.pkgsFor system;
         in
         import ./nix/outputs.nix {
-          inherit pkgs self;
+          inherit home-manager pkgs self;
           packages = toolchain.packagesFor pkgs;
         }
       );

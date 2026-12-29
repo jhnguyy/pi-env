@@ -1,11 +1,22 @@
-import { readFileSync, readdirSync, realpathSync } from "node:fs";
+import { lstatSync, readFileSync, readdirSync, realpathSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadSkillsFromDir, parseFrontmatter } from "@earendil-works/pi-coding-agent";
 
+// Inspect the source before Pi follows links. A target in the checkout need not
+// exist on a machine that receives only the skill directories.
+function linkErrors(path) {
+  const entry = lstatSync(path);
+  if (entry.isSymbolicLink()) return [`${path}: use a regular file or directory, not a symlink`];
+  if (!entry.isDirectory()) return [];
+  return readdirSync(path).flatMap((name) => linkErrors(join(path, name)));
+}
+
 // Home Manager ships skills/<name>/SKILL.md. Pi also accepts other layouts
 // and inferred names, which would silently give the clients different menus.
 export function skillErrors(dir) {
+  const links = linkErrors(dir);
+  if (links.length) return links;
   const { skills, diagnostics } = loadSkillsFromDir({ dir, source: "project" });
   const errors = diagnostics.map(({ path, message }) => `${path}: ${message}`);
   const expected = new Set(

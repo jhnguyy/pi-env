@@ -1,4 +1,5 @@
 {
+  home-manager,
   packages,
   pkgs,
   self,
@@ -62,6 +63,11 @@ in
     };
   };
   checks.pi-package = pi;
+  checks.roam-guidance = import ./check-roam-guidance.nix {
+    inherit pkgs;
+    inherit (home-manager.lib) homeManagerConfiguration;
+    module = self.homeManagerModules.default;
+  };
   checks.setup-tests = pkgs.runCommand "pi-env-setup-tests" {
     nativeBuildInputs = [
       node
