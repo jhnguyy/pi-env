@@ -1,4 +1,5 @@
 {
+  home-manager,
   packages,
   pkgs,
   self,
@@ -35,24 +36,6 @@ let
     };
     text = builtins.readFile ./bootstrap.sh;
   };
-  roamGuidance = pkgs.runCommandLocal "roam-guidance" { allowedReferences = [ ]; } ''
-    mkdir -p "$out/skills"
-    cp ${guidance.agentGuidance} "$out/AGENTS.md"
-    cp -R ${
-      pkgs.lib.escapeShellArgs (map (name: "${../skills}/${name}") guidance.skillNames)
-    } "$out/skills/"
-
-    # Check the exported files even when building directly without the CLI toolchain.
-    link=$(find "$out" -type l -print -quit)
-    if [ -n "$link" ]; then
-      echo "Roam guidance cannot ship a symbolic link: $link" >&2
-      exit 1
-    fi
-    if grep -Fq -e '{{tools}}' -e '<!-- pi-env:' "$out/AGENTS.md"; then
-      echo 'Roam cannot expand Pi CLI prompt markers in AGENTS.md' >&2
-      exit 1
-    fi
-  '';
   verifyInstallApp = pkgs.writeShellApplication {
     name = "pi-env-verify-install";
     runtimeInputs = [ toolchain ];
@@ -80,7 +63,11 @@ in
     };
   };
   checks.pi-package = pi;
-  checks.roam-guidance = roamGuidance;
+  checks.roam-guidance = import ./check-roam-guidance.nix {
+    inherit pkgs;
+    inherit (home-manager.lib) homeManagerConfiguration;
+    module = self.homeManagerModules.default;
+  };
   checks.setup-tests = pkgs.runCommand "pi-env-setup-tests" {
     nativeBuildInputs = [
       node
@@ -106,7 +93,6 @@ in
     default = toolchain;
     inherit (packages) atuin hunk pi tmux toolchain tools;
     agent-guidance = guidance.agentGuidance;
-    roam-guidance = roamGuidance;
     agy-plugin = guidance.agyPlugin;
     openmono = pkgs.callPackage ./openmono.nix { };
     pi-launcher = piLauncher;
