@@ -47,6 +47,12 @@ The module assumes Pi's default agent directory. If using Home Manager's daemon
 service instead of autostart, disable `settings.daemon.autostart` and pass the
 same `ATUIN_*` environment to that service.
 
+### Pi Roam workers
+
+To expose an existing local history on the machine where a session works, set `pi-env.roam.mcp.atuin.enable = true;` alongside `programs.atuin.enable = true;`. This runs the configured `atuin mcp` over stdio. It does not require either Pi runtime, start a second daemon service, or change Atuin's sync or capture policy. The separate `pi-env.atuin.mcp.enable` option is for the Pi CLI.
+
+The [worker module](../nix/roam-mcp.nix) owns `~/.config/pi/mcp.json` when any server is configured. Declare other local commands under `pi-env.roam.mcp.servers.<name>` (`command`, `args`, `env`) instead of also managing that file. Use unique names and keep secrets out of these values. Sessions with access to the machine file may query history, output and threads, including previously synced data.
+
 ## Without Home Manager
 
 After [installing Atuin](https://docs.atuin.sh/guide/installation/), install only
