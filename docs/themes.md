@@ -28,6 +28,12 @@ The optional [prompt fragment](../setup/templates/bash-prompt.sh) owns `PS1` and
 
 Remove `pi-env.ghostty.enable` from Home Manager before switching to this version. If you still use Ghostty, configure it in your host configuration; the flake still exports `lib.themes.gruvbox.ghostty.theme`. If portable setup previously linked your Ghostty config, replace any links to the old checkout config with your own config. Setup does not remove existing files.
 
+## Firefox
+
+Set `programs.firefox.profiles.default.userChrome = pi-env.lib.themes.gruvbox.firefox.userChrome;` in Home Manager. Replace `default` with your profile name. Home Manager enables custom stylesheets for the profile. Select **System theme — auto** in Firefox and restart Firefox once after applying the configuration.
+
+The tabs, toolbar, address bar and popups follow Firefox’s light or dark appearance without another restart. The stylesheet does not style websites or override forced colors.
+
 ## Slack reference
 
 Setup does not configure Slack. Import one of these strings as a Slack custom theme. Slack's four colors (navigation, selected items, presence, notifications) map to bg0, orange focus, green, and red:

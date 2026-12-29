@@ -43,6 +43,7 @@
           dark = ./themes/gruvbox-dark.json;
           light = ./themes/gruvbox-light.json;
         };
+        firefox.userChrome = import ./nix/firefox.nix self.lib.themes.gruvbox.palettes;
         ghostty.theme = "light:${self}/ghostty/themes/pi-env-gruvbox-light,dark:${self}/ghostty/themes/pi-env-gruvbox-dark";
       };
       packages = nixpkgs.lib.mapAttrs (_: outputs: outputs.packages) perSystem;
