@@ -38,7 +38,9 @@ runCommand "roam-gruvbox-${manifest.version}"
   ''
     mkdir -p "$out"
     cd "$out"
-    cp ${src}/{plugin.json,README.md,tsconfig.json,web.tsx,gruvbox.css} .
+    cp ${src}/{plugin.json,README.md,web.tsx,gruvbox.css} .
+    # Only the built plugin targets the Roam SDK, not the Pi CLI workspace.
+    cp ${src}/plugin-tsconfig.json tsconfig.json
     cp ${../LICENSE} LICENSE
     cp ${../THIRD_PARTY_NOTICES.md} THIRD_PARTY_NOTICES.md
     cat > package.json <<'JSON'

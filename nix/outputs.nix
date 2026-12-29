@@ -96,6 +96,7 @@ in
     agent-guidance = guidance.agentGuidance;
     agy-plugin = guidance.agyPlugin;
     pi-roam = pkgs.callPackage ./pi-roam.nix { };
+    roam-gruvbox = pkgs.callPackage ./roam-gruvbox.nix { };
     openmono = pkgs.callPackage ./openmono.nix { };
     pi-launcher = piLauncher;
     build-tools = packages.buildTools;
