@@ -1,0 +1,7 @@
+{
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "jnguy.gruvbox",
+  "version": "0.1.0",
+  "title": "Gruvbox",
+  "description": "Gruvbox colors for Roam’s System, Light and Dark themes, with OpenMono for code."
+}
