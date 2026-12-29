@@ -1,7 +1,4 @@
-{
-  self,
-  packagesFor,
-}:
+{ packagesFor }:
 {
   config,
   lib,
@@ -18,7 +15,7 @@ in
 {
   imports = [
     ./fonts.nix
-    (import ./guidance.nix { inherit self; })
+    ./guidance.nix
   ];
 
   options.pi-env = {
@@ -139,7 +136,7 @@ in
           }
         ];
         programs.bash.initExtra = lib.mkAfter ''
-          source ${self}/setup/templates/bash-prompt.sh
+          source ${../setup/templates/bash-prompt.sh}
         '';
       })
 
@@ -147,7 +144,7 @@ in
         programs.tmux = {
           enable = lib.mkDefault true;
           extraConfig = lib.mkAfter ''
-            source-file ${self}/setup/templates/tmux.conf
+            source-file ${../setup/templates/tmux.conf}
           '';
         };
       })

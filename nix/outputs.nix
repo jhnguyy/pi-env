@@ -5,7 +5,7 @@
 }:
 let
   inherit (packages) node pi toolchain;
-  guidance = import ./guidance-artifacts.nix { inherit pkgs self; };
+  guidance = import ./guidance-artifacts.nix { inherit pkgs; };
   selectorEnv.PI_ENV_AGENT_DIR_SCRIPT = "${../setup/agent-dir.sh}";
   piLauncher = import ./pi-launcher.nix { inherit pkgs packages; };
   runtimeEnv = piLauncher.runtimeEnvironment;

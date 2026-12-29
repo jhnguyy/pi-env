@@ -35,7 +35,6 @@
       checks = nixpkgs.lib.mapAttrs (_: outputs: outputs.checks) perSystem;
       devShells = nixpkgs.lib.mapAttrs (_: outputs: outputs.devShells) perSystem;
       homeManagerModules.default = import ./nix/home-manager.nix {
-        inherit self;
         inherit (toolchain) packagesFor;
       };
       lib.themes.gruvbox = {
@@ -44,7 +43,7 @@
           light = ./themes/gruvbox-light.json;
         };
         firefox.userChrome = import ./nix/firefox.nix self.lib.themes.gruvbox.palettes;
-        ghostty.theme = "light:${self}/ghostty/themes/pi-env-gruvbox-light,dark:${self}/ghostty/themes/pi-env-gruvbox-dark";
+        ghostty.theme = "light:${./ghostty/themes/pi-env-gruvbox-light},dark:${./ghostty/themes/pi-env-gruvbox-dark}";
       };
       packages = nixpkgs.lib.mapAttrs (_: outputs: outputs.packages) perSystem;
     };
