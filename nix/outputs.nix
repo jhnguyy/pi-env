@@ -63,10 +63,11 @@ in
     };
   };
   checks.pi-package = pi;
-  checks.roam-guidance = import ./check-roam-guidance.nix {
+  checks.roam = import ./check-roam.nix {
     inherit pkgs;
     inherit (home-manager.lib) homeManagerConfiguration;
     module = self.homeManagerModules.default;
+    defaultPackage = self.packages.${pkgs.stdenv.hostPlatform.system}.pi-roam;
   };
   checks.setup-tests = pkgs.runCommand "pi-env-setup-tests" {
     nativeBuildInputs = [
@@ -94,6 +95,7 @@ in
     inherit (packages) atuin hunk pi tmux toolchain tools;
     agent-guidance = guidance.agentGuidance;
     agy-plugin = guidance.agyPlugin;
+    pi-roam = pkgs.callPackage ./pi-roam.nix { };
     openmono = pkgs.callPackage ./openmono.nix { };
     pi-launcher = piLauncher;
     build-tools = packages.buildTools;

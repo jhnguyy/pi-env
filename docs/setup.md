@@ -24,7 +24,14 @@ See the [core prompt](../setup/templates/SYSTEM.md), [shared system instructions
 
 To apply the same guidance and skills globally in Claude Code, Antigravity CLI (`agy`), or Pi Roam, enable `pi-env.guidance.{claude,agy,roam}.enable` through [the Home Manager guidance module](../nix/guidance.nix). Set `pi-env.guidance.extraInstructions` to add local policy to those targets without changing the shared templates. This text enters the Nix store; never include secrets.
 
-On Linux and macOS, import `pi-env.homeManagerModules.default` in the worker's Home Manager configuration and set `pi-env.guidance.roam.enable = true;`. Home Manager links `~/.config/pi/AGENTS.md` and the individual skills under `~/.config/pi/skills/`. This does not install Roam or require `pi-env.enable`. If the server already supplies the same instructions, enable only one copy in Roam's AGENTS.md settings.
+## Pi Roam with Home Manager
+
+Import `pi-env.homeManagerModules.default` in your Home Manager configuration. Choose either or both options independently of `pi-env.enable`:
+
+- `pi-env.roam.enable = true;` installs `pi-roam` on Linux (x86-64 or ARM64) and Apple Silicon macOS. It does not install the Mac app, start a service, sign in or enroll a machine. Set `pi-env.roam.package` to use a host package providing `bin/pi-roam` instead of the pinned [standalone release](../nix/pi-roam.nix).
+- `pi-env.guidance.roam.enable = true;` links `~/.config/pi/AGENTS.md` and the individual skills under `~/.config/pi/skills/` on the worker. If the server already supplies the same instructions, enable only one copy in Roam's AGENTS.md settings.
+
+After activation, run `pi-roam paths` to inspect the server directories without starting Roam. On Linux, server configuration follows `XDG_CONFIG_HOME`, but the worker still reads guidance under `~/.config/pi/`.
 
 ## Runtime integration
 

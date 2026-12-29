@@ -16,6 +16,7 @@ in
   imports = [
     ./fonts.nix
     ./guidance.nix
+    ./roam.nix
   ];
 
   options.pi-env = {

@@ -99,7 +99,7 @@ jobs:
         run: |
           docker run --rm --user 0:0 -e HOME=/root pi-env:verification bash -euc '
             git config --global --add safe.directory /opt/pi-env
-            nix eval --json .#checks --apply "builtins.mapAttrs (_: checks: checks.roam-guidance.drvPath)"
+            nix eval --json .#checks --apply "builtins.mapAttrs (_: checks: checks.roam.drvPath)"
             nix flake check --print-build-logs
           '
 
