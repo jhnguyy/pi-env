@@ -1,5 +1,5 @@
 import { expect, it } from "vitest";
-import { unqualifiedGlobalInputs } from "../verification-plan.mjs";
+import { additionalVerificationCommands, unqualifiedGlobalInputs } from "../verification-plan.mjs";
 
 it("reports global runtime inputs without treating documentation or component source as global", () => {
   expect(
@@ -29,4 +29,14 @@ it("reports global runtime inputs without treating documentation or component so
     ".github/workflows/verify.yml",
     "src/packages/pi/settings/policy.json",
   ]);
+});
+
+it("suggests a single store-independent flake check even for a lock-only change", () => {
+  const commands = additionalVerificationCommands(["flake.lock"]);
+  expect(commands).toHaveLength(1);
+  expect(commands[0]).toMatch(/^nix flake check /);
+  expect(commands[0]).toContain("--no-build");
+  expect(commands[0]).toContain("--store dummy://");
+  expect(additionalVerificationCommands(["flake.nix", "nix/toolchain.nix"])).toEqual(commands);
+  expect(additionalVerificationCommands(["README.md", "docs/nix/setup.md"])).toEqual([]);
 });

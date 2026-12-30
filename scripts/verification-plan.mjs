@@ -20,6 +20,12 @@ export function unqualifiedGlobalInputs(files) {
 export function additionalVerificationCommands(files) {
   const commands = new Set();
   for (const file of files) {
+    if (file === "flake.lock" || file === "flake.nix" || file.startsWith("nix/")) {
+      // A warm store can hide imports that fail on a fresh machine.
+      commands.add(
+        "nix flake check --no-build --all-systems --store dummy:// --no-update-lock-file --no-eval-cache --no-allow-import-from-derivation --abort-on-warn",
+      );
+    }
     if (file.startsWith("setup/") && file.endsWith(".sh")) commands.add("nub run test:setup");
     const extension = /^(src\/extensions\/[\w-]+)\/__tests__\/fixtures\//.exec(file)?.[1];
     if (extension) {
