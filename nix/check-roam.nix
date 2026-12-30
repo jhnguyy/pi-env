@@ -43,6 +43,11 @@ let
     guidance.extraInstructions = "Test local policy.";
   };
   runtime = home { roam.enable = true; };
+  theme = homeWith ({ config, ... }: { xdg.configHome = "${config.home.homeDirectory}/.xdg"; }) {
+    roam.gruvbox.enable = true;
+  };
+  plugin =
+    (if pkgs.stdenv.hostPlatform.isDarwin then ".config" else ".xdg") + "/pi/plugins/jnguy.gruvbox";
   supplied = pkgs.writeShellScriptBin "pi-roam" "echo host-provided";
   custom = home {
     roam.enable = true;
@@ -56,6 +61,8 @@ assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
 assert lib.any (lib.hasPrefix ".config/pi/skills/") (targets guidance);
 assert !(builtins.tryEval (home { roam.mcp.atuin.enable = true; }).home-files.drvPath).success;
+assert builtins.elem plugin (targets theme);
+assert !(builtins.elem defaultPackage theme.home.packages);
 assert !(builtins.elem defaultPackage worker.home.packages);
 assert !(builtins.elem defaultPackage disabled.home.packages);
 assert !(builtins.elem defaultPackage guidance.home.packages);
@@ -71,6 +78,7 @@ pkgs.runCommandLocal "check-roam" { } ''
   }" \
     '.config == ($config + "/pi/server/default")' paths.json
   test "$(${custom.home.path}/bin/pi-roam)" = host-provided
+  ${runtime.home.path}/bin/pi-roam plugin check ${theme.home-files}/${plugin}
 
   mcp=${worker.home-files}/.config/pi/mcp.json
   ${pkgs.bash}/bin/bash ${./check-roam-atuin.sh} "$mcp" ${pkgs.jq}/bin/jq

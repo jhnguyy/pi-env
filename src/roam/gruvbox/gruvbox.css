@@ -1,0 +1,109 @@
+@import "./palette.css";
+
+@font-face {
+  font-family: "OpenMono";
+  src: url("./OpenMono-Regular.woff2") format("woff2");
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "OpenMono";
+  src: url("./OpenMono-Bold.woff2") format("woff2");
+  font-weight: 700;
+  font-display: swap;
+}
+
+:root {
+  --semantic-font-family-code: "OpenMono", var(--primitive-font-family-mono);
+}
+
+@media (forced-colors: none) {
+  /* Match the specificity of Roam's dark tokens, including an explicit theme override. */
+  :root:root {
+    --semantic-color-background-canvas: var(--gruvbox-bg0);
+    --semantic-color-background-surface: var(--gruvbox-bg1);
+    --semantic-color-background-fill-secondary: var(--gruvbox-bg1);
+    --semantic-color-background-fill-secondary-hover: var(--gruvbox-bg2);
+    --semantic-color-background-fill-secondary-active: var(--gruvbox-bg2);
+    --semantic-color-border-secondary: var(--gruvbox-bg2);
+    --semantic-color-border-primary: var(--gruvbox-fg3);
+    --semantic-color-text-primary: var(--gruvbox-fg1);
+    --semantic-color-text-secondary: var(--gruvbox-fg2);
+    --semantic-color-text-on-secondary-fill: var(--gruvbox-fg1);
+
+    /* Keep colored text legible even on bg2. Reserve unmixed orange for fills and focus. */
+    --semantic-color-text-information: color-mix(in srgb, var(--gruvbox-blue), var(--gruvbox-fg0));
+    --semantic-color-text-positive: color-mix(in srgb, var(--gruvbox-green), var(--gruvbox-fg0));
+    --semantic-color-text-negative: color-mix(in srgb, var(--gruvbox-red) 40%, var(--gruvbox-fg0));
+    --semantic-color-text-warning: color-mix(in srgb, var(--gruvbox-orange), var(--gruvbox-fg0));
+    --semantic-color-text-link: var(--semantic-color-text-information);
+    --semantic-color-border-information: var(--gruvbox-blue);
+    --semantic-color-border-positive: var(--semantic-color-text-positive);
+    --semantic-color-border-negative: var(--semantic-color-text-negative);
+    --semantic-color-border-warning: var(--gruvbox-orange);
+    --semantic-color-focus-ring: var(--gruvbox-orange);
+    --semantic-color-focus-halo: color-mix(in srgb, var(--gruvbox-orange) 35%, transparent);
+
+    --semantic-color-text-on-primary-fill: var(--gruvbox-bg0);
+    --semantic-color-icon-on-selected-fill: var(--gruvbox-bg0);
+    --semantic-color-background-fill-primary: var(--gruvbox-orange);
+    --semantic-color-background-fill-primary-hover: color-mix(
+      in srgb,
+      var(--gruvbox-orange) 75%,
+      var(--gruvbox-fg0)
+    );
+    --semantic-color-background-fill-primary-active: var(--semantic-color-text-warning);
+    --semantic-color-background-fill-primary-information: var(--gruvbox-blue);
+    --semantic-color-background-fill-primary-information-hover: var(
+      --semantic-color-text-information
+    );
+    --semantic-color-background-fill-primary-information-active: var(--gruvbox-fg1);
+    --semantic-color-background-fill-primary-negative: color-mix(
+      in srgb,
+      var(--gruvbox-red) 80%,
+      var(--gruvbox-fg0)
+    );
+    --semantic-color-background-fill-primary-negative-hover: var(--semantic-color-text-negative);
+    --semantic-color-background-fill-primary-negative-active: var(--gruvbox-fg1);
+    --semantic-color-background-fill-primary-neutral: var(--gruvbox-fg3);
+    --semantic-color-background-fill-primary-neutral-hover: var(--gruvbox-fg2);
+    --semantic-color-background-fill-primary-neutral-active: var(--gruvbox-fg1);
+    --semantic-color-background-fill-primary-positive: color-mix(
+      in srgb,
+      var(--gruvbox-green) 80%,
+      var(--gruvbox-fg0)
+    );
+    --semantic-color-background-fill-primary-positive-hover: var(--semantic-color-text-positive);
+    --semantic-color-background-fill-primary-positive-active: var(--gruvbox-fg1);
+    --semantic-color-background-fill-primary-warning: var(--gruvbox-orange);
+    --semantic-color-background-fill-primary-warning-hover: var(--semantic-color-text-warning);
+    --semantic-color-background-fill-primary-warning-active: var(--gruvbox-fg1);
+    --semantic-color-background-fill-selected: var(--semantic-color-background-fill-primary);
+    --semantic-color-background-fill-selected-hover: var(
+      --semantic-color-background-fill-primary-hover
+    );
+    --semantic-color-background-fill-selected-active: var(
+      --semantic-color-background-fill-primary-active
+    );
+    --semantic-color-background-switch-knob: var(--gruvbox-bg0);
+    --semantic-color-background-switch: var(--gruvbox-fg3);
+    --semantic-color-background-fill-inverse: var(--gruvbox-fg1);
+    --semantic-color-background-fill-inverse-hover: var(--gruvbox-fg2);
+    --semantic-color-background-fill-inverse-active: var(--gruvbox-fg3);
+    --semantic-color-text-on-inverse-fill: var(--gruvbox-bg0);
+
+    --semantic-color-text-code: var(--gruvbox-fg1);
+    --semantic-color-text-code-comment: var(--gruvbox-fg2);
+    --semantic-color-text-code-punctuation: var(--gruvbox-fg2);
+    --semantic-color-text-code-keyword: var(--semantic-color-text-negative);
+    --semantic-color-text-code-function: var(--semantic-color-text-warning);
+    --semantic-color-text-code-number: color-mix(
+      in srgb,
+      var(--gruvbox-purple),
+      var(--gruvbox-fg0)
+    );
+    --semantic-color-text-code-string: var(--semantic-color-text-positive);
+    --semantic-color-text-code-type: color-mix(in srgb, var(--gruvbox-aqua), var(--gruvbox-fg0));
+    --semantic-color-text-code-variable: var(--semantic-color-text-information);
+  }
+}
