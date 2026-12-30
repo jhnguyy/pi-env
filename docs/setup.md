@@ -26,17 +26,15 @@ To apply the same guidance and skills globally in Claude Code, Antigravity CLI (
 
 ## Pi Roam with Home Manager
 
-Import `pi-env.homeManagerModules.default` in your Home Manager configuration. Choose the capabilities you need independently of `pi-env.enable`:
+Import `pi-env.homeManagerModules.default`. Neither the [server](../nix/roam.nix) nor the [worker tools](../nix/roam-mcp.nix) require `pi-env.enable`.
 
-- `pi-env.roam.enable = true;` installs `pi-roam` on Linux (x86-64 or ARM64) and Apple Silicon macOS. It does not install the Mac app, start a service, sign in or enroll a machine. Set `pi-env.roam.package` to use a host package providing `bin/pi-roam` instead of the pinned [standalone release](../nix/pi-roam.nix).
-- `pi-env.roam.gruvbox.enable = true;` links the [Gruvbox plugin](../src/roam/gruvbox/) for all named servers under this user. Restart Roam to discover it. `--dir` instances skip shared plugins. To build just the plugin directory, run `nix build .#roam-gruvbox`.
-- `pi-env.guidance.roam.enable = true;` links `~/.config/pi/AGENTS.md` and the individual skills under `~/.config/pi/skills/` on the worker. If the server already supplies the same instructions, enable only one copy in Roam's AGENTS.md settings.
+- **Server:** `pi-env.roam.enable` installs the standalone CLI on Linux (x86-64 or ARM64) and Apple Silicon macOS, not the Mac app or a service. Override `pi-env.roam.package` to supply your own `pi-roam`.
+- **Appearance:** `pi-env.roam.gruvbox.enable` shares [Gruvbox](../src/roam/gruvbox/) across named servers after restart. Instances using `--dir` skip shared plugins.
+- **Worker:** Set `pi-env.roam.mcp.obsidian.vault` to an absolute path string for read-only Notes, or enable [Atuin](atuin.md#pi-roam-workers). Local tool results can reach a hosted model. If you enable [shared guidance](#system-instructions), select only one copy of the instructions in Roam.
 
-Before activation, run `nix run .#verify-roam` from this checkout on the target machine. It checks a sample Home Manager configuration with synthetic history and notes, then starts and stops Roam on loopback in a temporary home before, during and after linking Gruvbox. It does not switch your profile or sign in.
+Declare additional stdio servers under `pi-env.roam.mcp.servers` instead of writing `~/.config/pi/mcp.json` separately. The configuration enters the Nix store; keep secrets out.
 
-After activation, run `pi-roam paths` to inspect the server directories without starting Roam. On Linux, server configuration follows `XDG_CONFIG_HOME`, but the worker still reads guidance under `~/.config/pi/`.
-
-For read-only Obsidian access, set `pi-env.roam.mcp.obsidian.vault` on the worker to the vault’s absolute path as a string, not a Nix path literal. The [worker MCP file](atuin.md#pi-roam-workers) records the path, not the contents. Results from local tools can still reach a hosted model.
+Run `nix run .#verify-roam` before activation to test in a temporary home. After activation, `pi-roam paths` shows server directories. Linux servers follow `XDG_CONFIG_HOME`; worker files stay under `~/.config/pi/`.
 
 ## Runtime integration
 
