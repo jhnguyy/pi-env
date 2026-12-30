@@ -57,7 +57,9 @@ in
         cfg.obsidian.vault
       ];
     };
-    home.file.".config/pi/mcp.json" = lib.mkIf (cfg.servers != { }) {
+    # A distinct key lets Home Manager reject a second writer instead of merging JSON as lines.
+    home.file.pi-env-roam-mcp = lib.mkIf (cfg.servers != { }) {
+      target = ".config/pi/mcp.json";
       text = builtins.toJSON { mcpServers = cfg.servers; };
     };
   };
