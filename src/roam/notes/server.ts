@@ -7,8 +7,8 @@ import {
   MAX_SEARCH_QUERY_LENGTH,
   MAX_SEARCH_RESULTS,
   NotesProviderError,
-} from "../../extensions/notes/domain.ts";
-import { ObsidianReader, resolveVaultRoot } from "../../extensions/notes/obsidian-reader.ts";
+} from "../../packages/notes/domain.ts";
+import { ObsidianReader, resolveVaultRoot } from "../../packages/notes/obsidian-reader.ts";
 
 const versions = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const annotations = { readOnlyHint: true, openWorldHint: false };

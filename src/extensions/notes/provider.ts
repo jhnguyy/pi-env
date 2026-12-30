@@ -1,5 +1,5 @@
 import type { NotesSettings } from "./config";
-import * as Domain from "./domain";
+import * as Domain from "../../packages/notes/domain";
 import { createObsidianProvider } from "./obsidian-provider";
 
 /** Configured built-ins belong to one extension owner; external providers use the registry. */

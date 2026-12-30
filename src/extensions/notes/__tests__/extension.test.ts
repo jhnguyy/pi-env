@@ -5,7 +5,7 @@ import type { ExtensionContext } from "@earendil-works/pi-coding-agent";
 import { afterEach, describe, expect, it } from "vitest";
 
 import notesExtension, { NotesProviderEvent } from "../index";
-import type { NotesProvider } from "../domain";
+import type { NotesProvider } from "../../../packages/notes/domain";
 import { resolveNotesProvider } from "../provider-registry";
 import * as AgentTools from "../../../packages/pi/tool-adapter/agent-tools";
 

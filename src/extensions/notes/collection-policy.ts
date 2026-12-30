@@ -1,4 +1,4 @@
-import { NotesProviderError, type NoteEntry } from "./domain";
+import { NotesProviderError, type NoteEntry } from "../../packages/notes/domain";
 
 export const DEFAULT_COLLECTION_LIMIT = 20;
 export const MAX_COLLECTION_LIMIT = 200;

@@ -2,7 +2,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { expect, it, vi } from "vitest";
 import type * as Contract from "../contract";
-import type * as Domain from "../domain";
+import type * as Domain from "../../../packages/notes/domain";
 
 const built = (entry: string) => pathToFileURL(resolve("src/extensions/notes/dist", entry)).href;
 

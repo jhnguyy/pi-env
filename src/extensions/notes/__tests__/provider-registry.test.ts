@@ -1,5 +1,5 @@
 import { describe, expect, it, onTestFinished } from "vitest";
-import type { NotesProvider } from "../domain";
+import type { NotesProvider } from "../../../packages/notes/domain";
 import { registerNotesProvider, resolveNotesProvider } from "../provider-registry";
 
 function provider(id: string): NotesProvider {

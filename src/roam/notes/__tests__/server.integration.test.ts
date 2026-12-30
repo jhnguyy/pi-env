@@ -2,7 +2,7 @@ import { spawnSync } from "node:child_process";
 import { copyFile, link, mkdir, readFile, symlink, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { expect, it } from "vitest";
-import { MAX_NOTE_BYTES, MAX_SEARCH_QUERY_LENGTH } from "../../../extensions/notes/domain";
+import { MAX_NOTE_BYTES, MAX_SEARCH_QUERY_LENGTH } from "../../../packages/notes/domain";
 import * as TempDir from "../../../packages/test-support/temp-dir";
 
 const entry = "src/roam/notes/server.ts";
@@ -27,8 +27,8 @@ async function fixture() {
   // Run the standalone sources away from the checkout's node_modules and Pi installation.
   for (const file of [
     entry,
-    "src/extensions/notes/domain.ts",
-    "src/extensions/notes/obsidian-reader.ts",
+    "src/packages/notes/domain.ts",
+    "src/packages/notes/obsidian-reader.ts",
   ]) {
     await mkdir(join(root, dirname(file)), { recursive: true });
     await copyFile(file, join(root, file));

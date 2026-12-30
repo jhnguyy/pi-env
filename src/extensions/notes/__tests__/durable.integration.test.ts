@@ -19,7 +19,7 @@ import { openNodeSqliteStorage } from "@earendil-works/pi-durable/storage/sqlite
 import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { toDurableTool } from "../../../packages/pi/durable/pi-durable-contract";
 import { createNotesContract } from "../contract";
-import { NotesProviderError, type NotesProvider } from "../domain";
+import { NotesProviderError, type NotesProvider } from "../../../packages/notes/domain";
 import * as TempDir from "../../../packages/test-support/temp-dir";
 
 function deferred<T>() {

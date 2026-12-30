@@ -16,7 +16,7 @@ import {
   NotesProviderError,
   type NotesListResponse,
   type NotesListResult,
-} from "../domain";
+} from "../../../packages/notes/domain";
 import { vaultFixture as fixture } from "./vault-fixture";
 
 function paginated(result: NotesListResponse): NotesListResult {

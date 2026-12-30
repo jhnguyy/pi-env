@@ -7,8 +7,8 @@ let
     root = ../.;
     fileset = lib.fileset.unions [
       ../src/roam/notes/server.ts
-      ../src/extensions/notes/domain.ts
-      ../src/extensions/notes/obsidian-reader.ts
+      ../src/packages/notes/domain.ts
+      ../src/packages/notes/obsidian-reader.ts
     ];
   };
   # Roam's file-config.ts namesAlike compares tool prefixes, not the original aliases.

@@ -1,5 +1,5 @@
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
-import type { NotesProvider } from "./domain";
+import type { NotesProvider } from "../../packages/notes/domain";
 import { registerNotesProvider } from "./provider-registry";
 
 export const NotesProviderEvent = {
