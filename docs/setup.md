@@ -33,6 +33,8 @@ Import `pi-env.homeManagerModules.default` in your Home Manager configuration. C
 
 After activation, run `pi-roam paths` to inspect the server directories without starting Roam. On Linux, server configuration follows `XDG_CONFIG_HOME`, but the worker still reads guidance under `~/.config/pi/`.
 
+For read-only Obsidian access, set `pi-env.roam.mcp.obsidian.vault` on the worker to the vault’s absolute path as a string, not a Nix path literal. The [worker MCP file](atuin.md#pi-roam-workers) records the path, not the contents. Results from local tools can still reach a hosted model.
+
 ## Runtime integration
 
 `PI_CODING_AGENT_DIR` selects user state; `PI_AGENT_DIR` is a legacy alias. Conflicting selections are rejected. See [directory resolution](../setup/agent-dir.sh).

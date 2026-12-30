@@ -24,14 +24,20 @@ let
     }).config;
   home = homeWith { };
   disabled = home { };
-  history = homeWith {
-    programs.atuin.enable = true;
-    home.sessionVariables = {
-      ATUIN_CONFIG_DIR = "/test/atuin";
-      ATUIN_DAEMON__SOCKET_PATH = "/test/atuin.sock";
-      OTHER = "not exported";
-    };
-  } { roam.mcp.atuin.enable = true; };
+  worker =
+    homeWith
+      {
+        programs.atuin.enable = true;
+        home.sessionVariables = {
+          ATUIN_CONFIG_DIR = "/test/atuin";
+          ATUIN_DAEMON__SOCKET_PATH = "/test/atuin.sock";
+          OTHER = "not exported";
+        };
+      }
+      {
+        roam.mcp.atuin.enable = true;
+        roam.mcp.obsidian.vault = "/test/My Vault";
+      };
   guidance = home {
     guidance.roam.enable = true;
     guidance.extraInstructions = "Test local policy.";
@@ -50,7 +56,7 @@ assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
 assert lib.any (lib.hasPrefix ".config/pi/skills/") (targets guidance);
 assert !(builtins.tryEval (home { roam.mcp.atuin.enable = true; }).home-files.drvPath).success;
-assert !(builtins.elem defaultPackage history.home.packages);
+assert !(builtins.elem defaultPackage worker.home.packages);
 assert !(builtins.elem defaultPackage disabled.home.packages);
 assert !(builtins.elem defaultPackage guidance.home.packages);
 assert builtins.elem defaultPackage runtime.home.packages;
@@ -66,7 +72,19 @@ pkgs.runCommandLocal "check-roam" { } ''
     '.config == ($config + "/pi/server/default")' paths.json
   test "$(${custom.home.path}/bin/pi-roam)" = host-provided
 
-  ${pkgs.bash}/bin/bash ${./check-roam-atuin.sh} ${history.home-files}/.config/pi/mcp.json ${pkgs.jq}/bin/jq
+  mcp=${worker.home-files}/.config/pi/mcp.json
+  ${pkgs.bash}/bin/bash ${./check-roam-atuin.sh} "$mcp" ${pkgs.jq}/bin/jq
+  jq=${pkgs.jq}/bin/jq
+  "$jq" -e '.mcpServers.notes.args[1] == "/test/My Vault"' "$mcp"
+  mkdir "$HOME/My Vault"
+  echo 'Local note' > "$HOME/My Vault/demo.md"
+  node=$("$jq" -er '.mcpServers.notes.command' "$mcp")
+  entry=$("$jq" -er '.mcpServers.notes.args[0]' "$mcp")
+  "$node" "$entry" "$HOME/My Vault" <<'EOF' | "$jq" -es 'any(.[]; .id == 2 and (.result.content[0].text | fromjson | .content == "Local note\n"))'
+  {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}
+  {"jsonrpc":"2.0","method":"notifications/initialized"}
+  {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{"path":"demo.md"}}}
+  EOF
 
   pi=${guidance.home-files}/.config/pi
   grep -Fxq 'Test local policy.' "$pi/AGENTS.md"

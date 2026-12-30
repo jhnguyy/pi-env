@@ -17,7 +17,7 @@ in
     ./fonts.nix
     ./guidance.nix
     ./roam.nix
-    ./roam-mcp.nix
+    (import ./roam-mcp.nix { inherit (packages) node; })
   ];
 
   options.pi-env = {
