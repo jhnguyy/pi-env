@@ -24,6 +24,22 @@ let
     }).config;
   home = homeWith { };
   disabled = home { };
+  cliHistory = {
+    enable = true;
+    installTools = false;
+    tmux.enable = false;
+    atuin.enable = true;
+  };
+  managedHistory = homeWith { programs.atuin.daemon.enable = true; } (
+    cliHistory // { roam.mcp.atuin.enable = true; }
+  );
+  conflictingHistory = homeWith {
+    programs.atuin = {
+      enable = true;
+      daemon.enable = true;
+      settings.daemon.autostart = true;
+    };
+  };
   worker =
     homeWith
       ({ config, ... }: {
@@ -79,15 +95,13 @@ assert lib.any (lib.hasPrefix ".config/pi/skills/") (targets guidance);
 assert rejects (home {
   roam.mcp.atuin.enable = true;
 });
-assert rejects (
-  homeWith {
-    programs.atuin = {
-      enable = true;
-      daemon.enable = true;
-      settings.daemon.autostart = true;
-    };
-  } { roam.mcp.atuin.enable = true; }
-);
+assert (home cliHistory).programs.atuin.settings.daemon.autostart;
+assert !managedHistory.programs.atuin.settings.daemon.autostart;
+assert !(worker.programs.atuin.settings ? daemon.autostart);
+assert rejects (conflictingHistory cliHistory);
+assert rejects (conflictingHistory {
+  roam.mcp.atuin.enable = true;
+});
 assert lib.all
   (
     vault:

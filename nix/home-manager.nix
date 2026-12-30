@@ -14,6 +14,7 @@ let
 in
 {
   imports = [
+    (import ./atuin-integration.nix { inherit (packages) atuin; })
     ./fonts.nix
     ./guidance.nix
     ./roam.nix
@@ -52,19 +53,6 @@ in
       type = lib.types.bool;
       default = true;
       description = "Enable Home Manager tmux and source the pi-env tmux config.";
-    };
-
-    atuin = {
-      enable = lib.mkEnableOption ''
-        local Atuin shell history through the pinned client, including bash
-        commands Pi runs. See docs/atuin.md
-      '';
-      sync.enable = lib.mkEnableOption "automatic encrypted sync of Atuin history to the configured server";
-      capture.enable = lib.mkEnableOption "Atuin terminal output and agent thread capture";
-      mcp.enable = lib.mkEnableOption ''
-        the `atuin` MCP server and its guidance in Pi. MCP results can reach the
-        model provider
-      '';
     };
 
     sshAskpass.enable = lib.mkEnableOption ''
@@ -150,70 +138,6 @@ in
           '';
         };
       })
-
-      {
-        assertions = [
-          {
-            assertion =
-              cfg.atuin.enable
-              || !(cfg.atuin.sync.enable || cfg.atuin.capture.enable || cfg.atuin.mcp.enable);
-            message = "pi-env.atuin.{sync,capture,mcp}.enable require pi-env.atuin.enable.";
-          }
-        ];
-      }
-
-      (lib.mkIf cfg.atuin.enable (
-        let
-          environment = {
-            ATUIN_CONFIG_DIR = "${config.xdg.configHome}/atuin";
-            ATUIN_HOME = "${config.xdg.dataHome}/atuin";
-            PI_CODING_AGENT_DIR = "${config.home.homeDirectory}/.pi/agent";
-          };
-        in
-        {
-          home.file.".pi/agent/extensions/atuin.ts".source =
-            "${packages.atuin}/share/atuin/pi/atuin.ts";
-          home.file.".pi/agent/extensions/pi-env-atuin.js" = lib.mkIf cfg.atuin.mcp.enable {
-            text = ''
-              export default function (pi) {
-                pi.registerMcpServer("atuin", ${
-                  builtins.toJSON {
-                    args = [ "mcp" ];
-                    command = lib.getExe config.programs.atuin.package;
-                    env = environment;
-                  }
-                });
-                pi.on("before_agent_start", (event) => {
-                  event.systemPromptOptions.sections["historical-context"] = ${
-                    builtins.toJSON (builtins.readFile ./atuin-guidance.md)
-                  };
-                });
-              }
-            '';
-          };
-          home.sessionVariables = environment;
-          programs.atuin = {
-            enable = true;
-            package = lib.mkDefault packages.atuin;
-            settings = lib.mapAttrsRecursive (_: lib.mkDefault) (
-              {
-                auto_sync = cfg.atuin.sync.enable;
-                daemon = {
-                  autostart = true;
-                  enabled = true;
-                };
-                output.enabled = cfg.atuin.capture.enable;
-                pty_proxy.enabled = cfg.atuin.capture.enable;
-                threads = {
-                  enabled = cfg.atuin.capture.enable;
-                  capture_tools = cfg.atuin.capture.enable;
-                };
-              }
-              // lib.optionalAttrs cfg.atuin.sync.enable { sync.records = true; }
-            );
-          };
-        }
-      ))
 
       (lib.mkIf cfg.sshAskpass.enable {
         assertions = [
