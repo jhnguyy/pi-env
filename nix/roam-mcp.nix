@@ -11,9 +11,15 @@ let
       ../src/extensions/notes/obsidian-reader.ts
     ];
   };
+  # Roam's file-config.ts namesAlike compares tool prefixes, not the original aliases.
+  toolPrefix =
+    name:
+    lib.concatMapStrings (part: if builtins.isList part then "_" else part) (
+      builtins.split "[^A-Za-z0-9]+" name
+    );
   server = types.submodule {
     options = {
-      command = lib.mkOption { type = types.str; };
+      command = lib.mkOption { type = types.nonEmptyStr; };
       args = lib.mkOption {
         type = types.listOf types.str;
         default = [ ];
@@ -40,6 +46,10 @@ in
   };
 
   config = {
+    assertions = lib.mapAttrsToList (prefix: names: {
+      assertion = builtins.length names == 1;
+      message = "Roam MCP servers ${builtins.toJSON names} share the tool prefix '${prefix}'.";
+    }) (builtins.groupBy toolPrefix (builtins.attrNames cfg.servers));
     pi-env.roam.mcp.servers.notes = lib.mkIf (cfg.obsidian.vault != null) {
       command = lib.getExe node;
       args = [

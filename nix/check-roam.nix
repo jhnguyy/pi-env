@@ -40,6 +40,7 @@ let
       settings.daemon.autostart = true;
     };
   };
+  fixtureVault = "/test/Fixture Vault";
   worker =
     homeWith
       ({ config, ... }: {
@@ -53,7 +54,7 @@ let
       })
       {
         roam.mcp.atuin.enable = true;
-        roam.mcp.obsidian.vault = "/test/My Vault";
+        roam.mcp.obsidian.vault = fixtureVault;
       };
   guidance = home {
     guidance.roam.enable = true;
@@ -115,9 +116,25 @@ assert lib.all
     "${pkgs.hello}/vault"
   ];
 assert rejects (home {
-  roam.mcp.obsidian.vault = "/test/notes";
+  roam.mcp.obsidian.vault = fixtureVault;
   roam.mcp.servers.notes.command = "competing-provider";
 });
+assert rejects (home {
+  roam.mcp.servers.empty.command = " \t";
+});
+assert rejects (home {
+  roam.mcp.servers = {
+    vault--read.command = "one";
+    vault_read.command = "two";
+  };
+});
+assert
+  !(rejects (home {
+    roam.mcp.servers = {
+      vault-read.command = "one";
+      Vault_read.command = "two";
+    };
+  }));
 assert builtins.elem ".config/pi/mcp.json" (targets worker);
 assert builtins.elem plugin (targets theme);
 assert !(builtins.elem defaultPackage theme.home.packages);
@@ -141,12 +158,14 @@ pkgs.runCommandLocal "check-roam" { } ''
   mcp=${worker.home-files}/.config/pi/mcp.json
   ${pkgs.bash}/bin/bash ${./check-roam-atuin.sh} "$mcp" ${pkgs.jq}/bin/jq
   jq=${pkgs.jq}/bin/jq
-  "$jq" -e '.mcpServers.notes.args[1] == "/test/My Vault"' "$mcp"
-  mkdir "$HOME/My Vault"
-  echo 'Local note' > "$HOME/My Vault/demo.md"
-  node=$("$jq" -er '.mcpServers.notes.command' "$mcp")
-  entry=$("$jq" -er '.mcpServers.notes.args[0]' "$mcp")
-  "$node" "$entry" "$HOME/My Vault" <<'EOF' | "$jq" -es 'any(.[]; .id == 2 and (.result.content[0].text | fromjson | .content == "Local note\n"))'
+  # Run the generated argument vector, relocating only the vault into the disposable home.
+  "$jq" -e --raw-output0 --arg vault ${lib.escapeShellArg fixtureVault} --arg home "$HOME" '
+    .mcpServers.notes | select(.args[-1] == $vault) | .args[-1] |= ($home + .) | .command, .args[]
+  ' "$mcp" > notes.argv
+  mapfile -d "" -t notes < notes.argv
+  mkdir -p "''${notes[-1]}"
+  echo 'Local note' > "''${notes[-1]}/demo.md"
+  "''${notes[@]}" <<'EOF' | "$jq" -es 'any(.[]; .id == 2 and (.result.content[0].text | fromjson | .content == "Local note\n"))'
   {"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-03-26","capabilities":{},"clientInfo":{"name":"probe","version":"1"}}}
   {"jsonrpc":"2.0","method":"notifications/initialized"}
   {"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"read","arguments":{"path":"demo.md"}}}
