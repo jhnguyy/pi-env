@@ -8,11 +8,11 @@ let
   '';
   # Node's complete notice includes its bundled third-party notices; the generic
   # MIT text or the Nix package's license identifier is not a substitute.
-  nodeNotice = pkgs.runCommand "node-notice-${packages.node.version}" {
+  nodeNotice = pkgs.runCommand "node-notice-${packages.runtimeNode.version}" {
     nativeBuildInputs = [ pkgs.gnutar pkgs.xz ];
   } ''
     mkdir -p "$out/usr/share/licenses/nodejs"
-    tar -xOf ${packages.node.src} node-v${packages.node.version}/LICENSE \
+    tar -xOf ${packages.runtimeNode.src} node-v${packages.runtimeNode.version}/LICENSE \
       > "$out/usr/share/licenses/nodejs/LICENSE"
   '';
   root = name: tools: extra: pkgs.buildEnv {
