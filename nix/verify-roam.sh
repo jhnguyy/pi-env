@@ -1,8 +1,11 @@
-# Named servers discover shared plugins; --dir would bypass the link under test.
+# Named servers discover shared plugins; --dir would bypass the links under test.
 root=$(mktemp -d /tmp/pi-env.XXXXXXXX)
+root=$(realpath "$root")
+running=no
+generation=
 roam() {
   env -i HOME="$root" XDG_CONFIG_HOME="$root/.xdg" TMPDIR="$root/tmp" PATH="$PATH" \
-    "$profile/bin/pi-roam" "$@"
+    "$generation/home-path/bin/pi-roam" "$@"
 }
 
 cleanup() {
@@ -12,17 +15,26 @@ cleanup() {
   fi
   rm -rf "$root"
 }
-
-running=no
 trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
 cd "$root"
 mkdir tmp
-roam paths --json | jq -e --arg root "$root/" \
-  '(.config | startswith($root)) and all(.. | strings; startswith($root))' >/dev/null
+
+switchFiles() {
+  env -i HOME="$root" TMPDIR="$root/tmp" PATH="$PATH" \
+    ${generation:+"oldGenPath=$generation"} newGenPath="$1" "$2"
+  generation=$1
+}
+
+links() {
+  find . -type l -printf '%p -> %l\0' | sort -z
+}
 
 probe() {
   echo "Checking Roam $1"
   running=yes
+  # Startup output can contain a sign-in link.
   roam start --host 127.0.0.1 --port 0 >/dev/null 2>&1
   roam plugin list --json | jq -e --argjson expected "$2" \
     '[.plugins[] | select(.name == "jnguy.gruvbox") | .state] == $expected' >/dev/null
@@ -30,10 +42,18 @@ probe() {
   running=no
 }
 
-probe 'before linking Gruvbox' '[]'
-mkdir -p "$(dirname "$plugin")"
-ln -s "$files/$plugin" "$plugin"
-probe 'with Gruvbox' '["loaded"]'
-unlink "$plugin"
-probe 'after removing Gruvbox' '[]'
-echo 'Roam startup, plugin discovery and removal passed.'
+switchFiles "$base" "$restoreFiles"
+roam paths --json | jq -e --arg root "$root/" \
+  '(.config | startswith($root)) and all(.. | strings; startswith($root))' >/dev/null
+probe 'before enabling the workbench' '[]'
+links >tmp/before
+switchFiles "$enabled" "$installFiles"
+test -s .config/pi/AGENTS.md
+test -s .config/pi/skills/review/SKILL.md
+jq -e '.mcpServers | keys == ["atuin", "notes"]' .config/pi/mcp.json >/dev/null
+probe 'with the workbench' '["loaded"]'
+switchFiles "$base" "$restoreFiles"
+links >tmp/after
+cmp tmp/before tmp/after
+probe 'after restoring the previous files' '[]'
+echo 'Roam startup, Home Manager file activation and rollback passed.'

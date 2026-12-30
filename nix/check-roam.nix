@@ -41,17 +41,18 @@ let
     };
   };
   fixtureVault = "/test/Fixture Vault";
+  useXdg = { config, ... }: { xdg.configHome = "${config.home.homeDirectory}/.xdg"; };
   worker =
     homeWith
-      ({ config, ... }: {
-        xdg.configHome = "${config.home.homeDirectory}/.xdg";
+      {
+        imports = [ useXdg ];
         programs.atuin.enable = true;
         home.sessionVariables = {
           ATUIN_CONFIG_DIR = "/test/atuin";
           ATUIN_DAEMON__SOCKET_PATH = "/test/atuin.sock";
           OTHER = "not exported";
         };
-      })
+      }
       {
         roam.mcp.atuin.enable = true;
         roam.mcp.obsidian.vault = fixtureVault;
@@ -60,8 +61,8 @@ let
     guidance.roam.enable = true;
     guidance.extraInstructions = "Test local policy.";
   };
-  runtime = home { roam.enable = true; };
-  theme = homeWith ({ config, ... }: { xdg.configHome = "${config.home.homeDirectory}/.xdg"; }) {
+  runtime = homeWith useXdg { roam.enable = true; };
+  theme = homeWith useXdg {
     roam.gruvbox.enable = true;
   };
   plugin =
@@ -71,17 +72,46 @@ let
     roam.enable = true;
     roam.package = supplied;
   };
+  workbench =
+    homeWith
+      {
+        imports = [ useXdg ];
+        programs.atuin.enable = true;
+      }
+      {
+        roam.enable = true;
+        roam.gruvbox.enable = true;
+        roam.mcp.atuin.enable = true;
+        roam.mcp.obsidian.vault = fixtureVault;
+        guidance.roam.enable = true;
+      };
+  # Only the legacy file steps use the disposable HOME. Never switch the caller's Nix profile.
+  linkFiles =
+    cfg:
+    assert cfg.home.fileActivator == "legacy";
+    pkgs.writeShellScript "link-roam-files" ''
+      set -eo pipefail
+      ${cfg.lib.bash.initHomeManagerLib}
+      export VERBOSE_ARG=""
+      ${cfg.home.activation.checkLinkTargets.data}
+      ${cfg.home.activation.linkGeneration.data}
+    '';
   verify = pkgs.writeShellApplication {
     name = "verify-roam";
     runtimeInputs = [
+      pkgs.bash
       pkgs.coreutils
+      pkgs.diffutils
+      pkgs.findutils
+      pkgs.gettext
       pkgs.jq
     ];
     inheritPath = false;
     runtimeEnv = {
-      profile = runtime.home.path;
-      files = theme.home-files;
-      inherit plugin;
+      base = runtime.home.activationPackage;
+      enabled = workbench.home.activationPackage;
+      installFiles = linkFiles workbench;
+      restoreFiles = linkFiles runtime;
     };
     text = builtins.readFile ./verify-roam.sh;
   };
@@ -91,6 +121,7 @@ in
 # Check independent opt-ins even on platforms we cannot build here.
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets disabled));
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
+assert !(builtins.elem plugin (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
 assert lib.any (lib.hasPrefix ".config/pi/skills/") (targets guidance);
 assert rejects (home {

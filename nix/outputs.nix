@@ -59,7 +59,7 @@ in
     };
     verify-roam = {
       type = "app";
-      meta.description = "Check Roam startup and plugin discovery in a temporary home";
+      meta.description = "Check Roam startup and Home Manager file rollback in a temporary home";
       program = "${self.checks.${pkgs.stdenv.hostPlatform.system}.roam}/bin/verify-roam";
     };
     verify-install = {
