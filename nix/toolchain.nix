@@ -74,8 +74,9 @@ let
       ];
       # Images use Nub, not npm/corepack. Keep the regular Node profile for
       # existing development shells and upstream Nix package builds.
+      runtimeNode = builtins.getAttr "nodejs-slim_${builtins.head nodeMatch}" pkgs;
       runtimeToolsPackages = [
-        (builtins.getAttr "nodejs-slim_${builtins.head nodeMatch}" pkgs)
+        runtimeNode
       ] ++ pkgs.lib.remove node basePackages ++ [
         # Native qualification and the deployed workbench both use tmux.
         tmux
@@ -119,7 +120,7 @@ let
       runtimeTools = package "pi-env-runtime-tools" runtimeToolsPackages;
     in
     {
-      inherit atuin node tmux toolchainPackages runtimeTools;
+      inherit atuin node tmux toolchainPackages runtimeNode runtimeTools;
       hunk = hunkPackage;
       pi = piPackage;
       buildTools = package "pi-env-build-tools" buildToolsPackages;
