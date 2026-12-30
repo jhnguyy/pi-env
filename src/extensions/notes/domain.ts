@@ -1,5 +1,3 @@
-import * as Data from "effect/Data";
-
 export const MAX_NOTE_BYTES = 1_048_576;
 export const MAX_NOTE_COUNT = 10_000;
 export const MAX_SEARCH_QUERY_LENGTH = 1_000;
@@ -96,11 +94,23 @@ export type NotesProviderErrorCode =
   | "unreadable-item"
   | "io";
 
-export class NotesProviderError extends Data.TaggedError("NotesProviderError")<{
+interface NotesProviderFailure {
   readonly code: NotesProviderErrorCode;
   readonly message: string;
   readonly cause?: unknown;
-}> {}
+}
+
+// The standalone reader loads this contract without an Effect or Pi runtime.
+export class NotesProviderError extends Error {
+  readonly _tag = "NotesProviderError";
+  readonly code: NotesProviderErrorCode;
+
+  constructor(failure: NotesProviderFailure) {
+    super(failure.message, failure);
+    this.name = this._tag;
+    this.code = failure.code;
+  }
+}
 
 /** Match by tag: separately bundled entry points each carry their own error class. */
 export function isNotesProviderError(
