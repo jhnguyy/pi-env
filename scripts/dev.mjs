@@ -35,7 +35,7 @@ async function verify(args) {
   const additional = checksOnly ? [] : additionalVerificationCommands(change.files);
   if (additional.length) {
     console.log(
-      `Setup and fixture coverage to consider (not run by verify):\n${additional.map((command) => `  ${command}`).join("\n")}`,
+      `Additional checks to consider (not run by verify):\n${additional.map((command) => `  ${command}`).join("\n")}`,
     );
   }
   if (list) {
