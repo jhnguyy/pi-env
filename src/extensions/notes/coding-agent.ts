@@ -5,7 +5,7 @@ import {
   truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import * as Contract from "./contract";
-import type * as Domain from "./domain";
+import type * as Domain from "../../packages/notes/domain";
 
 export function createCodingAgentNotesContract(
   source: Domain.NotesProvider | (() => Domain.NotesProvider),

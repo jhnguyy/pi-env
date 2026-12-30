@@ -11,7 +11,7 @@ import { resolveNotesProvider } from "./provider-registry";
 import * as AgentTools from "../../packages/pi/tool-adapter/agent-tools";
 import * as RegisterContractTool from "../../packages/pi/tool-adapter/register-contract-tool";
 
-export { NotesProviderError } from "./domain";
+export { NotesProviderError } from "../../packages/notes/domain";
 export { NotesProviderEvent } from "./provider-events";
 export type { NotesProviderRegistration } from "./provider-events";
 export { registerNotesProvider } from "./provider-registry";
@@ -28,7 +28,7 @@ export type {
   NotesProviderErrorCode,
   NotesSearchRequest,
   NotesWriteRequest,
-} from "./domain";
+} from "../../packages/notes/domain";
 
 export default function (pi: ExtensionAPI): void {
   let unregisterExternal: (() => void) | undefined;

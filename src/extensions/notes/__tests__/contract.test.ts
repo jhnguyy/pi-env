@@ -8,7 +8,7 @@ import {
   MAX_NOTE_BYTES,
   type NoteSearchResult,
   type NotesProvider,
-} from "../domain";
+} from "../../../packages/notes/domain";
 import { vaultFixture } from "./vault-fixture";
 import * as CodingAgent from "../coding-agent";
 

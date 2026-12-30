@@ -31,8 +31,9 @@ Use `pi config` to select package resources. Use `/skill:dependency-update` to a
 
 ## Source layout
 
-- [`src/extensions/`](src/extensions/) contains Pi-loadable entry points and extension-local code.
-- [`src/packages/`](src/packages/) contains named source modules. Modules under `src/packages/pi/` integrate with Pi but are not themselves extensions.
+- [`src/extensions/`](src/extensions/) contains Pi CLI extensions and extension-local code.
+- [`src/roam/`](src/roam/) contains Pi Roam plugins and servers.
+- [`src/packages/`](src/packages/) contains source modules, including the [Notes reader](src/packages/notes/) shared by both hosts. Modules under `src/packages/pi/` integrate with Pi but are not themselves extensions.
 - [`skills/`](skills/) and [`themes/`](themes/) are package resources. [`setup/`](setup/) and [`nix/`](nix/) assemble the workbench; [`scripts/`](scripts/) builds and verifies it.
 
 ## Documentation
