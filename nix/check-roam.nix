@@ -26,14 +26,15 @@ let
   disabled = home { };
   worker =
     homeWith
-      {
+      ({ config, ... }: {
+        xdg.configHome = "${config.home.homeDirectory}/.xdg";
         programs.atuin.enable = true;
         home.sessionVariables = {
           ATUIN_CONFIG_DIR = "/test/atuin";
           ATUIN_DAEMON__SOCKET_PATH = "/test/atuin.sock";
           OTHER = "not exported";
         };
-      }
+      })
       {
         roam.mcp.atuin.enable = true;
         roam.mcp.obsidian.vault = "/test/My Vault";
@@ -53,6 +54,21 @@ let
     roam.enable = true;
     roam.package = supplied;
   };
+  verify = pkgs.writeShellApplication {
+    name = "verify-roam";
+    runtimeInputs = [
+      pkgs.coreutils
+      pkgs.jq
+    ];
+    inheritPath = false;
+    runtimeEnv = {
+      profile = runtime.home.path;
+      files = theme.home-files;
+      inherit plugin;
+    };
+    text = builtins.readFile ./verify-roam.sh;
+  };
+  rejects = cfg: !(builtins.tryEval cfg.home-files.drvPath).success;
   targets = config: map (file: file.target) (builtins.attrValues config.home.file);
 in
 # Check independent opt-ins even on platforms we cannot build here.
@@ -60,7 +76,35 @@ assert !(lib.any (lib.hasPrefix ".config/pi/") (targets disabled));
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
 assert lib.any (lib.hasPrefix ".config/pi/skills/") (targets guidance);
-assert !(builtins.tryEval (home { roam.mcp.atuin.enable = true; }).home-files.drvPath).success;
+assert rejects (home {
+  roam.mcp.atuin.enable = true;
+});
+assert rejects (
+  homeWith {
+    programs.atuin = {
+      enable = true;
+      daemon.enable = true;
+      settings.daemon.autostart = true;
+    };
+  } { roam.mcp.atuin.enable = true; }
+);
+assert lib.all
+  (
+    vault:
+    rejects (home {
+      roam.mcp.obsidian.vault = vault;
+    })
+  )
+  [
+    "relative"
+    "/"
+    "${pkgs.hello}/vault"
+  ];
+assert rejects (home {
+  roam.mcp.obsidian.vault = "/test/notes";
+  roam.mcp.servers.notes.command = "competing-provider";
+});
+assert builtins.elem ".config/pi/mcp.json" (targets worker);
 assert builtins.elem plugin (targets theme);
 assert !(builtins.elem defaultPackage theme.home.packages);
 assert !(builtins.elem defaultPackage worker.home.packages);
@@ -103,5 +147,5 @@ pkgs.runCommandLocal "check-roam" { } ''
   diff -r ${../skills} "$pi/skills"
   # The review skill links to its sibling. Directory links must preserve that traversal.
   test -s "$pi/skills/review/../testing-practices/SKILL.md"
-  touch "$out"
+  ln -s ${verify} "$out"
 ''
