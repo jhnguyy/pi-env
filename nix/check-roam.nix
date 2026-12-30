@@ -6,12 +6,13 @@
 }:
 let
   inherit (pkgs) lib;
-  home =
-    options:
+  homeWith =
+    extra: options:
     (homeManagerConfiguration {
       inherit pkgs;
       modules = [
         module
+        extra
         {
           home.username = "test";
           home.homeDirectory = if pkgs.stdenv.hostPlatform.isDarwin then "/Users/test" else "/home/test";
@@ -21,7 +22,16 @@ let
         }
       ];
     }).config;
+  home = homeWith { };
   disabled = home { };
+  history = homeWith {
+    programs.atuin.enable = true;
+    home.sessionVariables = {
+      ATUIN_CONFIG_DIR = "/test/atuin";
+      ATUIN_DAEMON__SOCKET_PATH = "/test/atuin.sock";
+      OTHER = "not exported";
+    };
+  } { roam.mcp.atuin.enable = true; };
   guidance = home {
     guidance.roam.enable = true;
     guidance.extraInstructions = "Test local policy.";
@@ -39,6 +49,8 @@ assert !(lib.any (lib.hasPrefix ".config/pi/") (targets disabled));
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
 assert lib.any (lib.hasPrefix ".config/pi/skills/") (targets guidance);
+assert !(builtins.tryEval (home { roam.mcp.atuin.enable = true; }).home-files.drvPath).success;
+assert !(builtins.elem defaultPackage history.home.packages);
 assert !(builtins.elem defaultPackage disabled.home.packages);
 assert !(builtins.elem defaultPackage guidance.home.packages);
 assert builtins.elem defaultPackage runtime.home.packages;
@@ -53,6 +65,8 @@ pkgs.runCommandLocal "check-roam" { } ''
   }" \
     '.config == ($config + "/pi/server/default")' paths.json
   test "$(${custom.home.path}/bin/pi-roam)" = host-provided
+
+  ${pkgs.bash}/bin/bash ${./check-roam-atuin.sh} ${history.home-files}/.config/pi/mcp.json ${pkgs.jq}/bin/jq
 
   pi=${guidance.home-files}/.config/pi
   grep -Fxq 'Test local policy.' "$pi/AGENTS.md"

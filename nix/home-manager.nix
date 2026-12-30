@@ -17,6 +17,7 @@ in
     ./fonts.nix
     ./guidance.nix
     ./roam.nix
+    ./roam-mcp.nix
   ];
 
   options.pi-env = {
