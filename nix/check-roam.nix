@@ -40,6 +40,8 @@ let
       settings.daemon.autostart = true;
     };
   };
+  withHostFile = file: homeWith { home.file.".config/pi/mcp.json" = file; };
+  bridge.roam.mcp.servers.notes.command = "host-notes";
   fixtureVault = "/test/Fixture Vault";
   worker =
     homeWith
@@ -119,6 +121,10 @@ assert rejects (home {
   roam.mcp.obsidian.vault = fixtureVault;
   roam.mcp.servers.notes.command = "competing-provider";
 });
+assert !(rejects (withHostFile { text = "{}"; } { }));
+assert !(rejects (home bridge));
+assert rejects (withHostFile { text = "{}"; } bridge);
+assert rejects (withHostFile { source = pkgs.writeText "mcp.json" "{}"; } bridge);
 assert rejects (home {
   roam.mcp.servers.empty.command = " \t";
 });
