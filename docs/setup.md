@@ -36,6 +36,8 @@ Declare additional stdio servers under `pi-env.roam.mcp.servers` instead of writ
 
 Run `nix run .#verify-roam` to test startup and Home Manager file activation and rollback in a temporary home, without switching your profile. After activation, `pi-roam paths` shows server directories. Linux servers follow `XDG_CONFIG_HOME`; worker files stay under `~/.config/pi/`.
 
+If your host already provides Roam, pass its executable to `nix run .#verify-roam -- "$(command -v pi-roam)"`. The check turns Gruvbox off, restarts Roam and turns it back on in the temporary home. Hosts that manage their own service can use `packages.<system>.pi-roam` and `packages.<system>.roam-gruvbox` directly.
+
 ## Runtime integration
 
 `PI_CODING_AGENT_DIR` selects user state; `PI_AGENT_DIR` is a legacy alias. Conflicting selections are rejected. See [directory resolution](../setup/agent-dir.sh).
