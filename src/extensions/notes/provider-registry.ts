@@ -1,4 +1,4 @@
-import { NotesProviderError, type NotesProvider } from "./domain";
+import { NotesProviderError, type NotesProvider } from "../../packages/notes/domain";
 
 const REGISTRY_KEY = Symbol.for("@pi-env/notes-providers");
 

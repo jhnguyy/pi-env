@@ -21,6 +21,25 @@ module.exports = {
       from: {},
       to: { circular: true },
     },
+    {
+      name: "no-extension-imports-from-packages-or-roam",
+      severity: "error",
+      from: { path: "^src/(packages|roam)/" },
+      to: { path: `^${extensionRoot}/` },
+    },
+    {
+      name: "no-roam-imports-from-packages-or-extensions",
+      severity: "error",
+      from: { path: "^src/(packages|extensions)/" },
+      to: { path: "^src/roam/" },
+    },
+    {
+      name: "standalone-notes",
+      severity: "error",
+      comment: "Roam runs the Notes server and reader with Node alone, outside the checkout.",
+      from: { path: "^src/(packages|roam)/notes/" },
+      to: { pathNot: "^src/(packages|roam)/notes/", dependencyTypesNot: ["core"] },
+    },
     ...extensionNames.map((name) => ({
       name: `${name}-no-cross-extension-imports`,
       severity: "error",
@@ -30,11 +49,12 @@ module.exports = {
     })),
   ],
   options: {
+    // Keep imports of built entry points (including the Pi SDK) visible without scanning bundles.
     doNotFollow: {
-      path: "node_modules",
+      path: "node_modules|(^|/)dist/",
     },
     exclude: {
-      path: "(^|/)dist/|(^|/)__tests__/",
+      path: "(^|/)__tests__/",
     },
     tsPreCompilationDeps: true,
     combinedDependencies: true,

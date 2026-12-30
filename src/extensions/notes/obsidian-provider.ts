@@ -20,7 +20,7 @@ import {
   type NotesMutationResult,
   type NotesProvider,
   type NotesWriteRequest,
-} from "./domain";
+} from "../../packages/notes/domain";
 import {
   ObsidianReader,
   assertCanonicalNote,
@@ -36,7 +36,7 @@ import {
   type NormalizedNotePath,
   type ObsidianReaderOptions,
   type ResolvedNote,
-} from "./obsidian-reader";
+} from "../../packages/notes/obsidian-reader";
 
 type MutationOperation = "create" | "replace" | "delete";
 

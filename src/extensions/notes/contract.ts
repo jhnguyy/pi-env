@@ -43,7 +43,7 @@ import {
   type NotesListResult,
   type NotesMutationResult,
   type NotesProvider,
-} from "./domain";
+} from "../../packages/notes/domain";
 
 const MAX_COLLECTION_DOCUMENTS_PER_READ = 32;
 const MAX_PROVIDER_LIST_PAGES = 100;
@@ -140,7 +140,7 @@ export interface NotesToolDetails {
   readonly truncated?: boolean;
 }
 
-export type { NotesProvider } from "./domain";
+export type { NotesProvider } from "../../packages/notes/domain";
 
 export interface NotesContractOptions {
   readonly now?: () => Date;
