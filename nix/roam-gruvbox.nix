@@ -10,9 +10,14 @@ let
   openmono = callPackage ./openmono.nix { };
   light = (lib.importJSON ../themes/gruvbox-light.json).vars;
   dark = (lib.importJSON ../themes/gruvbox-dark.json).vars;
-  colors = lib.mapAttrsToList (
-    name: value: "--gruvbox-${name}: light-dark(${value}, ${dark.${name}});"
-  ) (builtins.intersectAttrs dark light);
+  # The palettes have different accent keys. Only colors the stylesheet uses need both variants.
+  colors = lib.pipe (builtins.readFile (src + "/gruvbox.css")) [
+    (builtins.split "var\\([[:space:]]*--gruvbox-([A-Za-z0-9_-]+)")
+    (builtins.filter builtins.isList)
+    (map builtins.head)
+    lib.unique
+    (map (name: "--gruvbox-${name}: light-dark(${light.${name}}, ${dark.${name}});"))
+  ];
   package = {
     inherit (manifest) version description;
     name = "jnguy-roam-gruvbox";
