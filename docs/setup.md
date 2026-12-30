@@ -34,7 +34,7 @@ Import `pi-env.homeManagerModules.default`. Neither the [server](../nix/roam.nix
 
 Declare additional stdio servers under `pi-env.roam.mcp.servers` instead of writing `~/.config/pi/mcp.json` separately. The configuration enters the Nix store; keep secrets out.
 
-Run `nix run .#verify-roam` before activation to test in a temporary home. After activation, `pi-roam paths` shows server directories. Linux servers follow `XDG_CONFIG_HOME`; worker files stay under `~/.config/pi/`.
+Run `nix run .#verify-roam` to test startup and Home Manager file activation and rollback in a temporary home, without switching your profile. After activation, `pi-roam paths` shows server directories. Linux servers follow `XDG_CONFIG_HOME`; worker files stay under `~/.config/pi/`.
 
 ## Runtime integration
 
