@@ -3,8 +3,6 @@
 let
   inherit (lib) types;
   cfg = config.pi-env.roam.mcp;
-  atuin = config.programs.atuin;
-  vars = config.home.sessionVariables;
   reader = lib.fileset.toSource {
     root = ../.;
     fileset = lib.fileset.unions [
@@ -29,7 +27,6 @@ let
 in
 {
   options.pi-env.roam.mcp = {
-    atuin.enable = lib.mkEnableOption "local Atuin history tools for Roam workers";
     obsidian.vault = lib.mkOption {
       type = types.nullOr (types.addCheck types.externalPath (path: path != "/"));
       default = null;
@@ -43,30 +40,6 @@ in
   };
 
   config = {
-    assertions = lib.optionals cfg.atuin.enable [
-      {
-        assertion = atuin.enable;
-        message = "pi-env.roam.mcp.atuin.enable requires programs.atuin.enable on the worker.";
-      }
-      {
-        assertion = !(atuin.daemon.enable && (atuin.settings.daemon.autostart or false));
-        message = "Disable Atuin daemon autostart when Home Manager owns the daemon.";
-      }
-    ];
-    pi-env.roam.mcp.servers.atuin = lib.mkIf cfg.atuin.enable {
-      command = lib.getExe atuin.package;
-      args = [ "mcp" ];
-      env = {
-        ATUIN_CONFIG_DIR = vars.ATUIN_CONFIG_DIR or "${config.xdg.configHome}/atuin";
-      }
-      // lib.filterAttrs (
-        name: _:
-        builtins.elem name [
-          "ATUIN_HOME"
-          "ATUIN_DAEMON__SOCKET_PATH"
-        ]
-      ) vars;
-    };
     pi-env.roam.mcp.servers.notes = lib.mkIf (cfg.obsidian.vault != null) {
       command = lib.getExe node;
       args = [

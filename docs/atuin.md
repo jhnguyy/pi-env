@@ -43,9 +43,7 @@ not `atuin config set`.
 Disabling the option removes the integration but not data already captured under
 `ATUIN_HOME`.
 
-The module assumes Pi's default agent directory. If using Home Manager's daemon
-service instead of autostart, disable `settings.daemon.autostart` and pass the
-same `ATUIN_*` environment to that service.
+The Pi CLI integration uses Pi's default agent directory. If Home Manager runs the daemon, give the service the same `ATUIN_*` paths as the client.
 
 ### Pi Roam workers
 
