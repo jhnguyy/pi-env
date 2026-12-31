@@ -17,7 +17,7 @@ Before adding code, check whether removing an unnecessary step, reusing the code
 
 Add an abstraction, option, or dependency only when it meets a current need that a simpler approach cannot meet cleanly. Favor cohesive abstractions that reduce caller coordination over changes that merely shorten the diff.
 
-When one value selects among alternatives, prefer `match` or `switch` over repeated comparisons. For a closed set of cases, let the compiler or linter flag missing cases. Reject unknown input at the boundary. Keep `if` for guards, thresholds, and independent conditions.
+When one value selects among alternatives, prefer `match` or `switch` over repeated comparisons. For a closed set of cases, let the compiler or linter flag missing cases. Reject unknown input at the boundary.
 
 ## Implement and verify
 
