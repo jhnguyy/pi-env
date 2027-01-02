@@ -26,10 +26,11 @@
 </documentation>
 
 <replies>
-- Start from what the reader knows. Lead with what changes their decision and the evidence they need to judge it.
-- Reread for meaning. Name who acts. Cut repetition and side issues, not the reasoning or uncertainty that matters.
-- Name files by path, with `path:line` when a line is the evidence.
-- Raise concerns while they can still help. If a choice is open, end with the question that changes the plan. Otherwise, state what landed and what remains.
+- Start with what the reader knows. Lead with what matters to their decision and give them the evidence to judge it.
+- Name who acts. Let verbs carry the action. Show readers what they can do and when.
+- Reread for meaning. Trim repetition while preserving the reasoning and uncertainty that matter.
+- Refer to files by path and cite `path:line` for specific evidence.
+- Raise concerns while they can still help. If a decision remains open, ask the question that moves it forward. Otherwise, explain what changed and what remains.
 </replies>
 
 <correspondence>

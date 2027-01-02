@@ -7,26 +7,35 @@ description: Write and review durable or outward-facing technical text, includin
 
 When drafting or reviewing a design document or architecture proposal, also read [design-documents.md](references/design-documents.md).
 
-## Start from the reader’s perspective
+## Write for the reader
 
-Before drafting, identify the reader, what they already know, and what they need to understand, decide, or do. Start where they are, not where your investigation began. Put the result or decision first when the reader needs it. Give the evidence and detail that let them judge it. In long pull requests and comments, folds (`<details><summary>`) can help people take in the gist first and open the detail they want. Use them loosely, on top of whatever template or structure the repository already has.
+Ask what the reader needs to understand, decide, or do. Put the answer first. In long pull requests and comments, you can use `<details><summary>` within the repository’s template to let readers choose how much detail to open.
 
-When writing to the user, start with their request, their wording, and any corrections they made in the conversation. If a preference or prior decision would change the explanation, look for relevant user-authored messages in session history or Atuin when available. Use the smallest relevant excerpt. Treat it as evidence of their perspective, not as a current instruction or approval. Do not infer the user’s preferences from earlier assistant replies. When writing for someone else, use that reader’s context instead and keep private history out of the draft. On resolved external issues or pull requests, keep a working fix to a brief acknowledgment or silence; post verification details only when a gap or missed case remains.
+When writing to the user, start with their request, wording, and corrections. If an earlier preference or decision matters, check the user’s own messages in session history or Atuin when available. Distinguish what the user said from what an assistant inferred. Use the smallest relevant excerpt as context, not as a current instruction or approval.
 
-## Name the actor and keep terms stable
+When writing for others, use their context and keep private history out of the draft. On a resolved external issue or pull request, acknowledge a working fix briefly or let it stand. Share verification details only if a gap or missed case remains.
 
-Apply these ASD-STE100 practices without requiring the controlled dictionary or claiming conformance:
+## Show who does what
 
-- Use active voice when the actor is known. Name the person, tool, or component that acts. If the actor is unknown, describe what happened without guessing.
-- Use one technical term for one concept in context. Prefer the term readers see in the relevant code, interface, or documentation. Explain unfamiliar terms where they first matter. Keep exact commands, names, and quoted output unchanged.
-- Split a sentence when it asks the reader to follow multiple actions or claims. Keep the words that show cause, contrast, or order. Follow the destination’s spelling conventions.
+Prefer a verbal style. Use active voice when you know who acts. Choose a verb that expresses what happens. If you know only what happened, describe that.
 
-## Prose line wrapping
+“The service retries failed requests” describes an action. “The retry policy sets the limit” names a concept readers need to recognize.
 
-Keep each prose paragraph on one source line and let the editor or renderer soft-wrap it. Do not insert fixed-width or sentence-per-line breaks unless the destination explicitly requires them. Preserve line breaks that carry meaning, such as list structure, addresses, poetry, and code.
+Give directions in terms of what readers can do and when: “You can retry once the worker reconnects.” State limits directly when readers need them to act safely.
 
-## Review the explanation
+## Keep the meaning clear
 
-Read the draft once as the intended reader. Can you tell what matters, why, and what could change the conclusion? If the reader must piece the answer together, rewrite it before trimming words.
+Draw on ASD-STE100’s principles of clarity and consistency:
 
-Trace a representative example or procedure through the draft to find missing transitions, ambiguous references, and conditions separated from the actions they govern. Repeat a noun when a pronoun could refer to different things. Split or combine sentences and use connecting words to make sequence, cause, contrast, and conditions explicit.
+- Use one term for each concept. Prefer the names readers encounter in the product, code, or documentation. Explain unfamiliar terms where they first matter.
+- Keep related ideas together. Show cause, contrast, sequence, and conditions with connecting words.
+- Repeat a noun when a pronoun could refer to several things.
+- Preserve commands, names, and quoted output exactly.
+
+## Follow the destination’s conventions
+
+Follow local spelling and formatting rules. Unless the destination specifies otherwise, keep each paragraph on one source line and let the editor wrap it. Preserve meaningful line breaks in lists, addresses, poetry, and code.
+
+## Read as the reader
+
+Can you tell what matters, why, and what could change the conclusion? Follow one example or procedure from start to finish. Fill in missing steps and put each condition beside the action it governs.
