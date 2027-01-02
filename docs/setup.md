@@ -22,7 +22,9 @@ After updating guidance, rerun setup, then start a new Pi session or use `/reloa
 
 See the [core prompt](../setup/templates/SYSTEM.md), [shared system instructions](../setup/templates/APPEND_SYSTEM.md), [root communication guidance](../setup/templates/APPEND_SYSTEM_ROOT.md), [guidance installation](../setup/pi-config.mjs), and [managed-block preservation rules](../setup/managed-block.mjs).
 
-To apply the same guidance and skills globally in Claude Code, Antigravity CLI (`agy`), or Pi Roam, enable `pi-env.guidance.{claude,agy,roam}.enable` through [the Home Manager guidance module](../nix/guidance.nix). Set `pi-env.guidance.extraInstructions` to add local policy to those targets without changing the shared templates. This text enters the Nix store; never include secrets.
+To apply the same guidance and skills globally in Claude Code, Antigravity CLI (`agy`), standalone Pi CLI, or Pi Roam, enable `pi-env.guidance.{claude,agy,pi,roam}.enable` through [the Home Manager guidance module](../nix/guidance.nix). Use `pi-env.guidance.extraInstructions` for local policy and `pi-env.guidance.extraSkills.<name>` for a directory containing `SKILL.md`. Both enter the Nix store; keep secrets out.
+
+For Pi CLI, choose one owner. Use `pi-env.guidance.pi.enable` with the default `~/.pi/agent` directory and stock Pi to pin instructions and skills without registering the checkout. If you run setup for the full pi-env package, leave this option off so Pi loads the prompts and skills once.
 
 ## Pi Roam with Home Manager
 
