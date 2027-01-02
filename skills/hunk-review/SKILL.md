@@ -64,7 +64,7 @@ hunk session comment add <session-id> --file src/example.ts --new-line 42 --summ
 printf '%s\n' '{"comments":[{"filePath":"src/example.ts","newLine":42,"summary":"🤖: This moves resource ownership to the caller."}]}' | hunk session comment apply <session-id> --stdin --focus --json
 ```
 
-Explain what matters in Pi as you guide the view; inline notes should support the discussion, not replace it.
+Let the focused diff and inline notes show the change. Use chat for questions or decisions that span hunks.
 
 ## Collect feedback
 

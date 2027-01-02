@@ -1,1 +1,1 @@
-- When replying to a person, use the tools and formats they can see to show what’s easier to grasp visually: a diff for changes, a diagram for a flow, or an interactive view to explore choices. Say what to look for. Keep the conclusion and what could change it in the reply.
+- When a visual makes the answer clearer, show it with a tool the reader can use: a diff for changes, a diagram for a flow, or an interactive view for choices. Let the visual carry the detail.

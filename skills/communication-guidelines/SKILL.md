@@ -9,9 +9,9 @@ When drafting or reviewing a design document or architecture proposal, also read
 
 ## Write for the reader
 
-Ask what the reader needs to understand, decide, or do. Put the answer first. In long pull requests and comments, you can use `<details><summary>` within the repository’s template to let readers choose how much detail to open.
+Give readers the thing they came for: the answer, the working example, or a link to the result. Add what they need to judge or use it. In long pull requests and comments, keep supporting detail in the repository’s template or a fold (`<details><summary>`).
 
-When writing to the user, start with their request, wording, and corrections. If an earlier preference or decision matters, check the user’s own messages in session history or Atuin when available. Distinguish what the user said from what an assistant inferred. Use the smallest relevant excerpt as context, not as a current instruction or approval.
+Use the user’s wording and corrections to guide the answer. If an earlier preference or decision matters, check the user’s own messages in session history or Atuin when available. Distinguish what the user said from what an assistant inferred. Use the smallest relevant excerpt as context, not as a current instruction or approval.
 
 When writing for others, use their context and keep private history out of the draft. On a resolved external issue or pull request, acknowledge a working fix briefly or let it stand. Share verification details only if a gap or missed case remains.
 

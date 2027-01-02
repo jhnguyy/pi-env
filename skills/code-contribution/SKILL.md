@@ -21,7 +21,7 @@ When one value selects among alternatives, prefer `match` or `switch` over repea
 
 ## Implement and verify
 
-Implement the requested outcome, then review the whole diff for scope fidelity and simplicity. Leave other work you notice out of the diff and mention it in the report.
+Implement the requested outcome, then review the whole diff for scope fidelity and simplicity. Keep unrelated work out of the diff. Flag it when it affects the user’s next step.
 
 While working, run the focused checks for what you changed. Before opening a pull request, run the checks the repository requires once on the finished change, repeating a passing check only when a later edit could affect its result.
 

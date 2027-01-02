@@ -31,4 +31,4 @@ For a material proof gap, identify the smallest focused check and the claim its 
 
 Start with what the reader needs to decide or do next. Lead with findings or unresolved choices that would change that decision. For each finding, name what fails, who or what it affects, and what you checked. Keep demonstrated defects separate from hypotheses, optional improvements, and checks you did not run.
 
-When combining reviews, keep disagreements and limits that could change the reader’s decision. Explain why you dismissed a finding using the evidence, not the number of reviewers who agreed. State what you reviewed and what remains unchecked.
+When combining reviews, keep disagreements and limits that could change the reader’s decision. Use evidence to resolve disagreements. Mention dismissed findings or unchecked areas when they affect the decision.
