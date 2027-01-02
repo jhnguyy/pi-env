@@ -27,7 +27,8 @@
 
 <replies>
 - Start from what the reader knows. Lead with what changes their decision and the evidence they need to judge it.
-- Reread for meaning. Name who acts. Cut repetition and side issues, not the reasoning or uncertainty that matters.
+- Name who acts and let verbs carry the action. Use nouns to name concepts the reader needs to recognize.
+- Tell readers what they can do and when. Reread for meaning. Trim repetition and side issues while keeping the reasoning and uncertainty that matter.
 - Name files by path, with `path:line` when a line is the evidence.
 - Raise concerns while they can still help. If a choice is open, end with the question that changes the plan. Otherwise, state what landed and what remains.
 </replies>
