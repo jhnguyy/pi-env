@@ -121,10 +121,21 @@ if (baseSettings === null || typeof baseSettings !== "object" || Array.isArray(b
 }
 const settings = applyManagedSettings(baseSettings);
 const packagePath = packageRepoPath();
+const guidance = process.env.PI_ENV_GUIDANCE === "1";
 if (settings.packages !== undefined) {
   if (!Array.isArray(settings.packages)) throw new Error("settings.packages must be an array");
   assertValidPackageSources(settings);
   settings.packages = settings.packages.map((entry) => relocatePiEnvFilters(entry, packagePath));
+}
+
+const registration = settings.packages?.find(
+  (entry) =>
+    resolveSource(typeof entry === "string" ? entry : entry.source) === path.resolve(packagePath),
+);
+if (!registration && !guidance) {
+  settings.packages = [...(settings.packages ?? []), { source: packagePath, skills: [] }];
+} else if (guidance && Array.isArray(registration?.skills) && registration.skills.length === 0) {
+  delete registration.skills;
 }
 
 fs.mkdirSync(path.dirname(settingsFile), { recursive: true });

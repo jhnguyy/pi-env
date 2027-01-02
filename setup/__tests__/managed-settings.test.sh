@@ -14,7 +14,7 @@ json_get() {
 resolved_package_path() {
   local file="$1" index="$2" node
   node=$(node_bin)
-  "$node" -e "const fs = require('fs'); const path = require('path'); const s = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(path.resolve(path.dirname(process.argv[1]), s.packages[Number(process.argv[2])]));" "$file" "$index"
+  "$node" -e "const fs = require('fs'); const path = require('path'); const s = JSON.parse(fs.readFileSync(process.argv[1], 'utf8')); console.log(path.resolve(path.dirname(process.argv[1]), s.packages[Number(process.argv[2])].source));" "$file" "$index"
 }
 
 apply_settings() {

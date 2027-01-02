@@ -60,6 +60,10 @@ let
         roam.mcp.obsidian.vault = fixtureVault;
       };
   guidance = home {
+    guidance.agy.enable = true;
+    guidance.claude.enable = true;
+    guidance.pi.enable = true;
+    guidance.extraSkills.local-example = ./fixtures/local-example;
     guidance.roam.enable = true;
     guidance.extraInstructions = "Test local policy.";
   };
@@ -122,6 +126,12 @@ let
 in
 # Check independent opt-ins even on platforms we cannot build here.
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets disabled));
+assert lib.all (target: !(builtins.elem target (targets (home cliHistory)))) [
+  ".claude/CLAUDE.md"
+  ".config/pi/AGENTS.md"
+  ".gemini/config/plugins/pi-env"
+  ".pi/agent/AGENTS.md"
+];
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
 assert !(builtins.elem plugin (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
@@ -214,7 +224,16 @@ pkgs.runCommandLocal "check-roam" { } ''
     echo 'Roam cannot expand Pi CLI prompt markers in AGENTS.md' >&2
     exit 1
   fi
-  diff -r ${../skills} "$pi/skills"
+  diff -r -x local-example ${../skills} "$pi/skills"
+  agy=${guidance.home-files}/.gemini/config/plugins/pi-env
+  for client in "$agy" ${guidance.home-files}/.claude ${guidance.home-files}/.pi/agent; do
+    diff -r "$pi/skills" "$client/skills"
+  done
+  grep -Fxq "Local example" "$pi/skills/local-example/SKILL.md"
+  for skill in "$agy"/skills/*; do test ! -L "$skill"; done
+  cmp "$pi/AGENTS.md" "$agy/rules/AGENTS.md"
+  cmp "$pi/AGENTS.md" ${guidance.home-files}/.pi/agent/AGENTS.md
+  cmp "$pi/AGENTS.md" ${guidance.home-files}/.claude/CLAUDE.md
   # The review skill links to its sibling. Directory links must preserve that traversal.
   test -s "$pi/skills/review/../testing-practices/SKILL.md"
   ln -s ${verify} "$out"

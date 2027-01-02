@@ -8,10 +8,13 @@ let
   cfg = config.pi-env.guidance;
   artifacts = import ./guidance-artifacts.nix {
     inherit pkgs;
-    inherit (cfg) extraInstructions;
+    inherit (cfg) extraInstructions extraSkills;
   };
-  guidanceFiles = dir: instructions:
-    { "${dir}/${instructions}".source = artifacts.agentGuidance; }
+  guidanceFiles =
+    dir: instructions:
+    {
+      "${dir}/${instructions}".source = artifacts.agentGuidance;
+    }
     // builtins.listToAttrs (
       map (name: {
         name = "${dir}/skills/${name}";
@@ -21,6 +24,11 @@ let
 in
 {
   options.pi-env.guidance = {
+    extraSkills = lib.mkOption {
+      type = lib.types.attrsOf lib.types.path;
+      default = { };
+      description = "Additional skill directories keyed by skill name, shared by all enabled guidance targets.";
+    };
     extraInstructions = lib.mkOption {
       type = lib.types.lines;
       default = "";
@@ -29,6 +37,7 @@ in
     agy.enable = lib.mkEnableOption "global Antigravity CLI plugin (~/.gemini/config/plugins/pi-env/) bundling pi-env rules and skills";
     roam.enable = lib.mkEnableOption "global Pi Roam instructions and skills under ~/.config/pi/";
     claude.enable = lib.mkEnableOption "global Claude Code instructions (~/.claude/CLAUDE.md) and per-skill links under ~/.claude/skills/";
+    pi.enable = lib.mkEnableOption "standalone Pi CLI guidance in ~/.pi/agent/ for homes without setup-managed pi-env prompts and skills";
   };
 
   config = lib.mkMerge [
@@ -37,6 +46,9 @@ in
     })
     (lib.mkIf cfg.claude.enable {
       home.file = guidanceFiles ".claude" "CLAUDE.md";
+    })
+    (lib.mkIf cfg.pi.enable {
+      home.file = guidanceFiles ".pi/agent" "AGENTS.md";
     })
     (lib.mkIf cfg.roam.enable {
       home.file = guidanceFiles ".config/pi" "AGENTS.md";

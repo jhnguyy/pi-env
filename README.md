@@ -1,6 +1,6 @@
 # pi-env
 
-A [pi](https://github.com/badlogic/pi-mono) package of extensions, skills, and themes, with setup that installs it and its agent guidance for personal use. Shared as a reference. Setups are inherently personalized.
+A [pi](https://github.com/badlogic/pi-mono) package of extensions, skills, and themes, with optional agent guidance. Shared as a reference. Setups are inherently personalized.
 
 ## Mission
 
@@ -27,7 +27,7 @@ Nix supplies tools and can package Pi through its upstream flake. Nub installs r
 
 Setup uses Pi's package manager to register `pi-env` in your user settings. Ordinary setup keeps your personal choices except for the managed retry and stall-timeout settings. Use `./setup.sh --reset` to restore the baseline. See [setup and reset](docs/setup.md).
 
-Use `pi config` to select package resources. Use `/skill:dependency-update` to assess a proposed dependency update.
+Pass `--guidance` to install the [optional prompts and skills](docs/setup.md#system-instructions). Use `pi config` to select individual package resources. Use `/skill:dependency-update` to assess a proposed dependency update.
 
 ## Source layout
 

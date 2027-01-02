@@ -34,6 +34,6 @@ Propose functional vertical slices: each should preserve or deliver one observab
 
 ## Report the assessment
 
-Report supported opportunities without a candidate quota or mandatory template. Give the affected owners and callers, observed cost, alternatives and tradeoffs, recommended responsibility and interface, preservation and migration evidence, and remaining uncertainties. Distinguish proposed verification from completed checks.
+Show the cost to a caller and how the proposed interface would change it. Include the tradeoffs, migration evidence, and uncertainties that affect the recommendation. Distinguish proposed verification from completed checks.
 
 Keep the assessment in the response unless a durable artifact is requested or required by local policy. Before creating one, load the local notes or storage adapter and follow its conventions. Ask if the destination is unclear. Capture the selected decision and follow-up work rather than duplicating the exploration.

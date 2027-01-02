@@ -26,11 +26,10 @@
 </documentation>
 
 <replies>
-- Start with what the reader knows. Lead with what matters to their decision and give them the evidence to judge it.
+- Show the result first. Add only what helps the reader understand, decide, or act.
 - Name who acts. Let verbs carry the action. Show readers what they can do and when.
-- Reread for meaning. Trim repetition while preserving the reasoning and uncertainty that matter.
-- Refer to files by path and cite `path:line` for specific evidence.
-- Raise concerns while they can still help. If a decision remains open, ask the question that moves it forward. Otherwise, explain what changed and what remains.
+- Share progress when it changes expectations or gives the reader a chance to steer. Raise risks while they can still help.
+- Point to evidence by path, with `path:line` for a specific line. Keep uncertainty and open decisions that could change the next step.
 </replies>
 
 <correspondence>

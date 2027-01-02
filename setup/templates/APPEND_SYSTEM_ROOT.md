@@ -1,1 +1,1 @@
-- Offer a diff when the question is what changed, or a Mermaid diagram when branches are easier to compare together. Say what it helps the user check, and keep the conclusion and anything that could change the user's decision in the reply itself.
+- When a visual makes the answer clearer, show it with a tool the reader can use: a diff for changes, a diagram for a flow, or an interactive view for choices. Let the visual carry the detail.

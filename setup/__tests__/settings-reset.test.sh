@@ -28,6 +28,9 @@ configure() {
 }
 
 configure
+for file in SYSTEM.md APPEND_SYSTEM.md APPEND_SYSTEM_ROOT.md AGENTS.md; do
+  [ ! -e "$PI_AGENT_DIR/$file" ] || fail "default setup wrote $file"
+done
 INITIAL=$(cat "$SETTINGS_FILE")
 PERSONAL='{"defaultModel": "personal", "theme": "personal-theme", "packages": ["npm:personal-package"],
   "httpIdleTimeoutMs": 0, "retry": {"enabled": false, "maxAgentDelayMs": 5000, "provider": {"maxRetries": 4, "keep": true}}}'
@@ -38,6 +41,14 @@ configure --reset
 RESET=$(cat "$SETTINGS_FILE")
 configure
 RERUN=$(cat "$SETTINGS_FILE")
+configure --guidance
+for file in SYSTEM.md APPEND_SYSTEM.md APPEND_SYSTEM_ROOT.md; do
+  [ -s "$PI_AGENT_DIR/$file" ] || fail "opt-in did not install $file"
+done
+"$NODE" -e 'require("node:assert/strict").equal(require(process.argv[1]).packages[0].skills, undefined)' "$SETTINGS_FILE"
+printf "%s\n" "Personal prompt" > "$PI_AGENT_DIR/APPEND_SYSTEM.md"
+configure
+assert_eq "$(cat "$PI_AGENT_DIR/APPEND_SYSTEM.md")" "Personal prompt" "ordinary setup leaves prompts alone"
 
 PRIMARY_REPO=$(git -C "$ROOT" worktree list --porcelain | awk '/^worktree / && !found { print substr($0, 10); found = 1 }')
 INITIAL="$INITIAL" PERSONAL="$PERSONAL" NORMAL="$NORMAL" RESET="$RESET" RERUN="$RERUN" \
@@ -48,8 +59,10 @@ import path from 'node:path';
 const { initialSettings, managedSettings } = await import(process.argv[2]);
 const env = process.env;
 const [personal, normal, reset] = [env.PERSONAL, env.NORMAL, env.RESET].map((text) => JSON.parse(text));
-const sources = (settings) => settings.packages.map((source) =>
-  source.startsWith('npm:') ? source : path.resolve(path.dirname(env.SETTINGS_FILE), source)).sort();
+const sources = (settings) => settings.packages.map((entry) => {
+  const source = typeof entry === "string" ? entry : entry.source;
+  return source.startsWith("npm:") ? source : path.resolve(path.dirname(env.SETTINGS_FILE), source);
+}).sort();
 const withoutPackages = ({ packages, ...rest }) => rest;
 
 // Normal setup keeps personal choices, including unmanaged keys inside managed objects, and
@@ -64,6 +77,7 @@ assert.deepEqual(sources(normal), [...personal.packages, env.PRIMARY_REPO].sort(
 // Reset and fresh setup produce the baseline with only pi-env; reruns keep it.
 assert.deepEqual(withoutPackages(reset), { ...initialSettings(), ...managedSettings });
 assert.deepEqual(sources(reset), [env.PRIMARY_REPO]);
+assert.deepEqual(reset.packages[0].skills, []);
 assert.deepEqual(JSON.parse(env.INITIAL), reset);
 assert.deepEqual(JSON.parse(env.RERUN), reset);
 // Reset backs up the exact file it replaced.

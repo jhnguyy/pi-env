@@ -12,9 +12,13 @@ setup_parse_args() {
   PI_ENV_HOME_MANAGER_SYNC="${PI_ENV_HOME_MANAGER_SYNC:-0}"
 
   PI_ENV_RESET_SETTINGS=0
+  PI_ENV_GUIDANCE=0
 
   while [ "$#" -gt 0 ]; do
     case "$1" in
+      --guidance)
+        PI_ENV_GUIDANCE=1
+        ;;
       --reset)
         PI_ENV_RESET_SETTINGS=1
         ;;
@@ -49,6 +53,7 @@ When Nix is available, plain ./setup.sh selects the Nix setup app.
 If that operation fails, use --portable explicitly to select Nub instead.
 
 Options:
+  --guidance       Install or refresh Pi prompts and enable pi-env skills.
   --reset          Back up and replace user settings with the initial baseline.
   --nix-managed    Force Nix/Home Manager ownership of shell and terminal config.
                    Skips PATH profile edits and tmux writes.
@@ -80,7 +85,7 @@ EOF
     shift
   done
 
-  export PI_ENV_RESET_SETTINGS
+  export PI_ENV_RESET_SETTINGS PI_ENV_GUIDANCE
   export PI_ENV_SETUP_MODE PI_ENV_SKIP_TERMINAL PI_ENV_SKIP_REPO_HOOKS PI_ENV_SKIP_HOME_MANAGER PI_ENV_HOME_MANAGER_SYNC
   export PI_ENV_CONFIG_MANAGED_BY_NIX PI_ENV_SKIP_PATH_PROFILE
 }
