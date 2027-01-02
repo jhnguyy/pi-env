@@ -29,6 +29,7 @@ export function configurePiEffect(ctx) {
   return Effect.gen(function* () {
     section("Pi");
     yield* registerSettingsEffect(ctx);
+    if (ctx.env.PI_ENV_GUIDANCE !== "1") return;
     for (const { path, blocks } of ManagedFiles) {
       const resolved = blocks.map((block) =>
         block.enabled === false ? block : { ...block, source: join(ctx.sourceRoot, block.source) },

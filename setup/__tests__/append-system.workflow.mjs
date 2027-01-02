@@ -29,6 +29,7 @@ function configurePi({ home, agentDir, appendFile }) {
     env: {
       ...process.env,
       HOME: home,
+      PI_ENV_GUIDANCE: "1",
       REPO: root,
       PI_AGENT_DIR: agentDir,
       PI_CODING_AGENT_DIR: agentDir,

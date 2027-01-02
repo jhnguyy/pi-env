@@ -126,6 +126,12 @@ let
 in
 # Check independent opt-ins even on platforms we cannot build here.
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets disabled));
+assert lib.all (target: !(builtins.elem target (targets (home cliHistory)))) [
+  ".claude/CLAUDE.md"
+  ".config/pi/AGENTS.md"
+  ".gemini/config/plugins/pi-env"
+  ".pi/agent/AGENTS.md"
+];
 assert !(lib.any (lib.hasPrefix ".config/pi/") (targets runtime));
 assert !(builtins.elem plugin (targets runtime));
 assert builtins.elem ".config/pi/AGENTS.md" (targets guidance);
